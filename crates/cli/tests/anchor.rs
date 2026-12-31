@@ -382,6 +382,46 @@ fn marks(path: &Path, start: i64) {
     .unwrap();
 }
 
+/// The sidecar beside a recording holds its anchor, as opening the recording shows that one, though
+/// it bundles another: the bundled one does where the one beside it is another recording's.
+#[test]
+fn an_anchor_is_in_the_sidecar_that_the_merge_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b] = ["a", "b"].map(|stem| write(dir.path(), &format!("{stem}.tickwave"), rails()));
+    marks(&a, 10);
+    marks(&b, 10);
+    let hand = b.with_file_name("b.annotations.toml");
+    let bundled = dir.path().join("in.tickwave");
+    let (ok, _, err) = tickwave(&["bundle", s(&b), "--sidecar", s(&hand), "-o", s(&bundled)]);
+    assert!(ok, "{err}");
+    fs::rename(&bundled, &b).unwrap();
+    marks(&b, 40);
+    let m = dir.path().join("m.tickwave");
+    let merge = |anchor: &str| {
+        let anchors = ["--anchor", "1=@marks/at/10", "--anchor", anchor];
+        tickwave(&[&["merge", s(&a), s(&b), "-o", s(&m)][..], &anchors].concat())
+    };
+    let (ok, _, err) = merge("2=@marks/at/40");
+    assert!(ok, "{err}");
+    assert_eq!(origins(&m), [(30, None), (0, Some(-30))]);
+    let (ok, _, err) = merge("2=@marks/at/10");
+    assert!(!ok && err.contains("no annotation"), "{err}");
+
+    let text = fs::read_to_string(&hand).unwrap();
+    let id = Footer::parse_file(&fs::read(&b).unwrap()).unwrap().header;
+    let (id, other) = (id.content_id.to_string(), format!("blake3:{:064}", 0));
+    fs::write(&hand, text.replace(&id, &other)).unwrap();
+    let (ok, _, err) = merge("2=@marks/at/10");
+    assert!(ok, "{err}");
+    assert_eq!(origins(&m), [(0, None), (0, None)]);
+    let stays = "input 2 (b): its sidecar is left out: b.annotations.toml was made for";
+    assert!(err.contains(stays), "{err}");
+    assert!(
+        err.contains("input 2 (b): 1 generated annotation carried"),
+        "{err}"
+    );
+}
+
 #[test]
 fn overlay_puts_the_whole_sidecar_with_the_carried_annotations_beside_the_merge() {
     let dir = tempfile::tempdir().unwrap();

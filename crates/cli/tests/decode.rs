@@ -499,16 +499,20 @@ fn whatever_runs_decoders_takes_a_module() {
     let render = ["render", &rec, "--annotation", "first"];
     let merge = ["merge", &rec, &rec, "--anchor", "@first", "-o", &merged];
     for args in [&check[..], &render, &merge] {
+        // A merge says nothing of the items: its recording holds the decoders, which do.
         let run = |whose: &str, module: &[&str]| {
             sidecar(whose);
             let ran = tickwave(&[args, module].concat());
-            (ran, std::fs::read(&merged).ok())
+            match args == merge && ran.0 {
+                true => tickwave(&[&["decode", &merged, "--json"], module].concat()),
+                false => ran,
+            }
         };
-        let ((ok, out, err), file) = run("", &[]);
+        let (ok, out, err) = run("", &[]);
         assert!(ok || args == check, "{args:?}: {err}");
-        assert!(out.contains("Read DP 0x00") || file.is_some(), "{out}");
-        let ((ours, theirs, why), again) = run("ref/", &["--module", &module]);
-        assert_eq!((ours, again), (ok, file), "{args:?}: {why}");
+        assert!(out.contains("Read DP 0x00"), "{out}");
+        let (ours, theirs, why) = run("ref/", &["--module", &module]);
+        assert_eq!(ours, ok, "{args:?}: {why}");
         // A figure names the decoder, and holds the font's glyphs for that.
         if args == render {
             assert!(theirs.contains("Read DP 0x00"), "{theirs}");
@@ -517,7 +521,7 @@ fn whatever_runs_decoders_takes_a_module() {
         } else {
             assert_eq!(theirs, out, "{args:?}");
         }
-        let ((ok, _, err), _) = run("ref/", &[]);
+        let (ok, _, err) = run("ref/", &[]);
         assert!(!ok && err.contains("no decoder ref/swd"), "{args:?}: {err}");
     }
 }

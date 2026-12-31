@@ -189,6 +189,20 @@ around = "-2ns..2ns"
 span = "@before"
 traces = [{ channel = "D" }]
 
+[[persistence]]
+id = "of-a-programs-note"
+anchor = "CLK:rise"
+around = "-2ns..2ns"
+span = "@dec/burst/1100"
+traces = [{ channel = "D" }]
+
+[[persistence]]
+id = "of-a-programs-note-that-goes"
+anchor = "CLK:rise"
+around = "-2ns..2ns"
+span = "@dec/burst/100"
+traces = [{ channel = "D" }]
+
 # This goes with its note.
 [[annotation]]
 id = "before"
@@ -271,6 +285,13 @@ id = "of-a-note"
 anchor = "CLK:rise"
 around = "-2ns..2ns"
 span = "@over-the-start"
+traces = [{ channel = "D" }]
+
+[[persistence]]
+id = "of-a-programs-note"
+anchor = "CLK:rise"
+around = "-2ns..2ns"
+span = "@dec/burst/1100"
 traces = [{ channel = "D" }]
 
 # This stays with its own.

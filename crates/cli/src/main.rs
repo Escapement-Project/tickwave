@@ -211,7 +211,8 @@ enum Command {
     /// `tickwave verify` checks the merge against its inputs. A channel keeps its recording's
     /// blocks as they are, unless it is cut, stretched, moved by part of a tick of its recording,
     /// or holds a gap or a break, or its recording's ticks aren't a whole number of the merge's:
-    /// such a channel is encoded again.
+    /// such a channel is encoded again. What each recording's sidecar holds comes along: its
+    /// annotations, decoders, overlays and persistence views.
     Merge(MergeArgs),
     /// Write a stretch of a recording as a recording of its own.
     ///
@@ -530,8 +531,8 @@ struct MergeArgs {
     stretches: Vec<(usize, String)>,
     /// Move an input so its anchor lands on the tick where input 1's lies: `<anchor>` gives
     /// every input one, and `<input>=<anchor>` one input its own, in place of that. An anchor
-    /// is `@<id>`, the start of the annotation of that id in the input's sidecar, bundled or
-    /// else beside it, resolved as `annotations check --decode` resolves one. Or it is
+    /// is `@<id>`, the start of the annotation of that id in the input's sidecar, beside it or
+    /// else bundled, resolved as `annotations check --decode` resolves one. Or it is
     /// `<channel>:rise` or `<channel>:fall`, that digital channel's first such edge, and with
     /// `@<time>` after it, its first at or after that time in the input's own time. A channel
     /// goes by the input's own name for it. Input 1 takes an anchor where any input does, and
@@ -555,9 +556,9 @@ struct MergeArgs {
     /// Overlay the channels the inputs share: for each name two or more inputs give an analog
     /// or derived channel, an `[[overlay]]` table of each input's, by its name in the merge.
     /// The merged recording then bundles nothing, and its whole sidecar goes beside it: a
-    /// hand-written file, `<name>.annotations.toml`, with the tables, and the generator files
-    /// it carries. Each is a new file, and none overwrites one. Where no name is shared, the
-    /// merge bundles its sidecar as it does without --overlay.
+    /// hand-written file, `<name>.annotations.toml`, with the tables and what the inputs' own
+    /// hold, and the generator files. Each is a new file, and none overwrites one. Where no
+    /// name is shared, the merge bundles its sidecar as it does without --overlay.
     #[arg(long)]
     overlay: bool,
     /// The recording's title, which a view shows. Without one, a view shows the file's name.

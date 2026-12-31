@@ -51,20 +51,6 @@ pub fn say_later(sidecar: &Path, files: &[(String, String)]) {
     }
 }
 
-/// As `say_later`, for a merge of the recording at `recording` with the sidecar `files`, which it
-/// bundles, or else those beside it: of the hand-written file alone. The merge carries what it
-/// doesn't know of a generator's file, and says so itself.
-pub fn say_later_merged(recording: &Path, bundled: bool, files: &BTreeMap<String, String>) {
-    let Ok(hand) = annotations::hand_written(files.keys().map(String::as_str)) else {
-        return;
-    };
-    let name = match bundled {
-        true => bundled_name(recording, hand),
-        false => recording.with_file_name(hand),
-    };
-    say_later(&name, &[(hand.to_owned(), files[hand].clone())]);
-}
-
 /// The sidecar bundled in the recording at `path`, whose footer is `footer`, its hand-written file
 /// first, and the name its problems are reported under; None where it bundles none.
 pub fn bundled(

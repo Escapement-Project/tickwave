@@ -6,24 +6,19 @@
 //! the merged recording's start, and its stretch. The header states all of it, so `expected`
 //! rebuilds the merge from the header and its inputs alone.
 
-use std::borrow::{Borrow, Cow};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use escapement_tickwave_format::annotations::overlays::{
-    LABEL_BYTES, OVERLAYS_AT_MOST, UNDASHED_AT_MOST,
-};
+use escapement_tickwave_format::annotations::overlays::OVERLAYS_AT_MOST;
 use escapement_tickwave_format::annotations::persistence::{Edge, edge_anchor};
-use escapement_tickwave_format::annotations::roles::DASH_AT_MOST;
-use escapement_tickwave_format::annotations::{
-    self, Analysis, Annotation, Carried, Citation, ExactTicks, Included, LinesOf,
-};
+use escapement_tickwave_format::annotations::{self, Analysis, Citation, ExactTicks};
 use escapement_tickwave_format::decode::{BlockRef, DecodeError};
 use escapement_tickwave_format::encode::{
-    Bundle, CopiedBlock, CopiedBlocks, EncodeError, Options, encode_to,
+    CopiedBlock, CopiedBlocks, EncodeError, Options, encode_to,
 };
 use escapement_tickwave_format::header::{
     AnalogCoding, ChannelKind, ContentId, Derived, Header, JSON_SAFE,
@@ -32,9 +27,6 @@ use escapement_tickwave_format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_format::model::{
     Channel, ChannelData, Grid, Kept, Offset, Ratio, Recording, Shaping, Source,
 };
-use escapement_tickwave_format::parts::line_span;
-use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
-use serde_json::Value;
 
 use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::derive;
@@ -43,8 +35,12 @@ use crate::shape::{
     self, AnalogCut, Keep, KeepAll, Span, bare_ticks, check_time, exact, off_grid, rounded,
 };
 
+mod along;
 pub mod trim;
 pub mod worked;
+
+use self::along::along;
+use self::trim::{Output, bundle};
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -281,8 +277,11 @@ pub struct Input {
     pub recording: Recording,
     /// Its file's name without the extension: it names a clashing channel or generator apart.
     pub stem: String,
-    /// The sidecar it carries, file name to text: its header's bundle, or the sidecar beside it.
+    /// The sidecar it bundles, file name to text.
     pub bundled: Option<BTreeMap<String, String>>,
+    /// The sidecar beside it. As opening the recording shows this one, a merge carries it, but for one
+    /// that a reader refuses whole where the recording bundles another.
+    pub beside: Option<BTreeMap<String, String>>,
     /// Each channel's coding, by index, so the merge stores the samples as the input does: None
     /// for a digital channel.
     pub codings: Vec<Option<AnalogCoding>>,
@@ -296,8 +295,7 @@ pub struct Input {
 
 impl Input {
     /// The recording `input` holds, with no block decoded: the merge decodes the channels it
-    /// takes before it writes. The sidecar is its bundle; the caller may give it one found
-    /// beside the file instead.
+    /// takes before it writes. The caller may give it the sidecar found beside the file too.
     pub fn read(
         input: Arc<dyn crate::input::Input>,
         stem: impl Into<String>,
@@ -327,6 +325,7 @@ impl Input {
             recording,
             stem,
             bundled,
+            beside: None,
             codings: header.channels.iter().map(|c| c.coding()).collect(),
             check,
             header,
@@ -445,13 +444,17 @@ pub struct Settings {
     pub meta: BTreeMap<String, String>,
     pub level: i32,
     pub block_kib: u32,
-    /// The merged file's name without its extension, which names the generator files it bundles.
+    /// The merged file's name without its extension, which names the files it bundles.
     pub stem: String,
     /// Overlay the channels the inputs share: for each name two or more inputs give an analog or
     /// derived channel, an `[[overlay]]` table of each input's (ANNOTATIONS.md, "Overlays"). The
     /// merged recording then bundles nothing, and `Merged::sidecar` holds its whole sidecar,
     /// tables and carried generator files, to go beside it.
     pub overlay: bool,
+    /// What the inputs' hand-written files hold comes along. A viewer that puts its own there says
+    /// false, and only their roles do.
+    // Goes once both viewers leave that to the merge.
+    pub hand_written: bool,
 }
 
 impl Default for Settings {
@@ -468,9 +471,13 @@ impl Default for Settings {
             block_kib: 1024,
             stem: "merged".into(),
             overlay: false,
+            hand_written: true,
         }
     }
 }
+
+/// The most that a note names one by one.
+const NAMED: usize = 8;
 
 /// Something the merge did that its settings didn't say, or that a capture's files do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -483,13 +490,14 @@ pub enum Note {
         name: String,
         why: String,
     },
-    /// A generator renamed, since an earlier input's took its name.
-    GeneratorRenamed {
+    /// Of `what` an input has, those that an earlier one's had the name of, each with its new one. A
+    /// role is renamed only where the two are declared differently.
+    Renamed {
         input: usize,
-        from: String,
-        to: String,
+        what: &'static str,
+        names: Vec<(String, String)>,
     },
-    /// Hand-written annotations not carried: their times are the input's.
+    /// Hand-written annotations not carried, since `Settings::hand_written` says so.
     HandWrittenLeftOut {
         input: usize,
         stem: String,
@@ -508,28 +516,30 @@ pub enum Note {
         stem: String,
         file: String,
     },
-    /// Generated annotations carried into the merged recording's sidecar.
-    AnnotationsCarried {
+    /// What of an input's sidecar is in the merged recording's: how many of each, by what one is
+    /// called.
+    Carried {
         input: usize,
         stem: String,
-        count: usize,
+        counts: Vec<(usize, &'static str)>,
     },
-    /// Generated annotations left out: on no channel the merge takes, or before the merged
-    /// recording's start or past its end.
-    AnnotationsLeftOut {
+    /// What of an input's sidecar has no place in the merge, as an annotation on no channel it takes.
+    LeftOut {
         input: usize,
         stem: String,
         count: usize,
+        what: &'static str,
         why: &'static str,
     },
-    /// Lines of generators' files left out, since the input's own readers leave them out: they
-    /// don't read, or break a rule against its recording. `named` gives the first few, each by its
-    /// full id with why.
+    /// Lines of generators' files, or a hand-written file's tables, left out since the input's own
+    /// readers leave them out: they don't read, or break a rule against its recording. `why` gives
+    /// the reasons, a line's with its full id.
     LinesLeftOut {
         input: usize,
         stem: String,
+        what: &'static str,
         count: usize,
-        named: Vec<String>,
+        why: Vec<String>,
     },
     /// A sidecar, or one of its generators' files, left out since it was made for another
     /// recording than the input: `whole` where the hand-written file says so.
@@ -549,6 +559,14 @@ pub enum Note {
         stem: String,
         generator: String,
         keys: Vec<String>,
+    },
+    /// `says` names what this version doesn't know of an input's hand-written file, and `gone` the
+    /// top-level keys of that, which aren't carried.
+    HandWrittenLater {
+        input: usize,
+        stem: String,
+        says: String,
+        gone: Vec<String>,
     },
     /// No overlay to write, as no two inputs give an analog or derived channel one name: the
     /// merged recording bundles its sidecar as it would without `Settings::overlay`.
@@ -572,9 +590,10 @@ impl Note {
     pub fn warns(&self) -> bool {
         !matches!(
             self,
-            Note::GeneratorRenamed { .. }
-                | Note::AnnotationsCarried { .. }
+            Note::Renamed { .. }
+                | Note::Carried { .. }
                 | Note::KeysCarried { .. }
+                | Note::HandWrittenLater { .. }
                 | Note::NoOverlays
         )
     }
@@ -592,67 +611,55 @@ impl std::fmt::Display for Note {
                 f,
                 "input {input} ({stem}): derived channel {name} left out: {why}"
             ),
-            Note::GeneratorRenamed { input, from, to } => write!(
-                f,
-                "input {input}: generator {from} renamed {to}, since an earlier input's has its name"
-            ),
+            Note::Renamed { input, what, names } => {
+                write!(f, "input {input}: {}", renamed(what, names))
+            }
             Note::HandWrittenLeftOut { input, stem, count } => write!(
                 f,
-                "input {input} ({stem}): {count} hand-written annotation{} left out, since their \
-                 times are the input's",
-                if *count == 1 { "" } else { "s" }
+                "input {input} ({stem}): {} left out, since their times are the input's",
+                counted(&[(*count, "hand-written annotation")])
             ),
             Note::TablesLeftOut {
                 input,
                 stem,
                 counts,
-            } => {
-                let each: Vec<String> = (counts.iter())
-                    .map(|&(n, what)| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
-                    .collect();
-                write!(
-                    f,
-                    "input {input} ({stem}): {} left out: add what you need to the merge again",
-                    each.join(", ")
-                )
-            }
+            } => write!(
+                f,
+                "input {input} ({stem}): {} left out: add what you need to the merge again",
+                counted(counts)
+            ),
             Note::Unread { input, stem, file } => write!(
                 f,
                 "input {input} ({stem}): its sidecar's {file} does not read, and is left out"
             ),
-            Note::AnnotationsCarried { input, stem, count } => write!(
-                f,
-                "input {input} ({stem}): {count} generated annotation{} carried",
-                if *count == 1 { "" } else { "s" }
-            ),
-            Note::AnnotationsLeftOut {
+            Note::Carried {
+                input,
+                stem,
+                counts,
+            } => write!(f, "input {input} ({stem}): {} carried", counted(counts)),
+            Note::LeftOut {
                 input,
                 stem,
                 count,
+                what,
                 why,
             } => write!(
                 f,
-                "input {input} ({stem}): {count} generated annotation{} left out: {why}",
-                if *count == 1 { "" } else { "s" }
+                "input {input} ({stem}): {} left out: {why}",
+                counted(&[(*count, *what)])
             ),
             Note::LinesLeftOut {
                 input,
                 stem,
+                what,
                 count,
-                named,
-            } => {
-                let more = match count.saturating_sub(named.len()) {
-                    0 => String::new(),
-                    more => format!("; and {more} more"),
-                };
-                write!(
-                    f,
-                    "input {input} ({stem}): {count} generated annotation{} left out for breaking \
-                     ANNOTATIONS.md's rules: {}{more}",
-                    if *count == 1 { "" } else { "s" },
-                    named.join("; ")
-                )
-            }
+                why,
+            } => write!(
+                f,
+                "input {input} ({stem}): {} left out for breaking ANNOTATIONS.md's rules: {}",
+                counted(&[(*count, *what)]),
+                first(why, "; ")
+            ),
             Note::OtherRecording {
                 input,
                 stem,
@@ -682,6 +689,19 @@ impl std::fmt::Display for Note {
                  version doesn't know, {}",
                 keys.join(", ")
             ),
+            Note::HandWrittenLater {
+                input,
+                stem,
+                says,
+                gone,
+            } => {
+                let but = if gone.is_empty() { "" } else { ", but for " };
+                let gone = gone.join(", ");
+                write!(
+                    f,
+                    "input {input} ({stem}): {says}. The merge carries it as it is{but}{gone}"
+                )
+            }
             Note::NoOverlays => write!(
                 f,
                 "no two inputs give an analog or derived channel one name, so no overlay is \
@@ -704,6 +724,40 @@ impl std::fmt::Display for Note {
             ),
         }
     }
+}
+
+/// What `Note::Renamed` says of `names`.
+fn renamed(what: &str, names: &[(String, String)]) -> String {
+    let why = match (what, names.len()) {
+        ("role", 1) => "since an earlier input declares it differently",
+        ("role", _) => "since an earlier input declares them differently",
+        (_, 1) => "since an earlier input's has its name",
+        _ => "since earlier inputs' have their names",
+    };
+    if let [(from, to)] = names {
+        return format!("{what} {from} renamed {to}, {why}");
+    }
+    let each = |(from, to): &(String, String)| format!("{from} is {to}");
+    let each: Vec<String> = names.iter().map(each).collect();
+    let (count, first) = (names.len(), first(&each, ", "));
+    format!("{count} {what}s renamed, {why}: {first}")
+}
+
+/// The first few of `all`, each after `mark`, and how many more there are.
+fn first(all: &[String], mark: &str) -> String {
+    let first = &all[..all.len().min(NAMED)];
+    let more = match all.len() - first.len() {
+        0 => String::new(),
+        more => format!("{mark}and {more} more"),
+    };
+    first.join(mark) + &more
+}
+
+/// How many of each, by what one is called.
+fn counted(counts: &[(usize, &'static str)]) -> String {
+    let each = |&(n, what): &(usize, &str)| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let each: Vec<String> = counts.iter().map(each).collect();
+    each.join(", ")
 }
 
 pub struct Merged {
@@ -1166,33 +1220,6 @@ fn unique(name: &str, stem: &str, taken: &BTreeSet<String>) -> String {
     }
     out
 }
-
-/// A generator's name made unique against `taken`: `<stem>-<name>`, then `<stem>-2-<name>`, what
-/// a generator's name can't hold written `_` in the stem (ANNOTATIONS.md, "Merging").
-fn unique_generator(name: &str, stem: &str, taken: &BTreeSet<String>) -> String {
-    let stem: String = stem
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' => '_',
-            c if c.is_whitespace() => '_',
-            c => c,
-        })
-        .collect();
-    let mut out = name.to_owned();
-    let mut n = 1;
-    while taken.contains(&out) {
-        out = if n == 1 {
-            format!("{stem}-{name}")
-        } else {
-            format!("{stem}-{n}-{name}")
-        };
-        n += 1;
-    }
-    out
-}
-
-/// The most lines `Note::LinesLeftOut` names.
-const LINES_NAMED: usize = 8;
 
 /// What a merge takes of its inputs, before it places them on an axis: the channels, renamed,
 /// the derived channels, and each setting resolved to its channel.
@@ -2398,125 +2425,6 @@ fn apply(layout: &Layout, inputs: Vec<Recording>) -> Recording {
     }
 }
 
-type Map = serde_json::Map<String, Value>;
-
-/// Generated annotations, each with its generator's name.
-type Annotations = Vec<(String, Map)>;
-
-/// The roles the merge carries of each file that declares some, with the file as a problem names
-/// it.
-type Roles = Vec<(String, Vec<Value>)>;
-
-/// Each carried generator's file's first line's keys, by the generator's name in the merge.
-type Heads = Vec<(String, Map)>;
-
-/// A file of an input's sidecar, for `carry_roles`.
-struct Declaring {
-    /// As a problem names it.
-    file: String,
-    /// The hand-written file's keys, or a generator's file's first line's.
-    keys: Map,
-    /// Its first line's place in `Heads`, where the merge carries a line of it.
-    head: Option<usize>,
-}
-
-/// Carries the roles an input's sidecar declares, `files` in sidecar order: those its carried files
-/// declare and those a carried line paints with (`painted`), which another file may declare, such as
-/// the hand-written one. Where the carried files' first lines don't give them all in the sidecar's
-/// order, which gives a role without a colour its own, the first of them does.
-fn carry_roles(
-    files: &[Declaring],
-    painted: &BTreeSet<String>,
-    heads: &mut Heads,
-    roles: &mut Roles,
-) {
-    fn name(role: &Value) -> &str {
-        role["name"].as_str().unwrap_or_default()
-    }
-    fn tables(f: &Declaring) -> impl Iterator<Item = &Value> {
-        let tables = f.keys.get("role").and_then(Value::as_array);
-        tables.into_iter().flatten()
-    }
-    let Some(first) = files.iter().find_map(|f| f.head) else {
-        return;
-    };
-    let carried = || files.iter().filter(|f| f.head.is_some());
-    let mut along: BTreeSet<&str> = painted.iter().map(String::as_str).collect();
-    along.extend(carried().flat_map(tables).map(name));
-    roles.extend(files.iter().map(|f| {
-        let mut tables = annotations::role_tables(&f.keys);
-        tables.retain(|role| along.contains(name(role)));
-        (f.file.clone(), tables)
-    }));
-    // Each name's first declaration, with its file, `along` holding those still to come.
-    let mut all = Vec::new();
-    for f in files {
-        all.extend(
-            tables(f)
-                .filter(|role| along.remove(name(role)))
-                .map(|role| (f, role)),
-        );
-    }
-    let mut seen = BTreeSet::new();
-    let given = carried()
-        .flat_map(tables)
-        .map(name)
-        .filter(|n| seen.insert(*n));
-    if given.eq(all.iter().map(|(_, role)| name(role))) {
-        return;
-    }
-    let (_, head) = &mut heads[first];
-    let own = head.get("role").cloned().unwrap_or_default();
-    let own: BTreeMap<&str, &Value> = (own.as_array().into_iter().flatten())
-        .map(|role| (name(role), role))
-        .collect();
-    let mut list = Vec::new();
-    for (f, role) in all {
-        // A later minor version's role may hold a key that an earlier one's file can't.
-        if !own.contains_key(name(role))
-            && let Some(format) = annotations::later_of(&f.keys, head)
-        {
-            head.insert("format".into(), format.into());
-        }
-        list.push((*own.get(name(role)).unwrap_or(&role)).clone());
-    }
-    head.insert("role".into(), list.into());
-}
-
-/// A line of generator `source`'s file as its recording's readers take it: its fields, and the
-/// annotation, with what a later minor version's line holds that this one doesn't know. Or why
-/// they leave it out: it doesn't read, it breaks a rule there, or it gives an id again, `ids`
-/// holding those its generator gave, borrowed from their lines: a `String` for each, once freed,
-/// leaves holes in the heap that slow the encoding after.
-fn held<'l>(
-    source: &str,
-    line: &'l str,
-    (lines, header): (&LinesOf<'_>, &Header),
-    later: bool,
-    ids: &mut HashSet<Cow<'l, str>>,
-) -> Result<(Map, Annotation, Carried), String> {
-    // Not an `Option`, in which serde borrows no `Cow`.
-    #[derive(serde::Deserialize)]
-    struct Id<'l> {
-        #[serde(borrow)]
-        id: Cow<'l, str>,
-    }
-    let id = serde_json::from_str(line).ok().map(|Id { id }| id);
-    let named = |why: &str| format!("{source}/{}: {why}", id.as_deref().unwrap_or("(no id)"));
-    // A line past the recording's end gives no id, as in a bundle's reading.
-    let past = || line_span(line, header.timebase).is_ok_and(|(start, _)| start >= header.length);
-    let read = lines.resolve(source, line, later);
-    if let Some(id) = &id
-        && (read.is_ok() || !past())
-        && !ids.insert(id.clone())
-    {
-        return Err(named("an id its generator has given already"));
-    }
-    let (a, unknown) = read.map_err(|problems| named(&problems.join("; ")))?;
-    let fields = serde_json::from_str(line).map_err(|e| named(&e.to_string()))?;
-    Ok((fields, a, unknown))
-}
-
 /// Where a merge puts the annotations of one of its inputs: each by its source's own ticks, so it
 /// keeps the edges it marks.
 pub struct Places {
@@ -2640,252 +2548,6 @@ fn wire<'a>(analyses: &'a [Analysis], id: &str) -> Option<&'a str> {
     }
 }
 
-/// Each input's generated annotations, carried: times mapped, generators renamed apart, channels
-/// renamed and dropped, with their files' first lines and the roles they paint with. Hand-written
-/// annotations are counted, not carried, nor the view and the tables their file holds.
-fn carried(
-    inputs: &[Input],
-    layout: &Layout,
-    derived: &[(usize, String, String)],
-    notes: &mut Vec<Note>,
-) -> Result<(Annotations, Roles, Heads), Error> {
-    let mut out = Vec::new();
-    let mut roles = Vec::new();
-    let mut heads = Vec::new();
-    let mut generators: BTreeSet<String> = BTreeSet::new();
-    for (j, input) in inputs.iter().enumerate() {
-        let number = j + 1;
-        let stem = || input.stem.clone();
-        let Some(files) = &input.bundled else {
-            continue;
-        };
-        let recording = input.header.content_id.to_string();
-        // Where a file was made for another recording, its times are not this one's.
-        let elsewhere = |file: &str, whole: bool, keys: &Map| {
-            let made_for = keys.get("recording_id")?.as_str()?;
-            (made_for != recording).then(|| Note::OtherRecording {
-                input: number,
-                stem: stem(),
-                file: file.to_owned(),
-                whole,
-                made_for: made_for.to_owned(),
-                recording: recording.clone(),
-            })
-        };
-        let unread = |file: &str| Note::Unread {
-            input: number,
-            stem: stem(),
-            file: file.to_owned(),
-        };
-        let named_here = |file: &str| format!("input {number} ({}): {file}", input.stem);
-        let hand = annotations::hand_written(files.keys().map(String::as_str)).ok();
-        let mut include = Vec::new();
-        let mut declaring = Vec::new();
-        if let Some(hand) = hand {
-            let text = &files[hand];
-            match (
-                annotations::hand_keys(text),
-                annotations::hand_written_count(text),
-            ) {
-                (Some(keys), Some(count)) => {
-                    if let Some(note) = elsewhere(hand, true, &keys) {
-                        notes.push(note);
-                        continue;
-                    }
-                    if count > 0 {
-                        notes.push(Note::HandWrittenLeftOut {
-                            input: number,
-                            stem: stem(),
-                            count,
-                        });
-                    }
-                    let tables = [
-                        ("decode", "decoder"),
-                        ("overlay", "overlay"),
-                        ("persistence", "persistence view"),
-                    ];
-                    let counts: Vec<_> = (tables.iter())
-                        .filter_map(|&(key, what)| Some((keys.get(key)?.as_array()?.len(), what)))
-                        .filter(|&(n, _)| n > 0)
-                        .collect();
-                    if !counts.is_empty() {
-                        notes.push(Note::TablesLeftOut {
-                            input: number,
-                            stem: stem(),
-                            counts,
-                        });
-                    }
-                    include = annotations::include_order(text).unwrap_or_default();
-                    declaring.push(Declaring {
-                        file: named_here(hand),
-                        keys,
-                        head: None,
-                    });
-                }
-                _ => notes.push(unread(hand)),
-            }
-        }
-        let its_files: Vec<Included<'_>> = (files.iter())
-            .filter(|(name, _)| Some(name.as_str()) != hand)
-            .map(|(name, text)| Included { name, text })
-            .collect();
-        // The input's channels, derived ones included, by their names in it and in the merge.
-        let stored = layout
-            .channels
-            .iter()
-            .filter(|c| c.input == j)
-            .map(|c| (&*input.recording.channels[c.channel].name, &*c.name));
-        let computed = (derived.iter())
-            .filter(|(i, ..)| *i == j)
-            .map(|(_, own, name)| (&**own, &**name));
-        let own_names: Vec<(&str, &str)> = stored.chain(computed).collect();
-        let all: Vec<Value> = own_names.iter().map(|&(_, n)| n.into()).collect();
-        let names: BTreeMap<&str, &str> = own_names.into_iter().collect();
-        let places = Places::of((j, input), layout, derived)?;
-        let (mut no_channel, mut before, mut after) = (0, 0, 0);
-        let mut broken = input.left_out.len();
-        let mut named: Vec<String> = input.left_out.iter().take(LINES_NAMED).cloned().collect();
-        let lines = LinesOf::new(&input.header);
-        let mut painted = BTreeSet::new();
-        let carried_before = out.len();
-        for &Included { name: file, text } in annotations::in_include_order(&include, &its_files) {
-            let (Some(source), Some(first)) = (
-                annotations::generator_source(text),
-                annotations::generator_head_keys(text),
-            ) else {
-                notes.push(unread(file));
-                continue;
-            };
-            if let Some(note) = elsewhere(file, false, &first) {
-                notes.push(note);
-                continue;
-            }
-            let name = unique_generator(&source, &input.stem, &generators);
-            generators.insert(name.clone());
-            let later = annotations::later_generator(text);
-            let mut keys = Carried::new();
-            if name != source {
-                notes.push(Note::GeneratorRenamed {
-                    input: number,
-                    from: source.clone(),
-                    to: name.clone(),
-                });
-            }
-            let mut ids = HashSet::new();
-            let its_first = out.len();
-            for line in text.lines().filter(|l| !l.trim().is_empty()).skip(1) {
-                let (mut a, held, unknown) =
-                    match held(&source, line, (&lines, &input.header), later, &mut ids) {
-                        Ok(held) => held,
-                        Err(why) => {
-                            broken += 1;
-                            if named.len() < LINES_NAMED {
-                                named.push(why);
-                            }
-                            continue;
-                        }
-                    };
-                let (start, end) = match places.at(
-                    held.channels.iter().map(String::as_str),
-                    a.get("measure").and_then(|m| m["channel"].as_str()),
-                    (held.start, held.end),
-                ) {
-                    Place::At(start, end) => (start, end),
-                    out => {
-                        *match out {
-                            Place::Before => &mut before,
-                            Place::After => &mut after,
-                            _ => &mut no_channel,
-                        } += 1;
-                        continue;
-                    }
-                };
-                let channels: Vec<Value> = match held.channels.is_empty() {
-                    true => all.clone(),
-                    false => (held.channels.iter())
-                        .filter_map(|n| names.get(n.as_str()))
-                        .map(|&n| n.into())
-                        .collect(),
-                };
-                if channels.is_empty() {
-                    no_channel += 1;
-                    continue;
-                }
-                a.insert("channels".into(), channels.into());
-                a.insert("start".into(), start.into());
-                if let Some(e) = end {
-                    a.insert("end".into(), e.into());
-                }
-                if let Some(Value::Object(m)) = a.get_mut("measure") {
-                    match m
-                        .get("channel")
-                        .and_then(|c| c.as_str())
-                        .and_then(|c| names.get(c))
-                    {
-                        Some(&n) => {
-                            m.insert("channel".into(), n.into());
-                        }
-                        None => {
-                            a.remove("measure");
-                        }
-                    }
-                }
-                keys.extend(unknown);
-                painted.extend(held.paint);
-                out.push((name.clone(), a));
-            }
-            let carried = out.len() > its_first;
-            declaring.push(Declaring {
-                file: named_here(file),
-                keys: first.clone(),
-                head: carried.then_some(heads.len()),
-            });
-            if carried {
-                heads.push((name.clone(), first));
-            }
-            if !keys.is_empty() {
-                notes.push(Note::KeysCarried {
-                    input: number,
-                    stem: stem(),
-                    generator: name,
-                    keys: keys.into_iter().collect(),
-                });
-            }
-        }
-        carry_roles(&declaring, &painted, &mut heads, &mut roles);
-        if out.len() > carried_before {
-            notes.push(Note::AnnotationsCarried {
-                input: number,
-                stem: stem(),
-                count: out.len() - carried_before,
-            });
-        }
-        for (count, why) in [
-            (no_channel, "none of their channels is taken"),
-            (before, "they lie before the merged recording's start"),
-            (after, "they lie past the merged recording's end"),
-        ] {
-            if count > 0 {
-                notes.push(Note::AnnotationsLeftOut {
-                    input: number,
-                    stem: stem(),
-                    count,
-                    why,
-                });
-            }
-        }
-        if broken > 0 {
-            notes.push(Note::LinesLeftOut {
-                input: number,
-                stem: stem(),
-                count: broken,
-                named,
-            });
-        }
-    }
-    Ok((out, roles, heads))
-}
-
 /// Merges what `open` gives into `out`, from its start. It decodes only the channels it takes.
 /// A channel keeps its input's blocks as they are where they can be copied (`copies`), and the
 /// rest are encoded at `settings`' level and block size. `open` is called once, and once more
@@ -2893,7 +2555,7 @@ fn carried(
 /// returns `Error::Stopped` before the next block it decodes, or with the encoding's next run
 /// of items or next copied block, and `out` then holds nothing to keep.
 /// `tickwave verify` checks a merged recording against its inputs, through `expected`.
-pub fn merge<F: Write + Seek>(
+pub fn merge<F: Output>(
     open: &dyn Fn() -> Result<Vec<Input>, Error>,
     settings: &Settings,
     progress: &dyn Progress,
@@ -2909,37 +2571,31 @@ pub fn merge<F: Write + Seek>(
         mut notes,
         overlays,
     } = plan(&inputs, settings)?;
-    let (annotations, roles, heads) = carried(&inputs, &layout, &derived, &mut notes)?;
+    let sidecar = along(
+        &inputs,
+        (&layout, &derived),
+        settings,
+        &overlays,
+        &mut notes,
+    )?;
     let places = (inputs.iter().enumerate())
         .map(|input| Places::of(input, &layout, &derived).ok())
         .collect();
-    // One name declared differently by two inputs' generators would leave the merged sidecar
-    // refused by every reader.
-    let problems =
-        annotations::roles::declared(roles.iter().map(|(file, r)| (file.as_str(), &r[..]))).1;
-    if !problems.is_empty() {
-        return Err(Error::Roles(problems.join("; ")));
-    }
-    // With an overlay to write, the whole sidecar goes beside the merged recording, and nothing
-    // is bundled, so nothing is stored twice.
-    let (bundled, beside) = if overlays.is_empty() {
-        ((annotations, heads), None)
-    } else {
-        ((Vec::new(), Vec::new()), Some((annotations, heads)))
-    };
-    let mut options = options(settings, "merge");
-    options.bundle = (!bundled.0.is_empty()).then(|| Bundle::generated(settings.stem.clone()));
-    (options.annotations, options.heads) = bundled;
-    options.carried = true;
+    let options = options(settings, "merge");
     let header = written(open, inputs, &mut layout, options, progress, out)?;
-    let sidecar = beside.map(|(annotations, heads)| {
-        sidecar(
-            &settings.stem,
-            header.content_id,
-            &overlays,
-            annotations,
-            &heads,
-        )
+    let name = format!("{}.tickwave", settings.stem);
+    let mut files = sidecar.map(|s| s.files(&name, &settings.stem, header.content_id));
+    // With an overlay to write, the whole sidecar goes beside the merged recording.
+    if overlays.is_empty()
+        && let Some(files) = files.take()
+    {
+        halt(&progress.stop())?;
+        bundle(out, files, settings.level)?;
+    }
+    let sidecar = files.map(|mut files| {
+        let hand = format!("{}.annotations.toml", settings.stem);
+        let text = files.remove(&hand).unwrap_or_default();
+        std::iter::once((hand, text)).chain(files).collect()
     });
     Ok(Merged {
         header,
@@ -3087,66 +2743,6 @@ fn overlays(
         shared.truncate(OVERLAYS_AT_MOST);
     }
     shared
-}
-
-/// The merged recording's whole sidecar, to go beside it in place of a bundle, for the recording
-/// `id`: the hand-written file, of version 1.2, the first to hold overlays, with `overlays` and an
-/// `include` of each carried generator's file; then those files, in the order of their
-/// generators' first annotations, each named after `stem` and its first line given `id`, as the
-/// writer bundles them.
-fn sidecar(
-    stem: &str,
-    id: ContentId,
-    overlays: &[Shared],
-    annotations: Annotations,
-    heads: &Heads,
-) -> Vec<(String, String)> {
-    let mut generators: Vec<String> = Vec::new();
-    let mut files: Vec<(String, String)> = Vec::new();
-    for (source, a) in annotations {
-        let g = match generators.iter().position(|g| *g == source) {
-            Some(g) => g,
-            None => {
-                let carried = heads.iter().find(|(name, _)| *name == source);
-                let head = bundled_head(&source, id, carried.map(|(_, keys)| keys), &[]);
-                files.push((generator_file_name(stem, &source), head + "\n"));
-                generators.push(source);
-                files.len() - 1
-            }
-        };
-        files[g].1 += &serde_json::to_string(&a).expect("a map serialises");
-        files[g].1.push('\n');
-    }
-    // A JSON string is a TOML basic string: serde_json escapes nothing TOML lacks.
-    let quoted = |s: &str| serde_json::to_string(s).expect("a string serialises");
-    let mut hand = format!(
-        "format = \"tickwave-annotations/1.2\"\nrecording_id = {}\n",
-        quoted(&id.to_string())
-    );
-    if !files.is_empty() {
-        let include: Vec<String> = files.iter().map(|(name, _)| quoted(name)).collect();
-        hand += &format!("include = [{}]\n", include.join(", "));
-    }
-    for t in overlays {
-        hand += "\n[[overlay]]\n";
-        if t.name.len() <= LABEL_BYTES {
-            hand += &format!("label = {}\n", quoted(&t.name));
-        }
-        let scale = if t.one_unit { "shared" } else { "own" };
-        hand += &format!("scale = \"{scale}\"\ntraces = [\n");
-        for (place, channel) in t.traces.iter().enumerate() {
-            hand += &format!("  {{ channel = {}", quoted(channel));
-            // A trace past the fourth gives its own dash: dots, further apart for each later one.
-            if place >= UNDASHED_AT_MOST {
-                let gap = ((place - 2) as f64).min(DASH_AT_MOST);
-                hand += &format!(", dash = [1, {gap}]");
-            }
-            hand += " },\n";
-        }
-        hand += "]\n";
-    }
-    files.insert(0, (format!("{stem}.annotations.toml"), hand));
-    files
 }
 
 /// A source as the order check names it.

@@ -453,15 +453,22 @@ tickwave merge run1.tickwave run2.tickwave run3.tickwave \
     --anchor @trigger --overlay -o runs.tickwave
 ```
 
-The overlays are in a sidecar beside the result, `runs.annotations.toml`. A sidecar is a text file
-that goes with a recording, with its notes and its decoders. If there's one by that name already,
-`merge` stops, so move it first.
+The overlays are in a sidecar beside the result, `runs.annotations.toml`, with whatever else comes
+along. A sidecar is a text file that goes with a recording, with its notes and its decoders. If
+there's one by that name already, `merge` stops, so move it first.
 
 ### What comes along
 
-The notes a program wrote come along, and stay on their edges. Notes written by hand don't, because
-their times are the old recording's, and `merge` says how many it left out. The decoders, overlays
-and persistence views in an old recording's sidecar stay behind too, so add those again.
+The notes on each recording come along and stay on their edges, whether you or a program wrote them.
+So do its decoders, overlays and persistence views. What was on a channel you leave out stays
+behind, and `merge` says how much that was and why.
+
+If two recordings have a note with the same id, the later one's gets its file's name in front, so
+`boot` from `run2.tickwave` becomes `run2-boot`. Decoders and persistence views do the same, and
+whatever refers to them follows. `merge` names each one it renamed.
+
+How a recording opens, such as its order of rows and the part it starts on, isn't carried, since the
+result is a new recording.
 
 A channel that's worked out from others, such as a power, comes along if the ones it's from do.
 

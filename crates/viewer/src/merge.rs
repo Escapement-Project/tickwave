@@ -315,6 +315,7 @@ pub fn add(
         level: PREVIEW_LEVEL,
         stem: name.clone(),
         inputs: inputs.iter().map(Input::stretched).collect(),
+        hand_written: false,
         ..merge::Settings::default()
     };
     let open = || inputs.iter().map(Input::read).collect();

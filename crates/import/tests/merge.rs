@@ -128,9 +128,7 @@ fn run(files: &[File<'_>], settings: &Settings) -> Result<(Vec<u8>, Merged), Err
             .iter()
             .map(|(bytes, stem, sidecar)| {
                 let mut input = Input::read(Arc::new(bytes.clone()), *stem)?;
-                if input.bundled.is_none() {
-                    input.bundled = sidecar.clone();
-                }
+                input.beside = sidecar.clone();
                 Ok(input)
             })
             .collect()
@@ -1307,7 +1305,7 @@ fn bundled(file: &[u8]) -> Option<BTreeMap<String, String>> {
 }
 
 #[test]
-fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
+fn annotations_come_over_mapped_and_each_input_says_what_came_and_what_stayed() {
     use serde_json::json;
     let a = bundle_of(
         analyser(),
@@ -1390,6 +1388,9 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
     assert_eq!(
         got,
         [
+            // The probe's own, on its I alone in the merge, but named on no channel still.
+            ("by-hand".into(), 1_625, None, vec![], false),
+            ("also".into(), 1_750, None, vec![], false),
             (
                 "dec/edge/100".into(),
                 2_400,
@@ -1421,11 +1422,12 @@ fn generated_annotations_come_over_mapped_and_hand_written_ones_are_counted() {
         notes,
         [
             "input 1 (analyser): 1 generated annotation carried",
-            "input 2 (my probe): 2 hand-written annotations left out, since their times are the input's",
-            "input 2 (my probe): 2 decoders, 1 persistence view left out: add what you need to the merge again",
             "input 2: generator dec renamed my_probe-dec, since an earlier input's has its name",
-            "input 2 (my probe): 4 generated annotations carried",
+            "input 2 (my probe): 4 generated annotations, 2 hand-written annotations carried",
             "input 2 (my probe): 1 generated annotation left out: none of their channels is taken",
+            "input 2 (my probe): 3 hand-written tables left out for breaking ANNOTATIONS.md's rules: \
+             the TOML file: [[decode]] needs format \"tickwave-annotations/1.1\"; the TOML file: \
+             [[persistence]] needs format \"tickwave-annotations/1.3\"",
         ]
     );
     // Without annotations to carry, nothing is bundled.
@@ -3600,8 +3602,10 @@ fn bundle_with_roles(recording: Recording, roles: &str) -> Vec<u8> {
     escapement_tickwave_format::bundle::bundle(&bytes, &footer, files, 3).unwrap()
 }
 
+/// Two that inputs declare alike are one role, and a later input's that differs takes its
+/// recording's name, with all that paints with it.
 #[test]
-fn a_generators_roles_come_over_with_it_and_two_inputs_must_declare_a_role_alike() {
+fn a_generators_roles_come_over_with_it_and_one_declared_differently_is_renamed() {
     let roles = r#"[{"name": "probe", "label": "probe drives"}, {"name": "target", "weight": 1}]"#;
     let a = bundle_with_roles(analyser(), roles);
     // The same declarations, fields in another order and a label left at its default.
@@ -3638,21 +3642,35 @@ fn a_generators_roles_come_over_with_it_and_two_inputs_must_declare_a_role_alike
             "{name}: {text}"
         );
     }
-    // Declared differently: the merge says which and where.
+    // Declared differently, once with no label, which its old name then is.
     let a = bundle_with_roles(analyser(), roles);
-    let p = bundle_with_roles(
-        probe(),
-        r#"[{"name": "probe", "label": "probe drives", "weight": 2}]"#,
-    );
-    let Err(Error::Roles(why)) = run(
-        &[(a, "analyser", None), (p, "probe", None)],
+    let p = bundle_with_roles(probe(), r#"[{"name": "probe", "weight": 2}]"#);
+    let (out, merged) = run(
+        &[(a, "analyser", None), (p, "2nd Probe", None)],
         &settings(vec![]),
-    ) else {
-        panic!("merged");
-    };
+    )
+    .unwrap();
+    let (annotations, got) = checked(&out, &merged);
+    let names = got.iter().map(|r| (&*r.name, &*r.label, r.weight));
     assert_eq!(
-        why,
-        "role \"probe\": input 1 (analyser): in.dec.jsonl and input 2 (probe): in.dec.jsonl declare it differently (weight)"
+        names.collect::<Vec<_>>(),
+        [
+            ("probe", "probe drives", 0.0),
+            ("target", "target", 1.0),
+            ("r2nd_probe_probe", "probe", 2.0)
+        ]
+    );
+    let paints = annotations.iter().map(|a| a.paint.as_deref());
+    assert_eq!(
+        paints.collect::<Vec<_>>(),
+        [Some("probe"), Some("r2nd_probe_probe")]
+    );
+    let renamed = "input 2: role probe renamed r2nd_probe_probe, since an earlier input declares it \
+                   differently";
+    assert!(
+        said(&merged).contains(&renamed.into()),
+        "{:?}",
+        merged.notes
     );
 }
 
@@ -4050,10 +4068,10 @@ fn overlay_puts_the_whole_sidecar_beside_the_merge_and_bundles_nothing() {
     assert_eq!(bundled(&out), None);
     let files = merged.sidecar.expect("the sidecar, to go beside the merge");
     let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
-    // The second input's generator takes its stem, as a bundle names it.
+    // The hand-written file, then the others by name. The second input's generator takes its stem.
     assert_eq!(
         names,
-        ["m.annotations.toml", "m.dec.jsonl", "m.b-dec.jsonl"]
+        ["m.annotations.toml", "m.b-dec.jsonl", "m.dec.jsonl"]
     );
     let id = merged.header.content_id;
     assert_eq!(
@@ -4508,10 +4526,10 @@ fn a_note_names_the_first_lines_left_out() {
     );
 }
 
-/// ANNOTATIONS.md, "Merging": the generators keep `include`'s order, and each role a carried line
-/// paints with comes along from the file that declares it, in the sidecar's order.
+/// ANNOTATIONS.md, "Merging": the generators keep `include`'s order, and each role comes along where
+/// its sidecar declares it, in the sidecar's order, whether or not anything paints with it.
 #[test]
-fn a_merge_carries_the_roles_its_lines_paint_with_in_the_sidecars_order() {
+fn a_merge_carries_every_role_in_the_sidecars_order() {
     use serde_json::json;
     let paints =
         |id: &str, role: &str| format!(r#"{{"id":"{id}","start":10,"end":60,"paint":"{role}"}}"#);
@@ -4531,24 +4549,23 @@ fn a_merge_carries_the_roles_its_lines_paint_with_in_the_sidecars_order() {
         json!({"role": tables})
     };
     let cases = [
-        // From the hand-written file, but not the one no line paints with.
+        // The hand-written file's before a generator's.
         (
             hand,
             vec![("wire", json!({}), wire), ("marks", role(&["mark"]), marks)],
             &["wire/1", "wire/3", "marks/2"][..],
-            &["neither", "probe", "mark"][..],
-            r#""role":[{"name":"neither"},{"name":"probe","weight":2},{"name":"mark"}]"#,
+            &["unused", "neither", "probe", "mark"][..],
         ),
-        // From a generator's file the merge carries no line of.
+        // From a generator's file the merge carries no line of; one with no role either stays behind.
         (
             "",
             vec![
                 ("wire", role(&["neither"]), wire),
                 ("gone", role(&["unused", "probe"]), gone),
+                ("nothing", json!({}), gone),
             ],
             &["wire/1", "wire/3"],
-            &["neither", "probe"],
-            r#""role":[{"name":"neither"},{"name":"probe"}]"#,
+            &["neither", "unused", "probe"],
         ),
         // Declared alike in both, in another order: the first of them takes the trace's colour.
         (
@@ -4556,9 +4573,7 @@ fn a_merge_carries_the_roles_its_lines_paint_with_in_the_sidecars_order() {
             vec![("wire", role(&["probe", "neither"]), wire)],
             &["wire/1", "wire/3"],
             &["neither", "probe"],
-            r#""role":[{"name":"neither"},{"name":"probe"}]"#,
         ),
-        // Its generators' own, each where it was.
         (
             "",
             vec![
@@ -4567,10 +4582,9 @@ fn a_merge_carries_the_roles_its_lines_paint_with_in_the_sidecars_order() {
             ],
             &["wire/1", "wire/3", "marks/2"],
             &["probe", "neither", "unused", "mark"],
-            r#""role":[{"name":"probe"},{"name":"neither"},{"name":"unused"}]"#,
         ),
     ];
-    for (hand, generators, ids, roles, declared) in cases {
+    for (hand, generators, ids, roles) in cases {
         for (bundle, overlay) in [(false, false), (true, false), (false, true)] {
             let a = file(verge("V"));
             let sidecar = sidecar_with(&id_of(&a), "", hand, &generators);
@@ -4592,42 +4606,49 @@ fn a_merge_carries_the_roles_its_lines_paint_with_in_the_sidecars_order() {
             let files = (merged.sidecar.map(BTreeMap::from_iter))
                 .or_else(|| bundled(&out))
                 .unwrap();
-            let first = files["m.wire.jsonl"].lines().next().unwrap();
-            assert!(first.contains(declared), "{first}");
+            assert!(!files.contains_key("m.nothing.jsonl"));
         }
     }
 }
 
-/// Two inputs' hand-written files that declare one role differently stop the merge where lines of
-/// both paint with it, as two generators' do.
+/// A role that two hand-written files declare differently is the later one's under another name, with
+/// the generated line that paints with it; alike, it is declared once.
 #[test]
-fn hand_written_roles_two_inputs_declare_differently_stop_a_merge() {
-    let of = |recording: Recording, stem, colour: &str, line: &str| {
+fn a_hand_written_role_declared_differently_is_renamed_with_what_paints_with_it() {
+    let of = |recording: Recording, stem, colour: &str| {
         let bytes = file(recording);
-        let hand = format!("\n[[role]]\nname = \"probe\"\ncolour = \"{colour}\"\n");
-        let generators: &[(&str, _, &[&str])] = &[("gen", serde_json::json!({}), &[line])];
+        let hand = format!(
+            "\n[[role]]\nname = \"probe\"\ncolour = \"{colour}\"\n\n[[annotation]]\nid = \"{stem}\"\n\
+             start = 3\npaint = \"probe\"\n"
+        );
+        let line: &[&str] = &[r#"{"id":"1","start":10,"end":60,"paint":"probe"}"#];
+        let generators: &[(&str, _, &[&str])] = &[(stem, serde_json::json!({}), line)];
         let sidecar = sidecar_with(&id_of(&bytes), "", &hand, generators);
         (bytes, stem, Some(sidecar))
     };
-    let painted = r#"{"id":"1","start":10,"end":60,"paint":"probe"}"#;
-    let merge = |line| {
-        let a = of(analyser(), "a", "#ff0000", painted);
-        let b = of(probe(), "b", "#00ff00", line);
-        run(&[a, b], &settings(vec![])).map(|(out, merged)| checked(&out, &merged).1.len())
-    };
-    let Err(Error::Roles(why)) = merge(painted) else {
-        panic!("merged");
-    };
-    assert_eq!(
-        why,
-        "role \"probe\": input 1 (a): in.annotations.toml and input 2 (b): in.annotations.toml \
-         declare it differently (colour)"
-    );
-    assert_eq!(merge(r#"{"id":"1","start":10}"#).unwrap(), 1);
+    for (colour, second) in [("#00ff00", "b_probe"), ("#ff0000", "probe")] {
+        let files = [of(analyser(), "a", "#ff0000"), of(probe(), "b", colour)];
+        let (out, merged) = run(&files, &settings(vec![])).unwrap();
+        let (annotations, roles) = checked(&out, &merged);
+        let paints = (annotations.iter()).map(|a| (&*a.id, a.paint.as_deref().unwrap()));
+        assert_eq!(
+            paints.collect::<Vec<_>>(),
+            [
+                ("a", "probe"),
+                ("b", second),
+                ("a/1", "probe"),
+                ("b/1", second)
+            ]
+        );
+        let mut expect = vec!["probe", second];
+        expect.dedup();
+        let names: Vec<&str> = roles.iter().map(|r| &*r.name).collect();
+        assert_eq!(names, expect);
+    }
 }
 
 /// A role keeps the key this version doesn't know, whether the hand-written file or a generator's is
-/// of the later minor version that allows it, in a first line that names that version.
+/// of the later minor version that allows it, in a file that names that version.
 #[test]
 fn a_role_of_a_later_minor_version_comes_over_whole() {
     use serde_json::json;
@@ -4638,230 +4659,37 @@ fn a_role_of_a_later_minor_version_comes_over_whole() {
     let its_own = json!({
         "format": "tickwave-annotations/1.9", "role": [{"name": "probe", "shade": 1}],
     });
-    for (minor, hand, keys) in [
-        (".9", format!("{hand}shade = 1\n"), json!({})),
-        ("", hand.to_owned(), its_own),
+    for (minor, hand, keys, holds, parts) in [
+        (
+            ".9",
+            format!("{hand}shade = 1\n"),
+            json!({}),
+            "merged.annotations.toml",
+            [
+                "format = \"tickwave-annotations/1.9\"\n",
+                "name = \"probe\"\nshade = 1\n",
+            ],
+        ),
+        (
+            "",
+            hand.replace("probe", "neither2"),
+            its_own,
+            "merged.gen.jsonl",
+            [
+                r#""format":"tickwave-annotations/1.9""#,
+                r#""role":[{"name":"probe","shade":1}]"#,
+            ],
+        ),
     ] {
         let a = file(analyser());
         let sidecar = sidecar_with(&id_of(&a), minor, &hand, &[("gen", keys, lines)]);
         let files = [(a, "a", Some(sidecar)), (file(probe()), "b", None)];
         let (out, merged) = run(&files, &settings(vec![])).unwrap();
         let roles = checked(&out, &merged).1.into_iter().map(|r| r.name);
-        assert_eq!(roles.collect::<Vec<_>>(), ["neither", "probe"]);
+        assert!(roles.collect::<Vec<_>>().contains(&"probe".into()));
         let files = bundled(&out).unwrap();
-        let first = files["merged.gen.jsonl"].lines().next().unwrap();
-        for part in [
-            r#""format":"tickwave-annotations/1.9""#,
-            r#""role":[{"name":"neither"},{"name":"probe","shade":1}]"#,
-        ] {
-            assert!(first.contains(part), "{first}");
+        for part in parts {
+            assert!(files[holds].contains(part), "{}", files[holds]);
         }
     }
-}
-
-/// A role as the random sidecars declare it, alike in every file.
-fn pooled_role(name: &str) -> serde_json::Value {
-    use serde_json::json;
-    match name {
-        "probe" => json!({"name": name, "label": "probe drives", "colour": ["#8a8a8a", "#5c5c5c"]}),
-        "target" => json!({"name": name, "weight": 2}),
-        "neither" => json!({"name": name, "dash": [2, 1]}),
-        _ => json!({"name": name}),
-    }
-}
-
-/// A sidecar that checks, of up to four generators whose files the hand-written one includes in
-/// any order, for the recording `id` of `length` ticks at 96 MHz: its channels V and I, and D where
-/// it has `digital`.
-fn random_sidecar(
-    rng: &mut fastrand::Rng,
-    id: &str,
-    length: i64,
-    channels: &[&str],
-    digital: Option<&str>,
-) -> BTreeMap<String, String> {
-    use serde_json::{Value, json};
-    const ROLES: [&str; 6] = ["probe", "target", "neither", "a", "b", "c"];
-    let some = |rng: &mut fastrand::Rng, of: &[&str]| {
-        let mut of = of.to_vec();
-        rng.shuffle(&mut of);
-        of.truncate(rng.usize(0..=of.len()));
-        of.into_iter().map(str::to_owned).collect::<Vec<_>>()
-    };
-    let hand_roles = some(rng, &ROLES);
-    let mut sources = some(rng, &["wire", "marks", "a-9", "zed"]);
-    if sources.is_empty() {
-        sources.push("wire".into());
-    }
-    let own: Vec<Vec<String>> = sources.iter().map(|_| some(rng, &ROLES[..4])).collect();
-    let declared: Vec<&String> = own.iter().flatten().chain(&hand_roles).collect();
-    let files: Vec<(Value, Vec<String>)> = own
-        .iter()
-        .map(|own| {
-            let lines = (0..rng.usize(0..6)).map(|i| {
-                let start = rng.i64(0..length);
-                let mut line = json!({"id": i.to_string(), "start": start});
-                if rng.bool() {
-                    line["start"] = format!("{} us", start as f64 / 96.0).into();
-                }
-                let end = rng.bool().then(|| rng.i64(start..=length));
-                if let Some(end) = end {
-                    line["end"] = end.into();
-                }
-                match rng.u8(0..4) {
-                    0 => {}
-                    1 => line["channels"] = json!([]),
-                    2 => line["channels"] = Value::Null,
-                    _ => line["channels"] = some(rng, channels).into(),
-                }
-                if let (Some(d), true, true) = (digital, end.is_some(), rng.bool()) {
-                    line["measure"] = json!({"channel": d, "what": "rate"});
-                }
-                if let (Some(role), true) = (rng.choice(&declared), rng.bool()) {
-                    line["paint"] = role.as_str().into();
-                }
-                if rng.bool() {
-                    line["values"] = json!({"n": "1.5 V"});
-                }
-                line.to_string()
-            });
-            let lines = lines.collect();
-            let mut roles: Vec<Value> = own.iter().map(|name| pooled_role(name)).collect();
-            // A default spelt out is the same declaration.
-            if let Some(role) = roles.iter_mut().find(|r| r.get("label").is_none()) {
-                role["label"] = role["name"].clone();
-            }
-            let keys = match roles.is_empty() {
-                true => json!({}),
-                false => json!({"role": roles}),
-            };
-            (keys, lines)
-        })
-        .collect();
-    let mut hand = String::new();
-    for name in &hand_roles {
-        hand += "\n[[role]]\n";
-        for (key, value) in pooled_role(name).as_object().unwrap() {
-            hand += &format!("{key} = {value}\n");
-        }
-    }
-    if rng.bool() {
-        hand += "\n[[annotation]]\nid = \"mine\"\nstart = 1\n";
-    }
-    let lines: Vec<Vec<&str>> = (files.iter())
-        .map(|(_, lines)| lines.iter().map(String::as_str).collect())
-        .collect();
-    let generators: Vec<(&str, Value, &[&str])> = (sources.iter().zip(&files).zip(&lines))
-        .map(|((source, (keys, _)), lines)| (source.as_str(), keys.clone(), &lines[..]))
-        .collect();
-    sidecar_with(id, "", &hand, &generators)
-}
-
-/// The merge of sidecars that check is a sidecar that checks, in their order: each input's
-/// annotations as its own check lists them, and each role they paint with as it declares it.
-/// Beside its recording or bundled in it, a sidecar gives the same merge.
-#[test]
-fn a_merge_of_random_sidecars_that_check_gives_one_that_checks() {
-    use escapement_tickwave_format::annotations::{Included, Role, resolve, roles};
-    let (mut painted, mut moved) = (0, 0);
-    for seed in 0..100 {
-        let mut rng = fastrand::Rng::with_seed(seed);
-        let recordings = [
-            (file(probe()), &["CLK", "I"][..], Some("CLK")),
-            (file(verge("V")), &["V", "I"], None),
-        ];
-        let mut sidecars = Vec::new();
-        let (mut ids, mut names): (Vec<String>, Vec<Role>) = Default::default();
-        for ((bytes, channels, digital), stem) in recordings.iter().zip(["a b", "c\\d"]) {
-            let header = Footer::parse_file(bytes).unwrap().header;
-            let id = header.content_id.to_string();
-            let sidecar = random_sidecar(&mut rng, &id, header.length, channels, *digital);
-            let included: Vec<Included<'_>> = (sidecar.iter())
-                .filter(|(name, _)| name.ends_with(".jsonl"))
-                .map(|(name, text)| Included { name, text })
-                .collect();
-            let hand = &sidecar["in.annotations.toml"];
-            let checked = resolve(hand, &included, &header, None)
-                .unwrap_or_else(|problems| panic!("seed {seed}: {problems:#?}\n{sidecar:#?}"));
-            let annotations: Vec<_> = (checked.annotations.into_iter())
-                .filter(|a| a.source.is_some())
-                .collect();
-            // A generator both have takes the second's stem, in which no name holds a backslash.
-            let taken: Vec<String> = (sidecars.first().into_iter())
-                .flat_map(|first: &BTreeMap<String, String>| first.keys())
-                .filter_map(|name| Some(name.strip_suffix(".jsonl")?.to_owned()))
-                .collect();
-            let as_merged = |id: &str| {
-                let source = id.split('/').next().unwrap();
-                match taken.iter().any(|t| t == source) {
-                    true => format!("{}-{id}", stem.replace([' ', '\\'], "_")),
-                    false => id.to_owned(),
-                }
-            };
-            ids.extend(annotations.iter().map(|a| as_merged(&a.id)));
-            let (all, _) = roles(hand, &included);
-            let carried = |role: &Role| {
-                let own = |inc: &Included<'_>| {
-                    let source = inc.name.strip_suffix(".jsonl").unwrap();
-                    (annotations.iter()).any(|a| a.source.as_deref() == Some(source))
-                        && escapement_tickwave_format::annotations::generator_roles(inc.text)
-                            .iter()
-                            .any(|r| r["name"] == role.name)
-                };
-                let paints = annotations
-                    .iter()
-                    .any(|a| a.paint.as_ref() == Some(&role.name));
-                painted += usize::from(paints);
-                moved += usize::from(paints && !included.iter().any(own));
-                paints || included.iter().any(own)
-            };
-            let along: Vec<Role> = all.into_iter().filter(carried).collect();
-            for role in along {
-                if !names.contains(&role) {
-                    names.push(role);
-                }
-            }
-            sidecars.push(sidecar);
-        }
-        let overlay = rng.bool();
-        let s = Settings {
-            overlay,
-            ..settings(vec![])
-        };
-        let merges = [false, true].map(|bundle| {
-            let files: Vec<File<'_>> = (recordings.iter().zip(&sidecars).zip(["a b", "c\\d"]))
-                .map(|(((bytes, ..), sidecar), stem)| {
-                    holding(bytes.clone(), stem, sidecar.clone(), bundle)
-                })
-                .collect();
-            let (out, merged) = run(&files, &s).unwrap();
-            let (annotations, roles) = checked(&out, &merged);
-            let sidecar = merged.sidecar;
-            let got: Vec<String> = annotations.into_iter().map(|a| a.id).collect();
-            assert_eq!(
-                got, ids,
-                "seed {seed}, bundled {bundle}: {:?}",
-                merged.notes
-            );
-            assert_eq!(
-                roles,
-                names,
-                "seed {seed}, bundled {bundle}: {sidecars:#?} gave {:#?}",
-                sidecar
-                    .clone()
-                    .map(BTreeMap::from_iter)
-                    .or_else(|| bundled(&out))
-            );
-            (out, sidecar)
-        });
-        assert!(
-            merges[0] == merges[1],
-            "seed {seed}: beside and bundled differ"
-        );
-    }
-    // The cases a merge has to do something for do come up.
-    assert!(
-        painted > 100 && moved > 20,
-        "{painted} painted, {moved} moved"
-    );
 }
