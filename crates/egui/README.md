@@ -1374,7 +1374,9 @@ settings" until pressed again, which puts the reader's back, and any other chang
 `Settings::can_switch` says whether the reader's analyses differ from the recording's tables, their order
 included.
 
-`Decode::recipe` gives the recipe as the reader has changed it, so you can save it.
+`Decode::recipe` gives the recipe as the reader has changed it, so you can save it. `Decode::take_recipe`
+has the decode go on with one you kept, for an Undo of yours. What's the same in both goes on as it is.
+`Decode::row_of` says where an analysis's first row lies, if you want to bring it into sight.
 
 ## The demo
 

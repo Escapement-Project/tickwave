@@ -6,8 +6,9 @@ use egui::{Pos2, Response, Ui};
 use escapement_tickwave_present::decoding::{Change, Lane, Running};
 use escapement_tickwave_present::rows::Row;
 
-use super::{Decode, DecodeState, Phase};
+use super::{Decode, DecodeState, Phase, laid};
 use crate::decoder_row::DecoderRow;
+use crate::graph::RowAt;
 use crate::keys::{self, KEYS};
 
 /// A menu the reader asked for on a decoder's row (`DecodeState::take_row_menu`): the decoder, by its
@@ -91,6 +92,15 @@ impl Decode {
             listed: None,
             place: place.filter(|_| folds).cloned(),
         })
+    }
+
+    /// Where the first row of the analysis of this `id` lay as the view last drew it.
+    pub fn row_of(&self, state: &DecodeState, id: &str) -> Option<RowAt> {
+        let g = self.lock();
+        let Phase::Running(r) = &g.phase else {
+            return None;
+        };
+        laid(state.listed.as_ref(), state.shown.as_ref()?, g.run)?.first_of(lane(r, id)?)
     }
 
     /// Takes the analysis of this `id` off, and every one that reads it, as its sheet does.

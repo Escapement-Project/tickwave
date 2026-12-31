@@ -186,6 +186,36 @@ impl Decode {
         }
     }
 
+    /// Has the decode have the analyses of `to` in place of its own, for a host that takes a change of
+    /// the reader's back. One that is alike in both goes on as it is; one that can't be bound leaves them
+    /// all as they are, and the sheet says why.
+    pub fn take_recipe(&self, state: &mut DecodeState, to: &Recipe) {
+        let mut g = self.lock();
+        if !matches!(g.phase, Phase::Running(_)) {
+            drop(g);
+            return self.rebuild(to.clone(), false);
+        }
+        let Inner {
+            phase: Phase::Running(r),
+            recipe,
+            refused,
+            ..
+        } = &mut *g
+        else {
+            return;
+        };
+        let carried = carry(r, &state.chosen);
+        let had = recipe.clone();
+        let afresh = r.take_recipe(recipe, to, refused, &self.registry());
+        let made = refused.is_none() && afresh.is_none() && *recipe != had;
+        if made {
+            g.mine = None;
+            g.shown = None;
+        }
+        drop(g);
+        self.changed(state, afresh, carried, made);
+    }
+
     /// Has the decode make `change`; why it was refused is in `Inner::refused`.
     pub(super) fn make(&self, state: &mut DecodeState, change: Change) {
         let mut g = self.lock();
