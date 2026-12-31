@@ -1,0 +1,16 @@
+# SPI on a recording's SCK, CS, MOSI and MISO, with a serial flash's commands stacked on it.
+
+[[decode]]
+id = "spi"
+decoder = "spi"
+version = 1
+label = "SPI"
+inputs = { SCK = "SCK", CS = "CS", MOSI = "MOSI", MISO = "MISO" }
+settings = { together = "flash commands" }
+
+[[decode]]
+id = "flash"
+decoder = "flash"
+version = 1
+label = "Flash"
+inputs = { transactions = { analysis = "spi" } }

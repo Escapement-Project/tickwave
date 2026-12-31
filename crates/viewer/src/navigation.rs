@@ -416,8 +416,8 @@ impl Catalog {
     }
 
     /// What the decode said of each alias the old catalog shares with this one, by id and
-    /// citation: the decode told the old one, which took its changes while this was read. An
-    /// alias whose citation changed waits for a decode to say where the new one is.
+    /// citation: it says that once, and said it to the old one. An alias whose citation changed
+    /// waits for a decode to say where the new one is.
     fn carry_aliases(&mut self, old: &Catalog) {
         self.bound = old.bound;
         for (id, &index) in &self.aliases {
@@ -792,6 +792,10 @@ impl Navigation {
     }
 
     pub fn sync_aliases(&mut self, decoder: Option<&Decode>) {
+        // The decode says each change once, and one to an alias this catalog hasn't would be lost.
+        if self.next.is_some() {
+            return;
+        }
         let List::Ready(catalog) = &mut self.list else {
             return;
         };

@@ -262,6 +262,7 @@ fn the_empty_window_opens_a_recent_one() {
         assert_eq!(place(&nodes, still), place(&before, still), "{still}");
     }
     assert_eq!(place(&nodes, "energy.tickwave"), at, "in its place");
+    rest(&ctx);
     after(&mut app, &ctx, WIDE, click(at.center()));
     open(&mut app, &ctx, "the last");
     let name = app.tab.capture.as_ref().unwrap().source.name();

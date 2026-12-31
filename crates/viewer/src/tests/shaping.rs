@@ -644,6 +644,33 @@ fn what_a_row_says_is_never_cut_by_its_fields() {
     comes(&mut app, "digital_3_2", "+2.857\u{a0}\u{b5}s");
 }
 
+/// The names' column has room for its widest name, which isn't the one with the most letters.
+#[test]
+fn a_name_of_few_wide_letters_shows_whole() {
+    let (long, wide) = ("i".repeat(12), "W".repeat(8));
+    let dir = tempfile::tempdir().unwrap();
+    let vcd = dir.path().join("names.vcd");
+    let vars = format!("$var wire 1 ! {long} $end\n$var wire 1 \" {wide} $end\n");
+    let edges = "#0\n0!\n0\"\n#10\n1!\n1\"\n#20\n0!\n0\"\n";
+    let whole = format!("$timescale 1 ns $end\n{vars}$enddefinitions $end\n{edges}");
+    std::fs::write(&vcd, whole).unwrap();
+    let ctx = desktop_context();
+    let mut app = app(None);
+    dropping(&mut app, &ctx, &[vcd]);
+    settled(&mut app, &ctx, "names");
+    let out = frame(&mut app, &ctx, vec![], false, None);
+    let said: Vec<_> = (out.shapes.iter())
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.elided)),
+            _ => None,
+        })
+        .collect();
+    out.drop_without_applying_deltas();
+    for name in [long, wide] {
+        assert!(said.contains(&(name.clone(), false)), "{name} in {said:?}");
+    }
+}
+
 /// An SVG of a capture not yet saved has the rows that Save writes: the names typed, and no row for a
 /// channel left out, though the window has one.
 #[test]

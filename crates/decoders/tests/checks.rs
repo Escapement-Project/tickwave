@@ -12,7 +12,7 @@ use common::uart_wire::{N81, Sender};
 use common::*;
 use escapement_tickwave_decode::testing::{Checks, Failed, Layer};
 use escapement_tickwave_decode::{Factory, Setting, Span, Tick};
-use escapement_tickwave_decoders::{can, cjtag, clock, i2c, jtag, smbus, spi, swd, uart};
+use escapement_tickwave_decoders::{can, cjtag, clock, flash, i2c, jtag, smbus, spi, swd, uart};
 
 /// Runs `check` on twelve sound wires of `wire`, given up to 24 ticks at which one of its lines
 /// changes, or the tick after.
@@ -145,6 +145,24 @@ fn decoders_give_after_a_gap_what_they_would_beginning_there() {
             };
             checks.after_a_gap(w, &at.iter().map(gap).collect::<Vec<Span>>())
         });
+    }
+}
+
+#[test]
+fn a_flash_on_spi_holds_to_them_all() {
+    let layer = |factory, settings, on| Layer {
+        factory,
+        settings,
+        on,
+    };
+    let together = vec![("together", Setting::Name("flash commands".into()))];
+    let checks = Checks::stack(vec![
+        layer(spi::factory(), together, None),
+        layer(flash::factory(), vec![], Some(0)),
+    ]);
+    for seed in 0..60 {
+        let w = sent::flash(&mut fastrand::Rng::with_seed(seed));
+        (checks.all(&w)).unwrap_or_else(|e| panic!("seed {seed}: {e}"));
     }
 }
 

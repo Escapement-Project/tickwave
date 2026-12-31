@@ -31,14 +31,17 @@ pub(super) fn capture(app: &mut App) -> &mut Capture {
 }
 
 /// `op` applied to the shown capture's annotation document, read first where it isn't, and
-/// landed.
+/// landed, in the list too.
 pub(super) fn edit(app: &mut App, ctx: &Context, op: Op) {
     let idle = |app: &App| (app.tab.capture.as_ref().unwrap().document()).is_some_and(|d| d.idle());
     if !capture(app).edit(ctx, op.clone()) {
         run_until(app, ctx, SIZE, "the document", idle);
         assert!(capture(app).edit(ctx, op), "applied");
     }
-    run_until(app, ctx, SIZE, "the change", idle);
+    run_until(app, ctx, SIZE, "the change", |app| {
+        let capture = app.tab.capture.as_ref().unwrap();
+        idle(app) && !capture.reading_notes()
+    });
 }
 
 /// A note `id` from `start` to `end` ticks, on `channels`, none for every channel.

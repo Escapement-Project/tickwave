@@ -14,9 +14,6 @@ use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
 use crate::shelf::rows::Key as RowKey;
 use crate::shelf::{By, Did, NoteCard, Scene, Writes};
-
-/// How large the rest of a note's words is set, by the labels.
-const TEXT: f32 = 14.0 / 13.0;
 const ABOUT: &str = "Write one of your own about it";
 const AGAIN: &str =
     "Write one of your own about it: its program writes this one again each time it runs";
@@ -84,7 +81,7 @@ impl Parts for One<'_> {
             });
         }
         if let Some(text) = &note.text {
-            let font = FontId::new(p.labels.size * TEXT, p.labels.family.clone());
+            let font = p.labels.clone();
             let wide = room
                 .width()
                 .min(72.0 * ui.fonts_mut(|f| f.glyph_width(&font, '0')));

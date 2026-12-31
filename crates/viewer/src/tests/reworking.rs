@@ -160,7 +160,7 @@ impl Shown {
         settled(&mut self.app, &self.ctx, "the recording");
         run_until(&mut self.app, &self.ctx, SIZE, "the notes", |app| {
             let capture = app.tab.capture.as_ref().unwrap();
-            capture.document().is_none_or(|d| d.idle()) && !capture.reading_notes()
+            !capture.notes_busy() && !capture.reading_notes()
         });
     }
 
@@ -175,9 +175,15 @@ impl Shown {
         assert_eq!(problem, None);
     }
 
-    fn discard(&mut self, answer: &str) {
+    /// Presses what discards the changes, which is off until the menu it's in has had the notes read.
+    fn ask_discard(&mut self) {
         self.press("More ways to save, and to discard");
+        self.settled();
         self.press("Discard the changes");
+    }
+
+    fn discard(&mut self, answer: &str) {
+        self.ask_discard();
         let asks = format!("{LOSE} Discard the changes and lose them?");
         assert!(self.says(&asks), "{asks}");
         self.press(answer);
@@ -186,8 +192,7 @@ impl Shown {
 
     /// Discards changes that notes are among.
     fn discard_both(&mut self) {
-        self.press("More ways to save, and to discard");
-        self.press("Discard the changes");
+        self.ask_discard();
         self.press("Discard changes");
         self.settled();
         assert!(self.capture().stage.reworked().is_none());
@@ -613,6 +618,7 @@ fn leaving_one_that_no_file_has_asks_first() {
     let mut s = Shown::new("energy.tickwave", "never.tickwave");
     s.power("Drawn");
     let asks = |s: &mut Shown, words: &str| {
+        rest(&s.ctx);
         frame(&mut s.app, &s.ctx, vec![], true, None).drop_without_applying_deltas();
         assert!(
             s.says(&format!("{words} Close the window and lose them?")),
@@ -698,6 +704,9 @@ fn the_caret_stays_in_a_note_that_is_being_written() {
         gate.reached.load(std::sync::atomic::Ordering::Relaxed) > 0
     });
     s.press("Write a note");
+    until(&mut s.app, &s.ctx, "the form", |app| {
+        app.tab.capture.as_ref().unwrap().editing()
+    });
     typing(&mut s.app, &s.ctx, "What happens here", "The supply");
     let field = s.ctx.memory(|m| m.focused());
     assert!(field.is_some(), "the caret is in its words");

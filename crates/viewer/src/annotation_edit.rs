@@ -225,6 +225,8 @@ enum After {
     Decoders,
     Expected,
     Rows,
+    /// The notes', in another order.
+    Order,
     Other,
 }
 
@@ -429,6 +431,11 @@ impl Document {
         self.entries != self.saved_entries || !self.gone.is_empty()
     }
 
+    /// Whether a change to the notes is still on its way into the text.
+    pub fn notes_landing(&self) -> bool {
+        matches!(self.pending, Some((_, After::Note | After::Order)))
+    }
+
     /// How many notes of agents the reader has taken out that Save hasn't.
     pub fn agents_gone(&self) -> usize {
         self.gone.len()
@@ -585,7 +592,7 @@ impl Document {
             false => Some(from + 1).filter(|&to| to < of),
         };
         if let Some(to) = to {
-            self.edit(ctx, Op::Move { from, to }, After::Other);
+            self.edit(ctx, Op::Move { from, to }, After::Order);
         }
     }
 
@@ -831,7 +838,7 @@ impl Document {
             After::Decoders => self.unwritten = Some(unwritten(DECODERS, &why)),
             After::Expected => self.unwritten = Some(unwritten("Which errors you expect", &why)),
             After::Rows => self.unwritten = Some(unwritten("Which channels share a row", &why)),
-            After::Other => self.problem = Some(why),
+            After::Order | After::Other => self.problem = Some(why),
         }
     }
 

@@ -133,6 +133,9 @@ struct Shared {
     /// The feeds started, each walking the decode from its start, for the tests.
     #[cfg(test)]
     feeds: AtomicU64,
+    /// The worker has parked.
+    #[cfg(test)]
+    parked: AtomicBool,
 }
 
 impl Shared {
@@ -258,6 +261,8 @@ impl Decode {
                 fold: Mutex::new(None),
                 #[cfg(test)]
                 feeds: AtomicU64::new(0),
+                #[cfg(test)]
+                parked: AtomicBool::new(false),
             }),
             open,
             registry: Mutex::new(registry),
@@ -775,6 +780,12 @@ impl Decode {
         self.lock_workers().len()
     }
 
+    /// Whether the worker has parked with all it was asked for taken in, for the tests.
+    #[cfg(test)]
+    pub(crate) fn parked(&self) -> bool {
+        self.shared.asked().is_none() && self.shared.parked.load(Ordering::Acquire)
+    }
+
     /// The window of the last `show` the worker has taken in and asked for, for the tests.
     #[cfg(test)]
     pub(crate) fn shown(&self) -> Option<Range<i64>> {
@@ -1033,12 +1044,21 @@ fn work(
                 ctx.request_repaint();
             }
             idle = true;
-            match failed.iter().filter_map(|f| f.due).min() {
-                Some(due) => std::thread::park_timeout(due.saturating_duration_since(now)),
-                None => std::thread::park(),
-            }
+            park(shared, failed.iter().filter_map(|f| f.due).min());
         }
     }
+}
+
+/// Parks the worker until there is more for it, or until `due`.
+fn park(_shared: &Shared, due: Option<Instant>) {
+    #[cfg(test)]
+    _shared.parked.store(true, Ordering::Release);
+    match due {
+        Some(due) => std::thread::park_timeout(due.saturating_duration_since(Instant::now())),
+        None => std::thread::park(),
+    }
+    #[cfg(test)]
+    _shared.parked.store(false, Ordering::Release);
 }
 
 /// `DecodeOptions::keeps_drawn`, unless the host says otherwise: past it, how far the pass has come

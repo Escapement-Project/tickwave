@@ -59,6 +59,7 @@ mod shared;
 mod sidecar;
 mod sketch;
 mod source;
+mod spent;
 mod split;
 mod spool;
 mod tab;
@@ -179,6 +180,7 @@ struct App {
     handed: Handed,
     /// The tabs, kept for the next start.
     reopened: Reopened,
+    spent: spent::Spent,
     /// What the window goes by.
     title: String,
     /// How large text and controls were as last looked at.
@@ -222,6 +224,7 @@ impl App {
             asking: Asking::default(),
             handed: Handed::default(),
             reopened,
+            spent: spent::Spent::default(),
             title: TITLE.into(),
             text: ctx.zoom_factor(),
             #[cfg(feature = "figures")]
@@ -427,6 +430,7 @@ impl eframe::App for App {
         if let Some(capture) = &mut self.tab.capture {
             capture.picture.before(ctx, raw);
         }
+        self.spent.before(ctx, raw, &self.tab);
     }
 
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
@@ -474,6 +478,7 @@ impl eframe::App for App {
         let tabs = self.behind.shown(&self.tab);
         let does = tabs::row(ui, &tabs, self.behind.place(), off);
         pressed.extend(does.into_iter().map(Command::Tab));
+        self.spent.tabs = ui.available_rect_before_wrap().top();
         // Each tab's controls are its own: what one had the focus on, or scrolled, isn't another's.
         let under = egui::UiBuilder::new()
             .id_salt(self.tab.id)
