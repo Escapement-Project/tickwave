@@ -12,17 +12,17 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 
 use escapement_tickwave_format::annotations::{self, Analysis, Included, exact_ticks};
-use escapement_tickwave_format::bundle::{Tail, bundled_tail};
+use escapement_tickwave_format::bundle::{Tail, bundled_tail_on};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{ContentId, Header};
 use escapement_tickwave_format::model::Ratio;
-use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
+use escapement_tickwave_format::writer::{Threads, bundled_head, generator_file_name};
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
 use super::along::own::{Own, Program};
 use super::along::{Left, Map, UNNAMED};
 use super::{Error, Input, Layout, Note, Place, Plan, Settings, halt, options, plan, written};
-use crate::convert::{Pass, Progress};
+use crate::convert::{Pass, Progress, Step};
 
 /// Where `trim` writes: a file, or bytes in memory. Bundling the sidecar replaces the end of what
 /// was written before it.
@@ -441,14 +441,27 @@ pub(super) fn bundle(
     let io = |e| Error::Io("the new recording".into(), e);
     let stop = progress.stop();
     halt(&stop)?;
-    progress.start(Pass::Bundle, 0);
     let size = file.seek(SeekFrom::End(0)).map_err(io)?;
     let footer = Footer::read(size, |at, length| read(file, at, length))?;
     let trailer = &footer.trailer;
     let record = read(file, trailer.footer_offset, trailer.footer_len)?;
-    let tail = bundled_tail(&record, &footer, files, level, |at, length| {
-        read(file, at, length)
-    })?;
+    let fetch = |at, length| read(file, at, length);
+    let mut step: Option<Step> = None;
+    let tail = bundled_tail_on(
+        &record,
+        &footer,
+        files,
+        level,
+        Threads::usual(),
+        fetch,
+        |done, all| {
+            match &step {
+                Some(step) if done > 0 => step(1),
+                _ => step = Some(progress.start(Pass::Bundle, all as u64)),
+            }
+            halt(&stop)
+        },
+    )?;
     let Tail::Append { keep, tail } = tail else {
         unreachable!("a file with no annotations has no parts among its data");
     };
