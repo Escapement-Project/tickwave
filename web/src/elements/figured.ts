@@ -8,6 +8,7 @@ import { isAbort, type AnalogChannel, type RecordingInfo, type Source } from "..
 import type { ListSource } from "./list.ts";
 import { figureColumn, NONE } from "./measure-rows.ts";
 import { SAMPLES_AT_MOST } from "./measured.ts";
+import { tr } from "../tr.ts";
 
 /** One of a channel's figures, over each row. */
 export interface Figured {
@@ -170,9 +171,9 @@ export class Totals {
   /** They all together, as that is shown, and why there is none; undefined until all are read. */
   get sum(): { readonly says: string; readonly why: string | null } | undefined {
     const r = this.#read;
-    if (this.#failed) return { says: NONE.says, why: "It can't be read" };
+    if (this.#failed) return { says: NONE.says, why: tr("It can't be read") };
     if (!r?.done) return undefined;
-    const why = r.sum === null ? "None of them holds a sample" : Number.isFinite(r.sum) ? null : "One of them holds too many samples to read";
+    const why = r.sum === null ? tr("None of them holds a sample") : Number.isFinite(r.sum) ? null : tr("One of them holds too many samples to read");
     return { says: saysFigure(this.#of!.figured, r.sum), why };
   }
 

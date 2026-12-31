@@ -23,6 +23,7 @@ import { ALIAS, USE_RECORDING, WATCH, type TickwaveView } from "./view.ts";
 import type { AliasState } from "../decode/protocol.ts";
 import { citesItem, type Analysis } from "../annotations.ts";
 import { mouseRests } from "./mouse.ts";
+import { tr } from "../tr.ts";
 
 const CSS = `
 :host { display: inline; font: inherit; line-height: inherit; color: inherit;
@@ -528,7 +529,7 @@ export class TickwaveRef extends TickwaveElement {
       const held = document.createElement("span");
       held.className = "held";
       const words = document.createElement("span");
-      held.append(words, ...["Use the recording's settings", "Use my settings"].map((w) => Object.assign(document.createElement("span"), { className: "widest", textContent: w })));
+      held.append(words, ...[tr("Use the recording's settings"), tr("Use my settings")].map((w) => Object.assign(document.createElement("span"), { className: "widest", textContent: w })));
       for (const w of held.querySelectorAll(".widest")) w.setAttribute("aria-hidden", "true");
       button.append(held);
       button.addEventListener("click", (e) => {
@@ -547,11 +548,11 @@ export class TickwaveRef extends TickwaveElement {
   #fillDiffers(state: AliasState | null): void {
     const box = this.#differs;
     if (!box || !state) return;
-    const line = `In the view: ${state.line}`;
+    const line = tr("In the view: {line}", { line: state.line });
     const state_ = box.querySelector(".state")!;
     if (state_.textContent !== line) state_.textContent = line;
     const words = box.querySelector(".held > span:not(.widest)")!;
-    const word = state.mine ? "Use my settings" : "Use the recording's settings";
+    const word = state.mine ? tr("Use my settings") : tr("Use the recording's settings");
     if (words.textContent !== word) words.textContent = word;
   }
 

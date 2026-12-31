@@ -6,6 +6,7 @@ import { deepActiveElement, el, keep, sayWhole } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { keepBy, type Placement } from "./keep-by.ts";
 import type { MenuItem } from "./menu.ts";
+import { tr } from "../tr.ts";
 
 export const SHEET_CSS = `
 /* Over a page's own header, which has 10 on the project's. */
@@ -40,7 +41,7 @@ export const SHEET_CSS = `
 `;
 
 export function closeButton(shut: () => void): HTMLButtonElement {
-  const b = Object.assign(document.createElement("button"), { type: "button", className: "close", title: "Shut", ariaLabel: "Shut" });
+  const b = Object.assign(document.createElement("button"), { type: "button", className: "close", title: tr("Shut"), ariaLabel: tr("Shut") });
   b.append(icon("close"));
   b.addEventListener("click", shut);
   return b;

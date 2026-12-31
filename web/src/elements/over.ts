@@ -7,6 +7,7 @@ import { el } from "./dom.ts";
 import { byFinger } from "./finger.ts";
 import { FLAGS_CSS, FLAGS_HTML, type Flags } from "./flags.ts";
 import { icon } from "./icons.ts";
+import { tr, trN } from "../tr.ts";
 
 /** The strip's height, that of the room under it, which the window opens onto the plot through, that
  * of the cursors' flags there, and that of what is over the strip, the corner's line with the names
@@ -181,13 +182,13 @@ export class Over {
       this.#errs = el("button", "errs");
       this.#errs.type = "button";
       this.#errs.setAttribute("part", "button errors-button");
-      this.#errs.title = "Go to the first";
+      this.#errs.title = tr("Go to the first");
       this.#errs.addEventListener("click", () => this.#host.toError());
       this.corner.querySelector(".gap")!.after(this.#errs);
     }
     this.#errs.hidden = n === 0;
     const count = el("b", null, n.toLocaleString("en-US"));
     count.prepend(icon("errors"));
-    this.#errs.replaceChildren(count, el("span", null, n === 1 ? "error" : "errors"));
+    this.#errs.replaceChildren(count, el("span", null, trN(n, "error", "errors")));
   }
 }

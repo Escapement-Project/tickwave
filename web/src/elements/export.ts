@@ -6,6 +6,7 @@ import type { ExportFormat } from "../convert/protocol.ts";
 import type { WasmSource } from "../wasm/client.ts";
 import { el } from "./dom.ts";
 import { FileForm } from "./file-form.ts";
+import { of as saidOf, tr, trMark, trN } from "../tr.ts";
 
 /** What the view shows, for the form to export of it. */
 export interface Exportable {
@@ -21,16 +22,16 @@ export interface Exportable {
   readonly between: [number, number] | null;
 }
 
-const LOWEST = "the lowest that keeps every edge";
-const NO_RATE = "not for a VCD";
+const LOWEST = trMark("the lowest that keeps every edge");
+const NO_RATE = trMark("not for a VCD");
 
 /** Opens the form over the view whose shadow root is `into`. `closed` runs once it closes. Gives
  * what closes it. */
 export function openExport(into: ShadowRoot, of: Exportable, closed: () => void): () => void {
   const form = new FileForm({
     key: "export",
-    title: `Export ${of.name}`,
-    does: "Export",
+    title: tr("Export {name}", { name: of.name }),
+    does: tr("Export"),
     source: of.source,
     closed,
     async write(file, on, signal) {
@@ -44,24 +45,24 @@ export function openExport(into: ShadowRoot, of: Exportable, closed: () => void)
       return { name: `${of.name}.${ask.format}`, file: exported.file, says: exported.missing };
     },
   });
-  const format = form.field("Format", el("select", null));
-  format.append(new Option("VCD", "vcd"), new Option("sigrok session (.sr)", "sr"));
-  const time = form.field("Time", el("select", null));
+  const format = form.field(trMark("Format"), el("select", null));
+  format.append(new Option("VCD", "vcd"), new Option(tr("sigrok session (.sr)"), "sr"));
+  const time = form.field(trMark("Time"), el("select", null));
   const spans = [
-    { label: "The whole recording", window: null },
-    ...(of.screen ? [{ label: "What's on screen", window: of.screen }] : []),
-    ...(of.between ? [{ label: "A to B", window: of.between }] : []),
+    { label: tr("The whole recording"), window: null },
+    ...(of.screen ? [{ label: tr("What's on screen"), window: of.screen }] : []),
+    ...(of.between ? [{ label: tr("A to B"), window: of.between }] : []),
   ];
   time.append(...spans.map((s, i) => new Option(s.label, String(i))));
   if (of.between) time.selectedIndex = spans.length - 1;
-  const rate = form.field("Sample rate", el("input", null), () => format.value === "sr");
-  const hint = () => (rate.placeholder = format.value === "sr" ? LOWEST : NO_RATE);
+  const rate = form.field(trMark("Sample rate"), el("input", null), () => format.value === "sr");
+  const hint = () => (rate.placeholder = saidOf(format.value === "sr" ? LOWEST : NO_RATE));
   format.addEventListener("change", () => {
     hint();
     form.draw();
   });
   hint();
-  if (of.hidden > 0) form.note(`${of.hidden} hidden ${of.hidden === 1 ? "channel is" : "channels are"} left out`);
+  if (of.hidden > 0) form.note(trN(of.hidden, "{n} hidden channel is left out", "{n} hidden channels are left out", { n: of.hidden }));
   form.open(into);
   return () => form.close();
 }

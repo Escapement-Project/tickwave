@@ -9,6 +9,7 @@ import { el } from "./dom.ts";
 import { fade } from "./fades.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
+import { tr, trN } from "../tr.ts";
 
 /** A cell, in the look of an error where `fault`: its name says why, as it is none. */
 export interface CellShown extends CellAnswer {
@@ -206,7 +207,7 @@ export class Cells {
     this.#host = host;
     this.el.append(this.#scroll);
     this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-label", "What it holds");
+    this.el.setAttribute("aria-label", tr("What it holds"));
     this.#scroll.addEventListener("keydown", (e) => this.#keys(e));
     this.#joint.setAttribute("class", "joint");
     this.#joint.setAttribute("aria-hidden", "true");
@@ -299,7 +300,7 @@ export class Cells {
     const wide = (text: string, font: number) => Math.ceil(this.#host.measure(text, fonts[font]));
     const alike = this.#alike(s.cells);
     const least = byFinger() ? FINGER_PX : LEAST;
-    const rest = s.moreCells > 0 ? `and ${s.moreCells.toLocaleString("en-US")} more` : null;
+    const rest = s.moreCells > 0 ? trN(s.moreCells, "and {n} more", { n: s.moreCells.toLocaleString("en-US") }) : null;
     const restWide = rest === null ? 0 : wide(rest, 1) + PAD + 10;
     const needs = s.cells.map((c): CellNeed => {
       const name = alike.has(c.line) || c.error ? 0 : wide(c.name, 1);
@@ -356,8 +357,8 @@ export class Cells {
     b.append(words);
     b.classList.toggle("wrong", c.error || c.fault === true);
     b.classList.toggle("plain", plain);
-    b.setAttribute("aria-label", [c.name, whole, c.error ? "an error" : ""].filter((x) => x !== "").join(", "));
-    if (whole !== text || c.driver) b.title = [whole, c.driver ? `driven by ${c.driver}` : ""].filter((x) => x !== "").join("\n");
+    b.setAttribute("aria-label", [c.name, whole, c.error ? tr("an error") : ""].filter((x) => x !== "").join(", "));
+    if (whole !== text || c.driver) b.title = [whole, c.driver ? tr("driven by {driver}", { driver: c.driver }) : ""].filter((x) => x !== "").join("\n");
     const look = c.driver ? this.#host.driver(c.driver) : null;
     if (look) {
       b.style.setProperty("--driven", `${look.weight + 1}px`);
@@ -388,7 +389,7 @@ export class Cells {
     this.#buttons[i].setAttribute("aria-expanded", "true");
     const line = el("div", "elements fades");
     line.setAttribute("role", "group");
-    line.setAttribute("aria-label", `${c.name}, one by one`);
+    line.setAttribute("aria-label", tr("{name}, one by one", { name: c.name }));
     line.tabIndex = 0;
     line.append(...c.elements.map(([name, value, at]) => {
       const e = el("span", null, value);
@@ -396,7 +397,7 @@ export class Cells {
       e.title = at;
       return e;
     }));
-    if (c.moreElements > 0) line.append(el("span", null, `and ${c.moreElements.toLocaleString("en-US")} more`));
+    if (c.moreElements > 0) line.append(el("span", null, trN(c.moreElements, "and {n} more", { n: c.moreElements.toLocaleString("en-US") })));
     line.addEventListener("scroll", () => fade(line), { passive: true });
     this.#elements = line;
     this.el.append(this.#joint, line);

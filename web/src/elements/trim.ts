@@ -6,6 +6,7 @@ import { formatBytes } from "../readouts.ts";
 import type { WasmSource } from "../wasm/client.ts";
 import { el } from "./dom.ts";
 import { FileForm } from "./file-form.ts";
+import { tr, trMark, trN } from "../tr.ts";
 
 /** The stretch, and what of the view goes with it. */
 export interface Stretch {
@@ -31,8 +32,8 @@ const END = ".tickwave";
 export function cameAlong({ kept, outside }: Trimmed): string | null {
   if (kept + outside === 0) return null;
   const n = (count: number) => count.toLocaleString("en-US");
-  const came = `${kept === 0 ? "No note" : kept === 1 ? "1 note" : `${n(kept)} notes`} came along`;
-  return outside === 0 ? came : `${came}, ${n(outside)} ${outside === 1 ? "lies" : "lie"} outside`;
+  const came = kept === 0 ? tr("No note came along") : trN(kept, "{n} note came along", "{n} notes came along", { n: n(kept) });
+  return outside === 0 ? came : came + trN(outside, ", {n} lies outside", ", {n} lie outside", { n: n(outside) });
 }
 
 /** Opens the form over the view whose shadow root is `into`. `closed` runs once it closes. Gives
@@ -40,8 +41,8 @@ export function cameAlong({ kept, outside }: Trimmed): string | null {
 export function openTrim(into: ShadowRoot, of: Stretch, closed: () => void): () => void {
   const form = new FileForm({
     key: "trim",
-    title: `Save A to B of ${of.name}`,
-    does: "Save",
+    title: tr("Save A to B of {name}", { name: of.name }),
+    does: tr("Save"),
     source: of.source,
     closed,
     async write(file, on, signal) {
@@ -49,14 +50,14 @@ export function openTrim(into: ShadowRoot, of: Stretch, closed: () => void): () 
       const ask = { stem: of.name, from: of.from, to: of.to, name: typed.endsWith(END) ? typed : typed + END };
       const { file: part, trimmed, unread } = await trimRecording(of.source, file, ask, await of.sidecar(), on, signal);
       const came = cameAlong(trimmed);
-      return { name: ask.name, file: part, says: [...(came ? [came] : []), ...trimmed.notes, ...unread.map((f) => `Nothing of ${f} is in it: it couldn't be read`)] };
+      return { name: ask.name, file: part, says: [...(came ? [came] : []), ...trimmed.notes, ...unread.map((file) => tr("Nothing of {file} is in it: it couldn't be read", { file }))] };
     },
   });
   const offered = `${of.name}-part${END}`;
-  const name = form.field("Name", el("input", null));
+  const name = form.field(trMark("Name"), el("input", null));
   name.value = name.placeholder = offered;
-  form.field("Length", el("output", null, of.lasts));
-  if (of.fetches !== null) form.note(`Reads the whole recording, ${formatBytes(of.fetches)}, first`);
+  form.field(trMark("Length"), el("output", null, of.lasts));
+  if (of.fetches !== null) form.note(tr("Reads the whole recording, {size}, first", { size: formatBytes(of.fetches) }));
   if (of.unwritten !== null) form.note(of.unwritten);
   form.open(into);
   name.setSelectionRange(0, offered.length - END.length);

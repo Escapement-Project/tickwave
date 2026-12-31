@@ -2,6 +2,7 @@
 // `LinesDecl`'s `covering` and `check` say it in the decode crate.
 
 import type { LinesInfo } from "../decode/protocol.ts";
+import { tr } from "../tr.ts";
 
 /** What of a run says how many it takes. */
 type Counts = Pick<LinesInfo, "name" | "counts">;
@@ -18,12 +19,16 @@ export function covering(run: Counts, ports: readonly { readonly name: string }[
 export function lacking(run: Counts, ports: readonly { readonly name: string; readonly optional: boolean }[], count: number, has: (port: string) => boolean): string | null {
   const least = run.counts.find((n) => n > 0) ?? 0;
   const own = ports.slice(0, count);
-  const list = (of: readonly string[], and: string) => (of.length < 2 ? of.join("") : `${of.slice(0, -1).join(", ")} ${and} ${of.at(-1)}`);
+  const list = (of: readonly string[], join: (names: string, last: string) => string) => (of.length < 2 ? of.join("") : join(of.slice(0, -1).join(", "), of.at(-1)!));
+  const or = (of: readonly string[]) => list(of, (names, last) => tr("{names} or {last}", { names, last }));
   const missing = own.filter((p) => !has(p.name) && (count > least || !p.optional)).map((p) => p.name);
   if (missing.length > 0) {
-    const each = missing.length === 1 ? "needs a channel" : "need a channel each";
-    return `${run.name} takes ${list(run.counts.map(String), "or")} ${run.counts.length === 1 && run.counts[0] === 1 ? "line" : "lines"}: for ${count}, ${list(missing, "and")} ${each}`;
+    const given = { name: run.name, counts: or(run.counts.map(String)), n: count, names: list(missing, (names, last) => tr("{first} and {second}", { first: names, second: last })) };
+    if (run.counts.length === 1 && run.counts[0] === 1) {
+      return missing.length === 1 ? tr("{name} takes {counts} line: for {n}, {names} needs a channel", given) : tr("{name} takes {counts} line: for {n}, {names} need a channel each", given);
+    }
+    return missing.length === 1 ? tr("{name} takes {counts} lines: for {n}, {names} needs a channel", given) : tr("{name} takes {counts} lines: for {n}, {names} need a channel each", given);
   }
   if (own.length === 0 || own.some((p) => has(p.name))) return null;
-  return `${run.name} needs a channel for ${list(own.map((p) => p.name), "or")}`;
+  return tr("{name} needs a channel for {names}", { name: run.name, names: or(own.map((p) => p.name)) });
 }

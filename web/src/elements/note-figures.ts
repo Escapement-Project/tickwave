@@ -3,6 +3,7 @@
 
 import { el } from "./dom.ts";
 import { iconButton } from "./icons.ts";
+import { tr } from "../tr.ts";
 
 export const NOTE_FIGURES_CSS = `
 .card .of-form .stated { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 5px; }
@@ -35,7 +36,7 @@ export class NoteFigures {
   constructor(values: Readonly<Record<string, string>>, changed: () => void) {
     this.#changed = changed;
     this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-label", "Figures of its own");
+    this.el.setAttribute("aria-label", tr("Figures of its own"));
     for (const [name, is] of Object.entries(values)) this.#add(name, is);
     this.#ends();
   }
@@ -52,7 +53,7 @@ export class NoteFigures {
     for (const l of this.#given()) {
       const name = l.name.value.trim();
       if (names.has(name)) {
-        this.#say(l, `${name} is there already`, l.name);
+        this.#say(l, tr("{name} is there already", { name }), l.name);
         return l.name;
       }
       names.add(name);
@@ -103,13 +104,13 @@ export class NoteFigures {
     };
     const line: Line = {
       el: el("div", null),
-      name: field("The figure's name", "name", name),
-      is: field("What it is", "50 MHz", is),
-      out: iconButton("close", "Take the figure out", "unfigure", () => this.#take(line)),
+      name: field(tr("The figure's name"), tr("name"), name),
+      is: field(tr("What it is"), "50 MHz", is),
+      out: iconButton("close", tr("Take the figure out"), "unfigure", () => this.#take(line)),
       wrong: el("div", "wrong"),
     };
-    line.name.title = "Lower-case letters, digits and _, starting with a letter";
-    line.is.title = "A number, then a space and its unit where it has one";
+    line.name.title = tr("Lower-case letters, digits and _, starting with a letter");
+    line.is.title = tr("A number, then a space and its unit where it has one");
     line.wrong.id = `note-figure-${++figures}`;
     for (const f of [line.name, line.is]) f.setAttribute("aria-describedby", line.wrong.id);
     line.el.append(line.name, line.is, line.out, line.wrong);

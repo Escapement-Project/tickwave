@@ -7,6 +7,7 @@ import { clockNote, formatClockRate, formatCount, formatDifference, formatSource
 import { channelM, type AnalogChannel, type DigitalChannel, type Ratio, type SpanStatistics } from "../source.ts";
 import type { Between } from "./measured.ts";
 import type { SwingGoes } from "./swing-rows.ts";
+import { of, tr, trMark, trN } from "../tr.ts";
 
 /** What of a row has a place on the plot. */
 export type Goes = "least" | "greatest" | "shortest" | "longest" | SwingGoes;
@@ -36,14 +37,21 @@ const totalled = (c: AnalogChannel): boolean => c.statistics !== undefined && c.
 /** The heads over analog channels `of`, at both cursors or at A alone. */
 export function analogHeads(of: readonly AnalogChannel[], both: boolean): string[] {
   const totals = [...new Set(of.filter(totalled).map((c) => c.statistics!.names[4]))];
-  return both ? ["at A", "at B", "least", "greatest", "mean", totals.join(", ")] : ["at A"];
+  return both ? [trMark("at A"), trMark("at B"), trMark("least"), trMark("greatest"), trMark("mean"), totals.join(", ")] : [trMark("at A")];
 }
 
 export function digitalHeads(from: CyclesAsk["from"]): string[] {
-  return ["edges", from === "rise" ? "rises" : "falls", "shortest", "median", "longest", "clock"];
+  return [trMark("edges"), from === "rise" ? trMark("rises") : trMark("falls"), trMark("shortest"), trMark("median"), trMark("longest"), trMark("clock")];
 }
 
-export const PULSE_HEADS: readonly string[] = ["level", "width", "1/width", "period", "frequency", "duty"];
+export const PULSE_HEADS: readonly string[] = [trMark("level"), trMark("width"), trMark("1/width"), trMark("period"), trMark("frequency"), trMark("duty")];
+
+/** What a channel's statistics name its total. */
+export const TOTAL_NAMES = [trMark("charge"), trMark("energy"), trMark("integral")];
+const LEVEL_WORDS = { high: trMark("high"), low: trMark("low") };
+
+/** A head as the list says it. The heads themselves stay English, as a copy has them. */
+export const saidHead = (head: string): string => (head === "" ? "" : head.split(", ").map(of).join(", "));
 
 /** What an analog channel reads: at A, at B where that is placed, and between them; each undefined
  * while it is still to come. */
@@ -56,7 +64,7 @@ export interface AnalogRead {
 const known = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
 
 /** What is said of a span of `n` samples, more than the `atMost` that are read. */
-export const tooMany = (n: number, atMost: number): Cell => ({ says: `too many to read: select at most ${formatCount(atMost)}`, title: `${formatCount(n)} samples` });
+export const tooMany = (n: number, atMost: number): Cell => ({ says: tr("too many to read: select at most {n}", { n: formatCount(atMost) }), title: trN(n, "{n} samples", { n: formatCount(n) }) });
 
 /** An analog channel's cells. Over a span of more samples than `atMost`, which are too many to
  * read, it says so in place of its statistics. */
@@ -68,7 +76,7 @@ export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead,
   const [a, b] = at;
   const ends = at.map((v) => value(v));
   if (at.length === 1) return ends;
-  if (known(a) && known(b)) ends[1] = { ...ends[1], title: `\u0394 ${formatDifference(a, b, c.resolution, c.unit, c.significant)} from A` };
+  if (known(a) && known(b)) ends[1] = { ...ends[1], title: tr("\u0394 {difference} from A", { difference: formatDifference(a, b, c.resolution, c.unit, c.significant) }) };
   if (!c.statistics || s === null) return [...ends, ...some(BLANK, 4)];
   if (s?.integral === null) return [...ends, { ...tooMany(s.samples, atMost), wide: 4 }];
   const placed = (cell: Cell, goes: Goes): Cell => (cell === WAITS || cell === NONE ? cell : { ...cell, goes });
@@ -77,7 +85,7 @@ export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead,
     ...ends,
     placed(value(s && s.min), "least"),
     placed(value(s && s.max), "greatest"),
-    s ? { ...mean, title: `of ${formatCount(s.samples)} ${s.samples === 1 ? "sample" : "samples"}` } : mean,
+    s ? { ...mean, title: trN(s.samples, "of {n} sample", "of {n} samples", { n: formatCount(s.samples) }) } : mean,
     // A code step is no integral's resolution: its significant figures alone. None is worked out of no
     // sample, whose total is stated as 0.
     totalled(c) ? value(s && (s.samples > 0 ? s.integral : null), null, c.statistics.unit) : BLANK,
@@ -87,10 +95,10 @@ export function analogCells(c: AnalogChannel, { at, statistics: s }: AnalogRead,
 /** A digital channel's cells from A to B, its cycles counted from its rises or its falls. */
 export function digitalCells(c: DigitalChannel, read: Between | null | undefined, from: CyclesAsk["from"], timebase: Ratio): Cell[] {
   if (!read) return some(read === null ? NONE : WAITS, COLUMNS);
-  if (read.stays !== null) return [{ says: `stays ${read.stays ? "high" : "low"}`, wide: COLUMNS }];
+  if (read.stays !== null) return [{ says: read.stays ? tr("stays high") : tr("stays low"), wide: COLUMNS }];
   const { starts, periods } = read.cycles;
   const counts = [{ says: formatCount(read.edges) }, { says: formatCount(starts) }];
-  if (!periods) return [...counts, { says: `fewer than two ${from === "rise" ? "rising" : "falling"} edges`, wide: 4 }];
+  if (!periods) return [...counts, { says: from === "rise" ? tr("fewer than two rising edges") : tr("fewer than two falling edges"), wide: 4 }];
   const m = channelM(c);
   const interval = (ticks: number) => formatSourceInterval(ticks, timebase, m);
   const note = clockNote(periods);
@@ -106,17 +114,18 @@ export function digitalCells(c: DigitalChannel, read: Between | null | undefined
 /** The cells of the pulse a cursor lies in: null where the channel records nothing there. */
 export function pulseCells(p: PulseFigures | null | undefined): Cell[] {
   if (p === undefined) return some(WAITS, COLUMNS);
-  if (p === null) return [{ says: "not recorded here", wide: COLUMNS }];
-  if (p.inverseWidth === null) return [{ says: p.level }, { says: p.width, wide: COLUMNS - 1 }];
-  const figures = [p.level, p.width, p.inverseWidth, ...(p.period === null ? ["", "", ""] : [p.period, p.frequency ?? NONE.says, p.duty ?? NONE.says])];
+  if (p === null) return [{ says: tr("not recorded here"), wide: COLUMNS }];
+  const level = of(LEVEL_WORDS[p.level as keyof typeof LEVEL_WORDS]);
+  if (p.inverseWidth === null) return [{ says: level }, { says: p.width, wide: COLUMNS - 1 }];
+  const figures = [level, p.width, p.inverseWidth, ...(p.period === null ? ["", "", ""] : [p.period, p.frequency ?? NONE.says, p.duty ?? NONE.says])];
   return figures.map((says) => ({ says }));
 }
 
 /** What a row says beneath its name: that its unit isn't known, or how many of its gaps the span
  * meets, so neither its edges nor its periods read as whole. */
 export function noteOf(c: AnalogChannel | DigitalChannel, gaps: number): string {
-  if (c.kind === "analog") return c.unit === "" ? "no unit" : "";
-  return gaps > 0 ? `${formatCount(gaps)} gap${gaps === 1 ? "" : "s"} in span` : "";
+  if (c.kind === "analog") return c.unit === "" ? tr("no unit") : "";
+  return gaps > 0 ? trN(gaps, "{n} gap in span", "{n} gaps in span", { n: formatCount(gaps) }) : "";
 }
 
 /** Whether a row may come to say something there, which its height then has the room for. */
@@ -175,7 +184,8 @@ export function widestDigital(c: DigitalChannel, long: number, timebase: Ratio):
 
 export function widestPulse(c: DigitalChannel, long: number, timebase: Ratio): string[] {
   const [period, rate, duty] = widestTimes(c, long, timebase);
-  return ["high", period, rate, period, rate, duty];
+  const [high, low] = [tr("high"), tr("low")];
+  return [high.length >= low.length ? high : low, period, rate, period, rate, duty];
 }
 
 /** A row of the table to copy. */

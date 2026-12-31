@@ -15,7 +15,7 @@ import { timeText } from "./editor-fields.ts";
 export const count = (n: number) => n.toLocaleString("en-GB");
 
 /** Names in a sentence: "A", "A and B", "A, B and C". */
-export const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : tr("{names} and {last}", { names: names.slice(0, -1).join(", "), last: names.at(-1)! }));
+export const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : tr("{first} and {second}", { first: names.slice(0, -1).join(", "), second: names.at(-1)! }));
 
 /** The capture as its heading names it: a Saleae export by its recording's name, a file by its own. */
 export const captureName = (kind: SourceKind, stem: string, file: string) => (kind === "saleae" ? stem : file);
@@ -95,7 +95,7 @@ export function passLabel(pass: Pass, channel: string, merging: boolean): string
 }
 
 /** How far a pass has got. */
-export const passCount = (taken: number, total: number) => tr("{taken} of {total}", { taken: count(taken), total: count(total) });
+export const passCount = (taken: number, total: number) => tr("{n} of {all}", { n: count(taken), all: count(total) });
 
 /** A time from a Time field in ticks: ticks as written, or a time such as -40 ns. Null when empty,
  * NaN when it reads as neither. */

@@ -6,7 +6,7 @@ import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, LINGER_MS, sourceFor, type BundledRead } from "../registry.ts";
 import { formatCount } from "../readouts.ts";
-import { trMarkup } from "../tr.ts";
+import { trMarkup, inEnglish, tr, trMark, trN } from "../tr.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
 import { STALL_MS } from "../render/plot.ts";
 import { HOST_TEXT } from "./summary-style.ts";
@@ -56,7 +56,7 @@ export const SCALE_CSS = `.scale { position: absolute; left: 0; cursor: grab; to
 export const DRAG_PX = 4;
 
 /** Said once a tap has placed cursor A, which places nothing else: the next tap places B. */
-export const TAP_AGAIN = "Tap again to place B";
+export const TAP_AGAIN = trMark("Tap again to place B");
 
 /** The key that turns the wheel into a zoom: Cmd on Apple's systems, Ctrl elsewhere. */
 export function zoomKey(): "Cmd" | "Ctrl" {
@@ -426,7 +426,7 @@ export abstract class TickwaveElement extends HTMLElement {
   /** Says a read has run `ms` and is still going, or with null that none is. A problem or a note
    * comes first. */
   protected waiting(ms: number | null): void {
-    this.#waiting = ms === null ? null : `Still loading after ${ms / 1000} s.`;
+    this.#waiting = ms === null ? null : tr("Still loading after {n} s.", { n: ms / 1000 });
     this.#showNotice();
   }
 
@@ -453,11 +453,14 @@ export abstract class TickwaveElement extends HTMLElement {
   /** Says how many of its rows the element draws, where they don't all fit in a canvas: in the
    * console, and in the notice as a note is. Called at each layout. */
   protected rowsDrawn({ rows, of }: { readonly rows: readonly unknown[]; readonly of: number }): void {
-    const what = this.localName === "tickwave-inset" ? "inset" : "view";
-    const say = rows.length < of ? `This ${what} shows the first ${formatCount(rows.length)} of ${formatCount(of)} rows.` : null;
+    const shows = (): string => {
+      const given = { n: formatCount(rows.length), total: formatCount(of) };
+      return this.localName === "tickwave-inset" ? trN(of, "This inset shows the first {n} of {total} rows.", given) : trN(of, "This view shows the first {n} of {total} rows.", given);
+    };
+    const say = rows.length < of ? shows() : null;
     if (say === this.#leftOut) return;
     this.#leftOut = say;
-    if (say) this.#log((m) => console.info(m), [say]);
+    if (say) this.#log((m) => console.info(m), [inEnglish(shows)]);
     this.#showNotice();
   }
 
@@ -466,14 +469,15 @@ export abstract class TickwaveElement extends HTMLElement {
     if (!notice) return;
     const problems = [...this.#reportedErrors].flatMap((m) => m.split("\n")).filter(Boolean);
     const shown = problems.length > 0 ? problems : [...(this.#leftOut ? [this.#leftOut] : []), ...this.#notes];
-    const word = problems.length > 0 ? "problem" : "note";
     notice.hidden = shown.length === 0 && this.#waiting === null;
     notice.textContent =
       shown.length === 0
         ? (this.#waiting ?? "")
         : shown.length === 1
           ? shown[0]
-          : `${shown[0]} (and ${shown.length - 1} more ${shown.length === 2 ? word : `${word}s`}; see the console)`;
+          : problems.length > 0
+            ? trN(shown.length - 1, "{why} (and {n} more problem; see the console)", "{why} (and {n} more problems; see the console)", { why: shown[0], n: shown.length - 1 })
+            : trN(shown.length - 1, "{why} (and {n} more note; see the console)", "{why} (and {n} more notes; see the console)", { why: shown[0], n: shown.length - 1 });
   }
 
   /** False where the page cancelled it, for an event it can. */

@@ -11,6 +11,7 @@ import { byFinger } from "./finger.ts";
 import { icon, type IconName } from "./icons.ts";
 import { Menu, type MenuItem } from "./menu.ts";
 import { NO_TIME, tickTyped, timeIn, timeWidth } from "./time-field.ts";
+import { of, tr } from "../tr.ts";
 
 type Which = "a" | "b";
 const BOTH = ["a", "b"] as const;
@@ -31,7 +32,7 @@ const GAP = { mouse: 8, finger: 2 } as const;
 const FORMS = ["words", "marks", "one", "alone"] as const;
 
 export const FLAGS_HTML = `<div class="flags">${BOTH.map((which) => `<div class="flag" part="cursor-flag" data-cursor="${which}" hidden>
-    <span class="letter" aria-hidden="true">${which.toUpperCase()}</span><input class="time" part="cursor-time" type="text" spellcheck="false" autocomplete="off" aria-label="Time of cursor ${which.toUpperCase()}" aria-describedby="flag-why">
+    <span class="letter" aria-hidden="true">${which.toUpperCase()}</span><input class="time" part="cursor-time" type="text" spellcheck="false" autocomplete="off" aria-describedby="flag-why">
   </div>`).join("")}<div class="beside" part="cursor-tools" role="group" aria-label="From A to B" hidden><span class="apart"></span></div><div class="why" id="flag-why" role="alert"></div></div>`;
 
 export const FLAGS_CSS = `.flags { position: absolute; bottom: 0; height: 22px; pointer-events: none; font: 600 ${FONT_PX}px var(--font-figures, ui-monospace, monospace); font-variant-numeric: tabular-nums; }
@@ -180,10 +181,10 @@ export class Flags {
     this.#why = this.el.querySelector(".why")!;
     this.#menu = new Menu(
       "cursor-tools",
-      "From A to B",
+      tr("From A to B"),
       () => this.#tools.map(entryOf),
       () => host.boundary(),
-      () => (this.#lasts.hidden ? BOTH.filter((w) => this.#flags[w].tick !== null).map((w) => `${w.toUpperCase()}, ${this.#flags[w].shown}`).join() : `A to B, ${this.#lasts.textContent!.slice(2)}`),
+      () => (this.#lasts.hidden ? BOTH.filter((w) => this.#flags[w].tick !== null).map((w) => `${w.toUpperCase()}, ${this.#flags[w].shown}`).join() : tr("A to B, {length}", { length: this.#lasts.textContent!.slice(2) })),
     );
     this.#beside.append(this.#menu.button);
     root.append(this.#menu.list);
@@ -192,7 +193,10 @@ export class Flags {
       return { el, field: el.querySelector("input")!, tick: null, shown: "" };
     };
     this.#flags = { a: flag("a"), b: flag("b") };
-    for (const which of BOTH) this.#listen(which);
+    for (const which of BOTH) {
+      this.#flags[which].field.setAttribute("aria-label", tr("Time of cursor {name}", { name: which.toUpperCase() }));
+      this.#listen(which);
+    }
   }
 
   /** The flags over the plot from `left` on, `room` wide, `height` high, on `ground`. */
@@ -259,7 +263,7 @@ export class Flags {
     const keys = this.#tools.map((t) => `${t.key} ${t.title}`).join();
     if (keys !== this.#toolKeys) {
       this.#toolKeys = keys;
-      const of = this.#lasts.hidden ? "At the cursor" : "From A to B";
+      const of = this.#lasts.hidden ? tr("At the cursor") : tr("From A to B");
       for (const e of [this.#beside, this.#menu.button, this.#menu.list]) e.setAttribute("aria-label", of);
       const focused = this.#focused?.dataset.key;
       for (const b of this.#beside.querySelectorAll(".tool")) b.remove();
@@ -403,7 +407,7 @@ export class Flags {
     const info = this.#host.info();
     if (!info || f.tick === null) return false;
     const to = f.field.value === f.shown ? f.tick : tickTyped(f.field.value, f.shown, info);
-    const why = to === null ? NO_TIME : this.#host.of().put(which, to);
+    const why = to === null ? of(NO_TIME) : this.#host.of().put(which, to);
     this.#refuse(which, why);
     return why === null;
   }

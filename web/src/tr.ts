@@ -106,6 +106,19 @@ export function trParts<S extends string>(english: Literal<S>): ({ readonly text
   return parts.map((part, i) => (i % 2 === 1 ? { name: part as Names<S> } : { text: part })).filter((part) => !("text" in part && part.text === ""));
 }
 
+/** What the parts of a text say before the one called `name` and after it, each other one as `given` has it:
+ * for a figure that is drawn in a look of its own. */
+export function eitherSide<N extends string, F extends N>(parts: readonly ({ readonly text: string } | { readonly name: N })[], name: F, given?: Readonly<Record<Exclude<N, F>, string>>): readonly [string, string] {
+  const sides: [string, string] = ["", ""];
+  let after: 0 | 1 = 0;
+  for (const part of parts) {
+    if ("text" in part) sides[after] += part.text;
+    else if (part.name === name) after = 1;
+    else sides[after] += (given as Readonly<Record<string, string>> | undefined)?.[part.name] ?? "";
+  }
+  return sides;
+}
+
 /** Marks English that is said later, by `of`, as a table's: it is as it stands. */
 export const trMark = <S extends string>(english: Literal<S>): S => english;
 

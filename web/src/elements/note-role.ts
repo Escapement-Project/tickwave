@@ -5,6 +5,7 @@ import { newLooks, roleName, type NewLook } from "../new-role.ts";
 import type { Look, Role } from "../roles.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
+import { of, tr } from "../tr.ts";
 
 export const NOTE_ROLE_CSS = `
 .card .of-form .new-role { display: grid; gap: 8px; margin-top: 2px; }
@@ -53,15 +54,15 @@ export class NoteRole {
     this.#roles = host.roles();
     this.#looks = newLooks(this.#roles);
     const { chip } = this;
-    Object.assign(chip, { type: "button", title: "Add one, by a name and a look" });
+    Object.assign(chip, { type: "button", title: tr("Add one, by a name and a look") });
     chip.dataset.key = "new-role";
-    chip.append(icon("plus"), "name one");
+    chip.append(icon("plus"), tr("name one"));
     chip.addEventListener("click", pressed);
     this.el.id = "note-new-role";
     chip.setAttribute("aria-controls", this.el.id);
     // As long as a label can be, however many bytes its letters take.
-    Object.assign(this.#label, { autocomplete: "off", placeholder: "who, such as bootloader", maxLength: 60 });
-    this.#label.setAttribute("aria-label", "Who it is");
+    Object.assign(this.#label, { autocomplete: "off", placeholder: tr("who, such as bootloader"), maxLength: 60 });
+    this.#label.setAttribute("aria-label", tr("Who it is"));
     this.#wrong.id = "note-new-role-wrong";
     this.#label.setAttribute("aria-describedby", this.#wrong.id);
     this.#label.addEventListener("input", () => {
@@ -70,14 +71,14 @@ export class NoteRole {
     });
     const looks = el("div", "chips");
     looks.setAttribute("role", "radiogroup");
-    looks.setAttribute("aria-label", "How it is drawn");
+    looks.setAttribute("aria-label", tr("How it is drawn"));
     for (const [i, { called, colour, dash }] of this.#looks.entries()) {
       const box = Object.assign(el("input", null), { type: "radio", name: "note-new-role-look", checked: i === 0 });
       box.addEventListener("change", () => {
         this.#look = i;
         changed();
       });
-      const says = `${called}, ${dash ? `dashed ${dash.join(" ")}` : "solid"}`;
+      const says = dash ? tr("{colour}, dashed {pattern}", { colour: of(called), pattern: dash.join(" ") }) : tr("{colour}, solid", { colour: of(called) });
       box.setAttribute("aria-label", says);
       const c = el("label", "chip look");
       c.title = says;
@@ -116,7 +117,7 @@ export class NoteRole {
     if (label === undefined) return null;
     const there = this.#roles.find((r) => r.label.toLowerCase() === label.toLowerCase());
     if (label !== "" && !there) return null;
-    this.#say(there ? `${there.label} is there already` : "Say who it is");
+    this.#say(there ? tr("{name} is there already", { name: there.label }) : tr("Say who it is"));
     return this.#label;
   }
 

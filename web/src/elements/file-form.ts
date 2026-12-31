@@ -4,6 +4,7 @@
 import { formatBytes } from "../readouts.ts";
 import type { WasmSource } from "../wasm/client.ts";
 import { download, el, held } from "./dom.ts";
+import { of, tr, trMark } from "../tr.ts";
 
 /** A file written, and what to say of it, a line each. */
 export interface Written {
@@ -43,8 +44,8 @@ export const FILE_FORM_CSS = `
 .file-form .bar[hidden] { display: none; }
 `;
 
-const CLOSES = ["Cancel", "Close"];
-const DOES = ["Fetching", "Writing", "Putting its notes in"];
+const CLOSES = [trMark("Cancel"), trMark("Close")];
+const DOES = [trMark("Fetching"), trMark("Writing"), trMark("Putting its notes in")];
 
 export class FileForm {
   readonly #of: FormOf;
@@ -88,7 +89,7 @@ export class FileForm {
   /** Adds a field, or what stands in one's place, under `label`; `open` says whether the reader can
    * change it. */
   field<T extends HTMLInputElement | HTMLSelectElement | HTMLOutputElement>(label: string, control: T, open: () => boolean = () => true): T {
-    const l = el("label", null, label);
+    const l = el("label", null, of(label));
     l.htmlFor = control.id = `${this.#of.key}-${label.toLowerCase().replace(" ", "-")}`;
     this.#grid.append(l, control);
     if (control instanceof HTMLOutputElement) return control;
@@ -145,10 +146,10 @@ export class FileForm {
       this.#step("Writing", 0);
       const { name, file, says } = await this.#of.write(this.#file, (percent, notes = false) => this.#step(notes ? "Putting its notes in" : "Writing", percent), signal);
       download(name, file);
-      this.#say(`Saved ${name}, ${formatBytes(file.size)}`, ...says);
+      this.#say(tr("Saved {file}, {size}", { file: name, size: formatBytes(file.size) }), ...says);
       this.#word("Close");
     } catch (e) {
-      if (!signal.aborted) this.#say(`Not done: ${e instanceof Error ? e.message : e}`);
+      if (!signal.aborted) this.#say(tr("Not done: {why}", { why: e instanceof Error ? e.message : String(e) }));
     } finally {
       this.#running = null;
       this.draw();
@@ -164,12 +165,15 @@ export class FileForm {
   }
 
   #word(w: string): void {
-    this.#cancel.replaceChildren(held(w, CLOSES));
+    this.#cancel.replaceChildren(held(of(w), CLOSES.map(of)));
   }
 
   #step(does: string, percent: number | null): void {
-    if (this.#bar.firstChild?.firstChild?.textContent !== does) this.#bar.replaceChildren(held(does, DOES), this.#progress, this.#percent);
-    this.#progress.setAttribute("aria-label", does);
+    if (this.#bar.dataset.does !== does) {
+      this.#bar.dataset.does = does;
+      this.#bar.replaceChildren(held(of(does), DOES.map(of)), this.#progress, this.#percent);
+    }
+    this.#progress.setAttribute("aria-label", of(does));
     if (percent === null) this.#progress.removeAttribute("value");
     else this.#progress.value = percent;
     this.#percent.textContent = percent === null ? "" : `${percent}%`;

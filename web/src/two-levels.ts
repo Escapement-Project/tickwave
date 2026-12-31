@@ -3,6 +3,7 @@
 import { formatScaled, niceStep, prefixedUnits, rational, roundAt, unitFor, type Unit } from "./readouts.ts";
 import type { ValueRange } from "./render/scale.ts";
 import type { Thresholds } from "./source.ts";
+import { tr } from "./tr.ts";
 
 export type End = keyof Thresholds;
 
@@ -67,7 +68,8 @@ export function levelAlone(value: number, unit: string): string {
 }
 
 /** What a digital channel made from the one called `of` says of itself, its levels as they read. */
-export const levelsAbout = (of: string, high: string, low: string): string => `from ${of}: high from ${high}, low ${low === high ? "below it" : `from ${low}`}`;
+export const levelsAbout = (of: string, high: string, low: string): string =>
+  low === high ? tr("from {channel}: high from {high}, low below it", { channel: of, high }) : tr("from {channel}: high from {high}, low from {low}", { channel: of, high, low });
 
 /** `own`, or with a number after it where one of `taken` is that: what a channel made here is called while
  * nobody says. */

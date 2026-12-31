@@ -4,7 +4,8 @@
 
 import { channelsText } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
-import { readAt } from "../prober.ts";
+import { readAt, saidRead, saidReads } from "../prober.ts";
+import { tr, trN } from "../tr.ts";
 import { sameKey } from "../render/decoded.ts";
 import { FOLD_X, GRIP_X, NAME_X, nameEnd, nameMiddle, nameX, readingEnd, type ListLine, type RowList } from "../render/listed.ts";
 import type { Plot, Row } from "../render/plot.ts";
@@ -61,7 +62,7 @@ export const ROWS_CSS = `.row-name { position: absolute; left: 0; width: 100%; h
 .joining { position: absolute; left: 0; right: 0; box-sizing: border-box; border: 2px dashed var(--ink, CanvasText); border-radius: 4px; pointer-events: none; }
 ${TRACE_NAMES_CSS}`;
 
-export const foldWords = (open: boolean) => (open ? "Fold into one row" : "Show its wires and rows");
+export const foldWords = (open: boolean) => (open ? tr("Fold into one row") : tr("Show its wires and rows"));
 
 /** What the rows ask of their view. */
 export interface RowsHost {
@@ -516,7 +517,7 @@ export class RowsList {
     if (out && row.kind === "lengths") {
       const of = this.#host.plot.wholeName(this.#host.info()!.channels[row.of]);
       out.style.left = byFinger() ? "0" : `${nameX(line, list.names) - 20}px`;
-      out.setAttribute("aria-label", `Take away the row of how long ${of}'s pulses last`);
+      out.setAttribute("aria-label", tr("Take away the row of how long {channel}'s pulses last", { channel: of }));
     }
     const part = row.kind === "decoder" ? "row-name track-name" : "row-name";
     if (box.className !== part) {
@@ -537,8 +538,8 @@ export class RowsList {
       grip.hidden = !first || row.kind === "levels" || (own && this.#host.shaping());
       if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
       else grip.setAttribute("aria-disabled", "true");
-      grip.setAttribute("aria-label", `Move ${called}`);
-      grip.title = "Drag to move the row, or press ↑ or ↓";
+      grip.setAttribute("aria-label", tr("Move {name}", { name: called }));
+      grip.title = tr("Drag to move the row, or press ↑ or ↓");
     }
     const x = nameX(line, list.names);
     fold.hidden = !line.folds;
@@ -546,9 +547,9 @@ export class RowsList {
     fold.style.left = `${x - away}px`;
     const open = row.kind === "more" ? row.analyses.length === 0 : "analysis" in row && this.#open.has(this.#host.analyses()!.analyses[row.analysis].id);
     fold.setAttribute("aria-expanded", String(open));
-    const what = row.kind === "more" ? "Every row" : `The rows of ${line.name}`;
+    const what = row.kind === "more" ? tr("Every row") : tr("The rows of {name}", { name: line.name });
     fold.setAttribute("aria-label", what);
-    fold.title = row.kind === "more" && !open ? "Show them all" : foldWords(open);
+    fold.title = row.kind === "more" && !open ? tr("Show them all") : foldWords(open);
     const end = nameEnd(line, list, width, 0);
     const article = this.#host.article();
     const sets = !article && (row.kind === "decoder" || (own && this.#host.capture()?.own == null));
@@ -561,7 +562,7 @@ export class RowsList {
     const wide = names || list.band > 0 ? Math.min(end - x, this.#host.plot.lineWidth(line) + 8) : end - x;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
     const whole = beside ? `${called}, ${beside}` : called;
-    if (!out) over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : sets ? `${whole}: its scale and place` : whole;
+    if (!out) over.title = row.kind === "decoder" ? `${article ? whole : tr("{name}: its ports and settings", { name: whole })}${this.#recorded(row.analysis)}` : sets ? tr("{name}: its scale and place", { name: whole }) : whole;
     if (names) button.setAttribute("aria-label", called);
     if (sets) button.setAttribute("aria-haspopup", "dialog");
     else button.removeAttribute("aria-haspopup");
@@ -608,7 +609,7 @@ export class RowsList {
     reading.append("");
     reading.setAttribute("part", "row-reading");
     if (out && row.kind === "lengths") {
-      out.title = "Take this row away";
+      out.title = tr("Take this row away");
       out.append(icon("close"));
       out.addEventListener("click", () => {
         this.#host.lengths().show(row.of, false);
@@ -785,7 +786,8 @@ export class RowsList {
   #tell(name: HTMLElement, channel: number): void {
     const { plot } = this.#host;
     const odd = plot.lengths.get(channel)?.dots?.odd ?? 0;
-    const says = `How long each pulse of ${plot.wholeName(this.#host.info()!.channels[channel])} lasts${odd > 0 ? `, ${odd} here unlike the rest` : ""}`;
+    const of = plot.wholeName(this.#host.info()!.channels[channel]);
+    const says = odd > 0 ? trN(odd, "How long each pulse of {channel} lasts, {n} here unlike the rest", { channel: of, n: odd }) : tr("How long each pulse of {channel} lasts", { channel: of });
     if (name.ariaLabel === says) return;
     name.removeAttribute("aria-hidden");
     Object.assign(name, { role: "img", ariaLabel: says, title: says });
@@ -807,8 +809,10 @@ export class RowsList {
     const taken = new Map<string, number>();
     const rows = new Map(l.rows.map((r) => [r.track.index, r]));
     for (const cell of this.#cells.values()) {
-      const said = pixel === null ? null : this.#says(cell.line, rows, tick!, pixel, inside ? null : (item?.key ?? null));
+      const read = pixel === null ? null : this.#says(cell.line, rows, tick!, pixel, inside ? null : (item?.key ?? null));
       const { button, reading, line } = cell;
+      const level = (line.row.kind === "channel" || line.row.kind === "wire") && (read === "high" || read === "low");
+      const said = level ? saidRead(read) : read;
       // The text alone is changed, in a box of its own: as the view pans, every frame reads anew.
       const words = reading.firstChild as Text;
       if (words.data !== (said ?? "")) {
@@ -821,7 +825,7 @@ export class RowsList {
       const named = line.row.kind !== "channel" && line.row.kind !== "wire";
       const across = readingEnd(line, list, l.width, this.#scaled(line)) - nameX(line, list.names);
       const room = named ? across - 8 - Math.min(plot.nameWidth(line.name), across / 2) : across;
-      const width = said === null ? had : Math.max(had, Math.min(room, this.#wide(said === "low" ? "high" : said)));
+      const width = said === null ? had : Math.max(had, Math.min(room, level ? Math.max(this.#wide(saidRead("high")), this.#wide(saidRead("low"))) : this.#wide(said)));
       // The name is drawn cut short of the reading, and its button with it.
       const most = width === 0 ? "" : `${Math.max(0, across - width)}px`;
       if (button.style.maxWidth !== most) button.style.maxWidth = most;
@@ -869,7 +873,7 @@ export class RowsList {
       const r = rows.get(row.channel);
       const reads = r && !r.overlay ? readAt(r.track, tick, pixel) : null;
       if (!reads || reads.length === 1) return reads?.[0] ?? null;
-      return plot.list!.band > 0 || plot.given.has(row.channel) ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
+      return plot.list!.band > 0 || plot.given.has(row.channel) ? saidReads(reads) : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
     }
     if (row.kind === "more" || row.kind === "lengths" || row.kind === "levels") return null;
     const items = plot.decoded.answers[row.analysis]?.lane.items ?? [];

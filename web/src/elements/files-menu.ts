@@ -6,6 +6,7 @@
 import { beside, fileNameOf, isFileName } from "../names.ts";
 import { annotationsStarted } from "../registry.ts";
 import { includesOf } from "../wasm/client.ts";
+import { tr } from "../tr.ts";
 
 /** A view's sidecar files: served beside its hand-written file, or registered with a local
  * recording, its one `.toml` among them. */
@@ -66,7 +67,7 @@ async function readRest(from: SidecarFiles): Promise<Rest> {
     });
     return { links, problem: null };
   } catch (e) {
-    return { links: [], problem: `The files it includes can't be listed: ${e instanceof Error ? e.message : String(e)}` };
+    return { links: [], problem: tr("The files it includes can't be listed: {why}", { why: e instanceof Error ? e.message : String(e) }) };
   }
 }
 
@@ -130,8 +131,8 @@ export class FilesMenu {
     }
     if (from === null) return;
     this.#title = title;
-    this.#button.setAttribute("aria-label", `Download ${title}, or its annotations`);
-    this.#list.setAttribute("aria-label", `${title} and its annotations`);
+    this.#button.setAttribute("aria-label", tr("Download {name}, or its annotations", { name: title }));
+    this.#list.setAttribute("aria-label", tr("{name} and its annotations", { name: title }));
     for (const a of this.#list.querySelectorAll("a")) a.setAttribute("aria-label", this.#label(a.download));
   }
 
@@ -144,7 +145,7 @@ export class FilesMenu {
   }
 
   #label(name: string): string {
-    return name === this.#recording?.name ? `Download ${name}` : `Download ${name}, from the annotations of ${this.#title}`;
+    return name === this.#recording?.name ? tr("Download {file}", { file: name }) : tr("Download {file}, from the annotations of {name}", { file: name, name: this.#title });
   }
 
   #link({ name, href }: Link): HTMLAnchorElement {

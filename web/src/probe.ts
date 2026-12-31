@@ -6,6 +6,7 @@
 import { formatCount, formatPartInterval, formatSourceInterval, formatSourceRate, ONE } from "./readouts.ts";
 import { counts, dutyShare } from "./render/shade.ts";
 import { lowerBound } from "./search.ts";
+import { tr, trN } from "./tr.ts";
 import {
   channelSampleTick,
   channelStart,
@@ -165,7 +166,7 @@ export function pulseFigures(p: Pulse, timebase: Ratio, known: Known, m: Ratio):
   const [s, e, n] = [p.start, p.end, p.next].map((t) => t?.source ?? null);
   const interval = (ticks: number) => formatSourceInterval(ticks, timebase, m);
   const lasts = interval((e ?? known.end.source) - (s ?? known.start.source));
-  const width = s !== null && e !== null ? lasts : `at least ${lasts}`;
+  const width = s !== null && e !== null ? lasts : tr("at least {time}", { time: lasts });
   const inverseWidth = s !== null && e !== null ? formatSourceRate(1, e - s, timebase, 1, m) : null;
   if (s === null || e === null || n === null) return { level, width, inverseWidth, period: null, frequency: null, duty: null };
   const period = n - s;
@@ -342,18 +343,18 @@ export const percent = (x: number) => `${(100 * x).toFixed(1)} %`;
  * only crowd the label. */
 export function denseFigures(d: Dense, timebase: Ratio, step: Ratio = ONE): string[] {
   const [lo, hi] = d.edges;
-  const count = lo === hi ? formatCount(lo) : `${formatCount(lo)} to ${formatCount(hi)}`;
-  const lines = [`${count} edge${hi === 1 ? "" : "s"} in ${formatPartInterval(d.ticks, timebase, step)}`];
+  const count = lo === hi ? formatCount(lo) : tr("{first} to {second}", { first: formatCount(lo), second: formatCount(hi) });
+  const lines = [trN(hi, "{n} edge in {time}", "{n} edges in {time}", { n: count, time: formatPartInterval(d.ticks, timebase, step) })];
   if (d.exact && d.exact.known > 0) {
     const { high, known } = d.exact;
     const place = Math.floor(Math.log10(100 / ((known * step.den) / step.num)));
-    lines.push(`high ${formatShare((100 * high) / known, Math.max(place, -1))}`);
+    lines.push(tr("high {value}", { value: formatShare((100 * high) / known, Math.max(place, -1)) }));
   } else if (d.share) {
     const [least, most] = d.share;
-    if (least === most) lines.push(`high ${percent(least)}`);
-    else if (least <= 0) lines.push(`high under ${percent(most)}`);
-    else if (most >= 1) lines.push(`high over ${percent(least)}`);
-    else lines.push(`high ${(100 * least).toFixed(1)} to ${percent(most)}`);
+    if (least === most) lines.push(tr("high {value}", { value: percent(least) }));
+    else if (least <= 0) lines.push(tr("high under {value}", { value: percent(most) }));
+    else if (most >= 1) lines.push(tr("high over {value}", { value: percent(least) }));
+    else lines.push(tr("high {value}", { value: tr("{first} to {second}", { first: (100 * least).toFixed(1), second: percent(most) }) }));
   }
   return lines;
 }

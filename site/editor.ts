@@ -488,13 +488,13 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
       const d = moved(a);
       const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
-      const when = a.end === null ? at(a.start) : tr("{start} to {end}", { start: at(a.start), end: at(a.end) });
+      const when = a.end === null ? at(a.start) : tr("{first} to {second}", { first: at(a.start), second: at(a.end) });
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
       );
       const named = a.source === null ? undefined : naming.get(a.id);
-      const from = a.source === null ? (a.ref ? tr("names {name}", { name: a.ref }) : null) : named === undefined ? tr("from {name}", { name: a.source }) : tr("from {name}, named {id}", { name: a.source, id: named });
+      const from = a.source === null ? (a.ref ? tr("names {name}", { name: a.ref }) : null) : named === undefined ? tr("from {from}", { from: a.source }) : tr("from {name}, named {id}", { name: a.source, id: named });
       if (from) pick.append(Object.assign(document.createElement("span"), { className: "from", textContent: from }));
       pick.addEventListener("click", () => writing.read(a.id));
       li.append(pick);

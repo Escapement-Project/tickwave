@@ -8,6 +8,7 @@ import { el, sayWhole } from "./dom.ts";
 import type { LayPictures } from "./lay-pictures.ts";
 import type { Lays } from "./lays.ts";
 import type { MenuItem } from "./menu.ts";
+import { tr } from "../tr.ts";
 
 /** The picture has the view's first rows, `ROWS` at most and `APART` from each other. */
 const [WIDE, TALL, ROWS, APART] = [92, 38, 2, 6];
@@ -42,7 +43,10 @@ export class LayOffer {
     canvas.setAttribute("aria-hidden", "true");
     let now = at;
     // Before what sets views up is loaded, there are no words for it.
-    const words = (whole = false) => `Lay ${lays.every(now, whole) || "every one"}\nover the others`;
+    const words = (whole = false) => {
+      const name = lays.every(now, whole);
+      return name ? tr("Lay {every}\nover the others", { every: name }) : tr("Lay every one\nover the others");
+    };
     return {
       label: words(),
       whole: words(true),

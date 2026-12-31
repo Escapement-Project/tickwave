@@ -5,6 +5,7 @@ import type { Name } from "../render/names.ts";
 import { el, sayName } from "./dom.ts";
 import { FADE, fade } from "./fades.ts";
 import { icon, type IconName } from "./icons.ts";
+import { tr } from "../tr.ts";
 
 /** What stands in the foot. */
 export interface Entry {
@@ -98,7 +99,7 @@ export class Foot {
     this.#press = press;
     this.el.setAttribute("part", "foot");
     this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-label", "What the recording holds");
+    this.el.setAttribute("aria-label", tr("What the recording holds"));
     this.el.addEventListener("scroll", () => fade(this.el), { passive: true });
     this.el.addEventListener("wheel", (e) => {
       if (!this.el.classList.contains("scrolls") || e.deltaX !== 0) return;
@@ -191,7 +192,7 @@ export class Foot {
     }
     const named = `${e.count ? `${e.count.says} ` : ""}${name}${e.wire ? ` ${e.wire.whole}` : ""}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
     b.setAttribute("aria-label", named);
-    b.title = e.key === "find" ? "Find in the recording (/)" : named;
+    b.title = e.key === "find" ? tr("Find in the recording (/)") : named;
   }
 
   /** Where the line doesn't hold them, its entries stand closer, then have their names under their

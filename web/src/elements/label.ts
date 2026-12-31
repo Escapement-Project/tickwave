@@ -2,12 +2,13 @@
 // or where a decoder stopped, placed by placement.ts's rule inside the part of the plot on screen.
 
 import { place, tall, type Rect } from "../placement.ts";
-import type { Probed } from "../prober.ts";
+import { saidRead, type Probed } from "../prober.ts";
 import type { Box } from "../render/decoded.ts";
 import { AXIS_HEIGHT } from "../render/marks.ts";
 import { swatchLength } from "../render/overlay.ts";
 import { KEY_SWATCH, type Plot } from "../render/plot.ts";
 import type { KeptHead } from "./kept-head.ts";
+import { tr } from "../tr.ts";
 
 /** A trace's look in an overlaid row's reading. */
 type TraceLook = NonNullable<Extract<Probed, { kind: "text" }>["traces"]>[number];
@@ -114,19 +115,19 @@ export class PointerLabel {
     if (r.kind === "text") {
       // The line over an analog row says its own.
       if (covers && this.#host.plot.list!.band > 0 && r.points && !r.traces) box.hidden = true;
-      else this.#showProbe(r.lines, p, r.row, null, r.traces);
+      else this.#showProbe(r.lines.map(saidRead), p, r.row, null, r.traces);
       return;
     }
     const { figures: f, mark, on } = r;
     const lines: string[] = [];
-    if (!on.width || covers) lines.push(`${f.level} ${f.width}`);
+    if (!on.width || covers) lines.push(f.level === "high" ? tr("high {value}", { value: f.width }) : tr("low {value}", { value: f.width }));
     if (f.period) {
-      if (!on.period || covers) lines.push(`period ${f.period}`);
-      lines.push(`duty ${f.duty}`, f.frequency ?? "–");
+      if (!on.period || covers) lines.push(tr("period {period}", { period: f.period }));
+      lines.push(tr("duty {duty}", { duty: f.duty! }), f.frequency ?? "–");
     }
-    if (f.inverseWidth) lines.push(`1/width ${f.inverseWidth}`);
-    if (r.lost.before) lines.push("edges lost before");
-    if (r.lost.after) lines.push("edges lost after");
+    if (f.inverseWidth) lines.push(tr("1/width {inverse}", { inverse: f.inverseWidth }));
+    if (r.lost.before) lines.push(tr("edges lost before"));
+    if (r.lost.after) lines.push(tr("edges lost after"));
     const span = mark && { x0: this.#host.plot.xAt(mark.start), x1: this.#host.plot.xAt(mark.next ?? mark.end) };
     this.#showProbe(lines, p, r.row, span);
   }

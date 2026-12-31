@@ -12,6 +12,7 @@ import type { Window } from "../trail.ts";
 import { DRAG_PX } from "./base.ts";
 import { el } from "./dom.ts";
 import type { Over } from "./over.ts";
+import { tr } from "../tr.ts";
 
 /** How near an end of the piece a pointer takes hold of it, and a finger, CSS px. At the whole
  * recording, whose ends are the strip's, it is `ALL_PX`. */
@@ -191,7 +192,7 @@ export class Strip {
       const time = (t: number) => formatInterval(Math.round(t), info.timebase, readingStep(info));
       const at = (start + end) / 2 - whole.start;
       this.#el.ariaValueNow = String(Math.round((100 * at) / (whole.end - whole.start)));
-      this.#el.ariaValueText = `${time(start)} to ${time(end)} of ${time(info.length)}`;
+      this.#el.ariaValueText = tr("{from} to {to} of {end}", { from: time(start), to: time(end), end: time(info.length) });
     }, 150);
   }
 

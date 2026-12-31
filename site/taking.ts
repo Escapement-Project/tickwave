@@ -383,8 +383,8 @@ export class Taking {
         const { shown, whole } = this.called(e.channel);
         return make("b", "", { textContent: shown, title: whole === shown ? "" : whole });
       };
-      const parts = met ? trParts("{moved} on {onto}") : [];
-      el.replaceChildren(...parts.flatMap((part) => ("text" in part ? part.text : [called(met![part.name]), ` ${wayOf(met![part.name])}`])));
+      const parts = met ? trParts("{label} on {name}") : [];
+      el.replaceChildren(...parts.flatMap((part) => ("text" in part ? part.text : [part.name === "label" ? met!.moved : met!.onto].flatMap((e) => [called(e), ` ${wayOf(e)}`]))));
     }
   }
 

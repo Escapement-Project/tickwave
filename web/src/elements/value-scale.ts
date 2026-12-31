@@ -4,6 +4,7 @@
 import { browserKey } from "../keys.ts";
 import { moveEach, zoomEach } from "../render/overlay.ts";
 import type { ScaleLimits, ValueRange } from "../render/scale.ts";
+import { tr } from "../tr.ts";
 
 /** How a change of the ranges came: during a drag or a pinch, which `ended` closes; from a wheel
  * or key step; or at once, a fit or the whole range. */
@@ -55,7 +56,7 @@ export function valuePinch({ top, height }: { readonly top: number; readonly hei
 export function valueScale(row: ScaleRow): HTMLElement {
   const s = Object.assign(document.createElement("div"), { className: "scale", tabIndex: 0 });
   s.setAttribute("role", "group");
-  s.setAttribute("aria-roledescription", "scale");
+  s.setAttribute("aria-roledescription", tr("scale"));
   /** Where `y`, in the box's pixels, sits in the row's values: 0 at its foot, 1 at its top. */
   const placeAt = (r: { top: number; height: number }, y: number) => (r.top + r.height - row.inset - y) / (r.height - 2 * row.inset);
   const pointers = new Map<number, number>();
