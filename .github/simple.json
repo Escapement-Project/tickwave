@@ -63,7 +63,7 @@
   "crates/cli/src/decode/list.rs write_holding": 114,
   "crates/cli/src/info.rs write_info": 293,
   "crates/cli/src/record.rs write": 98,
-  "crates/cli/src/render.rs run": 175,
+  "crates/cli/src/render.rs run": 172,
   "crates/decode/src/contract/run.rs WireRun for OnFrames::read": 84,
   "crates/decode/src/host.rs Bound::new": 100,
   "crates/decode/src/host.rs Host::add": 117,
