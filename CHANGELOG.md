@@ -30,6 +30,7 @@
   what came from which file.
 - A unit you type later shows at once in the currents, powers and differences worked out from that channel.
 - A worked-out channel that you removed from a capture doesn't come back through a merge.
+- The list A to B counts only what a trim keeps, as the saved recording will.
 - Save says which channel is missing for one that's worked out from it.
 
 ### On the web
@@ -40,6 +41,8 @@
 - Leaving the page while a change is still going into the sidecar asks first.
 - Taking a merge apart keeps Save for a channel that you worked out on a finished recording.
 - A recording's only note stays out of a merge once you've taken it out.
+- Pressing a moved channel's shortest or longest period goes to where it is.
+- The time axis over scrolled rows turns dark with the rest of the view.
 
 ### The native viewer
 
@@ -56,6 +59,7 @@
 - A channel worked out from others moves with the first of them, and so does a note on it.
 - Saving a merge or a stretch shows how far it is, and Cancel stops it.
 - Save a merge while it's being made again with another stretch, and Shape again has that stretch.
+- An option in a list of choices can be pressed anywhere on its row.
 
 ### Decoders
 
