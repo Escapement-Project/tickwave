@@ -117,6 +117,8 @@ pub enum Pass<'a> {
     /// Looking for one analog channel's exact codes.
     Codes(&'a str),
     Encode,
+    /// Putting its sidecar in a recording written, which can't say how far it is: over 0 items.
+    Bundle,
     /// Checking a recording against its source, as `tickwave verify` does. A conversion and a
     /// merge don't check what they write.
     Verify,

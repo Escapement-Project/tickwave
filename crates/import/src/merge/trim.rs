@@ -21,8 +21,8 @@ use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
 use super::along::own::{Own, Program};
 use super::along::{Left, Map, UNNAMED};
-use super::{Error, Input, Layout, Note, Place, Plan, Settings, options, plan, written};
-use crate::convert::Progress;
+use super::{Error, Input, Layout, Note, Place, Plan, Settings, halt, options, plan, written};
+use crate::convert::{Pass, Progress};
 
 /// Where `trim` writes: a file, or bytes in memory. Bundling the sidecar replaces the end of what
 /// was written before it.
@@ -96,7 +96,7 @@ pub fn trim<F: Output>(
     if let Some(sidecar) = sidecar {
         (kept, outside) = (sidecar.kept, sidecar.outside);
         let files = sidecar.files(name, &settings.stem, header.content_id);
-        bundle(out, files, settings.level)?;
+        bundle(out, files, settings.level, progress)?;
     }
     Ok(Trimmed {
         header,
@@ -436,8 +436,12 @@ pub(super) fn bundle(
     file: &mut impl Output,
     files: BTreeMap<String, String>,
     level: i32,
+    progress: &dyn Progress,
 ) -> Result<(), Error> {
     let io = |e| Error::Io("the new recording".into(), e);
+    let stop = progress.stop();
+    halt(&stop)?;
+    progress.start(Pass::Bundle, 0);
     let size = file.seek(SeekFrom::End(0)).map_err(io)?;
     let footer = Footer::read(size, |at, length| read(file, at, length))?;
     let trailer = &footer.trailer;
@@ -450,7 +454,10 @@ pub(super) fn bundle(
     };
     file.cut_to(keep).map_err(io)?;
     file.seek(SeekFrom::Start(keep)).map_err(io)?;
-    file.write_all(&tail).map_err(io)
+    file.write_all(&tail).map_err(io)?;
+    halt(&stop)?;
+    progress.end(Pass::Bundle);
+    Ok(())
 }
 
 fn read(file: &mut impl Output, at: u64, length: u32) -> Result<Vec<u8>, Error> {

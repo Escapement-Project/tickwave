@@ -149,6 +149,7 @@ pub fn pass_label(pass: Pass<'_>, merging: bool) -> String {
         Pass::Codes(channel) => format!("Looking for exact codes in {channel}"),
         Pass::Encode if merging => "Merging".into(),
         Pass::Encode => "Encoding".into(),
+        Pass::Bundle => "Putting its notes in".into(),
         Pass::Verify => "Verifying".into(),
     }
 }
@@ -597,6 +598,7 @@ mod tests {
                             "check" => Pass::Check,
                             "codes" => Pass::Codes(s("channel")),
                             "encode" => Pass::Encode,
+                            "bundle" => Pass::Bundle,
                             other => panic!("[{i}]: no pass {other}"),
                         };
                         pass_label(pass, b("merging")).into()

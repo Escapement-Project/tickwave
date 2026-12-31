@@ -300,6 +300,22 @@ for (const [op, bar] of [["read", "Fetching"], ["trim", "Writing"]]) {
   });
 }
 
+test("the form says that the notes go in once the stretch is written", async ({ page }) => {
+  const view = await opened(page, SWD, [376_700_000, 377_200_000]);
+  const f = await openForm(view);
+  const steps = await f.evaluateHandle((dialog) => {
+    const steps: string[] = [];
+    new MutationObserver(() => {
+      const bar = dialog.querySelector("progress");
+      const step = bar && `${bar.getAttribute("aria-label")}${bar.hasAttribute("value") ? "" : ", for as long as it takes"}`;
+      if (step && step !== steps.at(-1)) steps.push(step);
+    }).observe(dialog, { subtree: true, childList: true, attributes: true });
+    return steps;
+  });
+  await saved(view);
+  expect(await steps.jsonValue()).toEqual(["Fetching", "Writing", "Putting its notes in, for as long as it takes"]);
+});
+
 test("a note being written isn't in it, which the form says before, and stays as it was", async ({ page }) => {
   const view = await opened(page, SWD, [376_700_000, 377_200_000]);
   const quiet = form(view).locator(".quiet");

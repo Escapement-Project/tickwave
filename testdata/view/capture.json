@@ -84,6 +84,7 @@
         {"fn":"pass_label","args":{"pass":"codes","channel":"VTREF","merging":false},"expect":"Looking for exact codes in VTREF","note":"An analog channel's codes, by its name."},
         {"fn":"pass_label","args":{"pass":"encode","channel":"","merging":false},"expect":"Encoding","note":"The recording written."},
         {"fn":"pass_label","args":{"pass":"encode","channel":"","merging":true},"expect":"Merging","note":"A merge's writing."},
+        {"fn":"pass_label","args":{"pass":"bundle","channel":"","merging":true},"expect":"Putting its notes in","note":"A merge's, or a stretch's, once it's written."},
         {"fn":"pass_count","args":{"taken":65536,"total":131072},"expect":"65,536 of 131,072","note":"Items taken of the pass's items."},
         {"fn":"pass_count","args":{"taken":0,"total":0},"expect":"0 of 0","note":"A pass with nothing to take."}
       ]

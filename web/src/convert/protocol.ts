@@ -110,7 +110,7 @@ export interface Described {
   rateMissing: boolean;
 }
 
-export type Pass = "check" | "codes" | "encode" | "read" | "decode";
+export type Pass = "check" | "codes" | "encode" | "bundle" | "read" | "decode";
 
 /** What `tickwave export` writes a recording as: a VCD or a sigrok session file. */
 export type ExportFormat = "vcd" | "sr";

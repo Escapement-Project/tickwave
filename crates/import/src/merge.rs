@@ -2585,8 +2585,7 @@ pub fn merge<F: Output>(
     if overlays.is_empty()
         && let Some(files) = files.take()
     {
-        halt(&progress.stop())?;
-        bundle(out, files, settings.level)?;
+        bundle(out, files, settings.level, progress)?;
     }
     let sidecar = files.map(|mut files| {
         let hand = format!("{}.annotations.toml", settings.stem);

@@ -259,6 +259,7 @@ impl Progress for Report {
             Pass::Check => start("check", "", total as f64),
             Pass::Codes(channel) => start("codes", channel, total as f64),
             Pass::Encode => start("encode", "", total as f64),
+            Pass::Bundle => start("bundle", "", total as f64),
             // `tickwave verify`'s pass: neither a conversion nor a merge checks what it writes.
             Pass::Verify => start("verify", "", total as f64),
         }

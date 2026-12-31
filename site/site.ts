@@ -574,7 +574,9 @@ function openPage(): void {
       [total, passed, counts] = [m.total, 0, m.pass !== "read"];
       bar.max = Math.max(total, 1);
     } else passed += m.n;
-    bar.value = passed;
+    // One that can't say how far it is.
+    if (total === 0) bar.removeAttribute("value");
+    else bar.value = passed;
     byId("count").textContent = m.op === "start" || !counts ? "" : passCount(passed, total);
   }
   /** Says that `name` is being read, for one that takes a while. */

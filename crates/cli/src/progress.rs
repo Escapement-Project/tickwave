@@ -19,12 +19,14 @@ impl Progress for Bars {
             Pass::Check => info_span!("check"),
             Pass::Codes(channel) => info_span!("codes", channel = %channel),
             Pass::Encode => info_span!("encode"),
+            Pass::Bundle => info_span!("putting its notes in"),
             Pass::Verify => info_span!("verify"),
         };
-        span.pb_set_style(
-            &ProgressStyle::with_template("{span_name} {wide_bar} {pos}/{len} {per_sec} {eta}")
-                .expect("a fixed template"),
-        );
+        let shows = match total {
+            0 => "{span_name} {spinner} {elapsed}",
+            _ => "{span_name} {wide_bar} {pos}/{len} {per_sec} {eta}",
+        };
+        span.pb_set_style(&ProgressStyle::with_template(shows).expect("a fixed template"));
         span.pb_set_length(total);
         *self.entered.borrow_mut() = Some(span.clone().entered());
         Arc::new(move |n| span.pb_inc(n))

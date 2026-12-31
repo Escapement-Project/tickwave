@@ -20,8 +20,9 @@ export interface SidecarShown {
 }
 
 /** Writes the stretch `ask` names of `file`, the recording that `source` reads, `on` told how far
- * it is, in percent. `unread` names what its sidecar includes and couldn't be read. */
-export function trimRecording(source: WasmSource, file: File, ask: Omit<TrimAsk, "annotations">, shown: SidecarShown, on: (percent: number) => void, signal: AbortSignal): Promise<{ file: Blob; trimmed: Trimmed; unread: string[] }> {
+ * it is, in percent, and null while its notes go in. `unread` names what its sidecar includes and
+ * couldn't be read. */
+export function trimRecording(source: WasmSource, file: File, ask: Omit<TrimAsk, "annotations">, shown: SidecarShown, on: (percent: number | null) => void, signal: AbortSignal): Promise<{ file: Blob; trimmed: Trimmed; unread: string[] }> {
   return converting("tickwave trim", signal, async (run) => {
     const hand = await handOf(source, file, shown, run, signal);
     let [from, sidecar]: [File, File[]] = [file, []];
@@ -43,8 +44,11 @@ export function trimRecording(source: WasmSource, file: File, ask: Omit<TrimAsk,
     }
     let [total, done] = [0, 0];
     const { file: part, trimmed } = await run({ op: "trim", file: from, sidecar, ask }, "trimmed", (m) => {
-      if (m.op === "start") [total, done] = [m.pass === "encode" ? m.total : 0, 0];
-      else if (m.op === "step" && total > 0) on(Math.min(100, Math.floor((100 * (done += m.n)) / total)));
+      if (m.op === "start") {
+        [total, done] = [m.pass === "encode" ? m.total : 0, 0];
+        if (m.pass === "bundle") on(null);
+      }
+      if (m.op === "step" && total > 0) on(Math.min(100, Math.floor((100 * (done += m.n)) / total)));
     });
     return { file: part, trimmed, unread };
   });

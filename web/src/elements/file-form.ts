@@ -19,9 +19,9 @@ export interface FormOf {
   /** The word on the button that writes. */
   readonly does: string;
   readonly source: WasmSource;
-  /** Writes the file from the recording's, `on` told how far it is, in percent; it rejects with why
-   * there is none. */
-  write(file: File, on: (percent: number) => void, signal: AbortSignal): Promise<Written>;
+  /** Writes the file from the recording's, `on` told how far it is, in percent, or null while its
+   * notes go in, which can't say how far they are; it rejects with why there is none. */
+  write(file: File, on: (percent: number | null) => void, signal: AbortSignal): Promise<Written>;
   closed(): void;
 }
 
@@ -44,7 +44,7 @@ export const FILE_FORM_CSS = `
 `;
 
 const CLOSES = ["Cancel", "Close"];
-const DOES = ["Fetching", "Writing"];
+const DOES = ["Fetching", "Writing", "Putting its notes in"];
 
 export class FileForm {
   readonly #of: FormOf;
@@ -144,7 +144,7 @@ export class FileForm {
       this.#step("Fetching", 0);
       this.#file ??= await this.#of.source.whole((read, size) => this.#step("Fetching", Math.floor((100 * read) / size)), signal);
       this.#step("Writing", 0);
-      const { name, file, says } = await this.#of.write(this.#file, (percent) => this.#step("Writing", percent), signal);
+      const { name, file, says } = await this.#of.write(this.#file, (percent) => this.#step(percent === null ? "Putting its notes in" : "Writing", percent), signal);
       download(into, name, file);
       this.#say(`Saved ${name}, ${formatBytes(file.size)}`, ...says);
       this.#word("Close");
@@ -168,11 +168,12 @@ export class FileForm {
     this.#cancel.replaceChildren(held(w, CLOSES));
   }
 
-  #step(does: string, percent: number): void {
+  #step(does: string, percent: number | null): void {
     if (this.#bar.firstChild?.firstChild?.textContent !== does) this.#bar.replaceChildren(held(does, DOES), this.#progress, this.#percent);
     this.#progress.setAttribute("aria-label", does);
-    this.#progress.value = percent;
-    this.#percent.textContent = `${percent}%`;
+    if (percent === null) this.#progress.removeAttribute("value");
+    else this.#progress.value = percent;
+    this.#percent.textContent = percent === null ? "" : `${percent}%`;
   }
 
   #say(...lines: string[]): void {

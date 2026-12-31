@@ -75,6 +75,7 @@ export const passLabel = (pass: Pass, channel: string, merging: boolean) =>
     check: "Checking the export's edges",
     codes: `Looking for exact codes in ${channel}`,
     encode: merging ? "Merging" : "Encoding",
+    bundle: "Putting its notes in",
     read: `Reading ${channel}`,
     decode: "Decoding",
   })[pass];
