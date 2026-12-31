@@ -36,6 +36,8 @@ const ROUND: f32 = 6.0;
 const TRACE: Range<f32> = 37.0..117.0;
 
 const FLAG: f32 = 21.0;
+/// How far apart the middles of two flags stay.
+const FLAGS_APART: f32 = 22.0;
 const PAD: f32 = 7.0;
 /// A field's text in its rect.
 const WITHIN: Margin = Margin::symmetric(8, 0);
@@ -381,13 +383,29 @@ impl On<'_> {
     /// Where the pointer takes level `end`: its flag, and a band about its line.
     fn grabs(&self, ui: &Ui, form: &TwoLevels, end: End) -> [Rect; 2] {
         let y = self.y(form.value(end));
+        let [high, low] = self.middles(form);
+        let middle = if end == End::High { high } else { low };
         let plot = self.f.layout.plot;
         let across = plot.x_range();
         let line = Rect::from_x_y_ranges(across, y - GRABS..=y + GRABS);
         let right = plot.left() - POINT;
         let size = vec2(self.flag_width(ui, form, end), FLAG);
-        let flag = Rect::from_min_size(pos2(right - size.x, y - FLAG / 2.0), size);
+        let flag = Rect::from_min_size(pos2(right - size.x, middle - FLAG / 2.0), size);
         [flag, line]
+    }
+
+    /// Where the middles of the flags are, the high level's first: at their lines, and apart in the
+    /// row where those are close.
+    fn middles(&self, form: &TwoLevels) -> [f32; 2] {
+        let [high, low] = ENDS.map(|end| self.y(form.value(end)));
+        let row = self.of.rect.shrink2(vec2(0.0, FLAG / 2.0));
+        let apart = FLAGS_APART.min(row.height());
+        if form.is_one() || low - high >= apart {
+            return [high, low];
+        }
+        let first = ((high + low - apart) / 2.0).min(row.bottom() - apart);
+        let first = first.max(row.top());
+        [first, first + apart]
     }
 
     fn word(form: &TwoLevels, end: End) -> &'static str {
@@ -468,11 +486,11 @@ impl On<'_> {
             if end == End::Low && form.is_one() {
                 continue;
             }
-            let y = [high, low][i];
             let [flag, _] = self.grabs(ui, form, end);
             painter.rect_filled(flag, 4.0, p.ink);
             let point = [vec2(0.0, -POINT), vec2(POINT, 0.0), vec2(0.0, POINT)];
-            let point = point.map(|by| pos2(flag.right() - 0.5, y) + by).to_vec();
+            let point = point.map(|by| flag.right_center() - vec2(0.5, 0.0) + by);
+            let point = point.to_vec();
             painter.add(Shape::convex_polygon(point, p.ink, Stroke::NONE));
             if focused[i] {
                 let ring = Stroke::new(2.0, p.ink);
