@@ -34,6 +34,8 @@ export interface Taken {
 export interface Row extends Taken {
   readonly el: HTMLElement;
   readonly take: HTMLInputElement;
+  /** Of one worked out here, as the recording shown has it. */
+  unit: string | null;
   /** Its own name, which opens its sheet. */
   readonly opens: HTMLButtonElement;
   /** The name it gets, empty while that is the one it has. */
@@ -279,6 +281,11 @@ export class Taking {
   /** What of it the view takes that shows the recording `info`. */
   own(info: RecordingInfo): CaptureOwn {
     this.#recorded = new Names(info);
+    // The unit of one worked out here follows from those it's worked out from.
+    for (const c of info.channels) {
+      const row = this.row(c.name);
+      if (c.kind === "analog" && row?.derive) row.el.querySelector(".unit")!.textContent = row.unit = c.unit;
+    }
     this.#sayNames();
     const shown = new Set(info.channels.map((c) => c.name));
     const rows = this.#rows.filter((r) => shown.has(r.key));

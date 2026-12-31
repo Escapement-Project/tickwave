@@ -628,7 +628,7 @@ function openPage(): void {
   const job = (message: ToWorker, on: (m: FromWorker) => void, unmade: (() => void) | null = null) => {
     end();
     undo = unmade;
-    replacing = message.op !== "bundle";
+    replacing = message.op !== "bundle" && message.op !== "derive";
     keepStill();
     const w = (worker = converter("tickwave converter", message, (m) => worker === w && on(m), (why) => {
       if (worker !== w) return;
@@ -689,7 +689,10 @@ function openPage(): void {
   const taking = new Taking(beneath, {
     taken: showTaken,
     named: showNames,
-    changed: () => steps.changed("setup"),
+    changed() {
+      steps.changed("setup");
+      void workOutAgain();
+    },
     shaped(row) {
       shapeRow(row);
       steps.changed("setup");
@@ -784,6 +787,7 @@ function openPage(): void {
     }
     editor?.shaped();
     showUnsaved();
+    void workOutAgain();
   }
 
   /** Each name as typed, on the view, until Save gives the recording it. */
@@ -963,12 +967,14 @@ function openPage(): void {
     shapeCapture();
   }
 
-  /** The capture converted again with a channel added, shown as it was. */
-  async function convertedAgain(made: Conversion): Promise<void> {
+  /** The capture converted again with a channel added or another unit, shown as it was, with the focus on
+   * `next` where that is given. Undo's steps go on where `same`, its channels being the same. */
+  async function convertedAgain(made: Conversion, { same = false, next }: { same?: boolean; next?: HTMLElement } = {}): Promise<void> {
     await editor?.settled();
     const { window, cursors, persistence } = shapedView!;
     const hidden = corner.hiddenDecoders;
-    const notes = editor?.holds ? editor.text : null;
+    // A step may have put in it what it doesn't hold any more.
+    const notes = editor?.holds || same ? (editor?.text ?? null) : null;
     const was = captureInfo?.contentId;
     capture = made;
     const token = opened;
@@ -976,12 +982,14 @@ function openPage(): void {
     if (token !== opened) return;
     // What is on it stays the same capture's, whose id the added channel changes.
     captureNotes = notes === null ? null : new File([was && info.contentId ? notes.replaceAll(was, info.contentId) : notes], `${stem}.annotations.toml`);
+    // That id is in the file's head, which no step changes.
+    if (same) steps.goesOn();
     shapeCapture((view) => {
       view.setWindow(window.start, window.end);
       view.cursors = cursors;
       corner.hideDecoders(hidden);
       view.persistence = persistence;
-    });
+    }, next);
   }
 
   /** Adds a channel worked out from the table's, in the place of the one `instead` where that is given:
@@ -993,22 +1001,7 @@ function openPage(): void {
     if (!c || !shapedView) return MERGE_NOT_READY;
     const was = instead === null ? undefined : taking.row(instead);
     const added = taking.rows.flatMap((r) => (r !== was && r.derive) || []);
-    const stored = taking.rows.filter((r) => !r.derive);
-    const answer = await new Promise<string[] | string>((done) =>
-      job(
-        {
-          op: "derive",
-          channels: stored.map((r) => [taking.nameOf(r.key), r.typedUnit?.value.trim() ?? null]),
-          derived: [...added, d].map((e) => renamed(e, e === d ? d.name : taking.nameOf(e.name), taking.nameOf)),
-        },
-        (m) => {
-          if (m.op === "derived") done(m.units);
-          else if (m.op === "failed") done(m.message);
-          end();
-        },
-        () => done("Stopped before it was added."),
-      ),
-    );
+    const answer = await unitsOf([...added.map(byNames), renamed(d, d.name, taking.nameOf)], "Stopped before it was added.");
     if (typeof answer === "string") return answer;
     // Its name in the capture's conversion, where no channel has it. One changed keeps its own, by which
     // the notes and decoders on it go.
@@ -1017,8 +1010,55 @@ function openPage(): void {
     const row = taking.add({ ...d, name: key }, d.rule === "levels" ? null : answer.at(-1)!);
     if (key !== d.name) row.name.value = d.name;
     if (was) taking.swap(was, row);
-    run({ ...c.settings, units: taking.units(stored, (r) => r.key), derived: [...added, row.derive!] }, (made) => void still(convertedAgain(made)), () => (was ? taking.swap(row, was) : taking.drop(row)));
+    runAgain(c, [...added, row.derive!], () => (was ? taking.swap(row, was) : taking.drop(row)));
     return null;
+  }
+
+  /** `d`, worked out here, with the names typed. */
+  const byNames = (d: Derive) => renamed(d, taking.nameOf(d.name), taking.nameOf);
+
+  /** The unit that each of `derived`, by the names typed, comes out in but the digital ones, over the
+   * channels in the units typed; or why one can't be worked out, `stopped` where nothing says. */
+  const unitsOf = (derived: Derive[], stopped: string) =>
+    new Promise<string[] | string>((done) =>
+      job(
+        { op: "derive", channels: taking.rows.filter((r) => !r.derive).map((r) => [taking.nameOf(r.key), r.typedUnit?.value.trim() ?? null]), derived },
+        (m) => {
+          if (m.op === "derived") done(m.units);
+          else if (m.op === "failed") done(m.message);
+          end();
+        },
+        () => done(stopped),
+      ),
+    );
+
+  /** The units typed for the capture's own channels. */
+  const unitsTyped = () => taking.units(taking.rows.filter((r) => !r.derive), (r) => r.key);
+
+  /** Converts the capture `c` again with the units typed and the channels `derived`, and shows it as it was. */
+  const runAgain = (c: Conversion, derived: Derive[], unmade: (() => void) | null, as?: Parameters<typeof convertedAgain>[1]) =>
+    run({ ...c.settings, units: unitsTyped(), derived }, (made) => void still(convertedAgain(made, as)), unmade);
+
+  /** Has the channels worked out from others show what Save writes, where a unit typed gives them other
+   * values: a sensor's 100 mV is another number in it. Says why where one can't be worked out in it. */
+  async function workOutAgain(): Promise<void> {
+    const c = capture;
+    if (!c || !making() || inputs.length > 0) return;
+    const derived = taking.rows.flatMap((r) => r.derive ?? []);
+    // The levels of a digital one are the same numbers in any unit.
+    const from = new Set(derived.flatMap((d) => (d.rule === "levels" ? [] : operands(d))));
+    const its = (units: readonly [string, string][]) => JSON.stringify(units.filter(([key]) => from.has(key)).sort());
+    if (its(unitsTyped()) === its(c.settings.units)) return;
+    if (editor?.writing) return say(WRITING);
+    const why = await unitsOf(derived.map(byNames), "");
+    if (typeof why === "string") return why ? say(why) : undefined;
+    // Those removed stay in the file for Undo, unless one can't be worked out any more.
+    const every = c.settings.derived;
+    const same = every.length === derived.length || typeof (await unitsOf(every.map(byNames), "")) !== "string";
+    // The reader may be in the next field already.
+    const at = document.activeElement;
+    const next = at instanceof HTMLElement && at.closest(".take-row") ? at : undefined;
+    runAgain(c, same ? every : derived, null, { same, next });
   }
 
   /** Adds the digital channel `asked` for, or puts it in the place of the one `instead`. */
@@ -1144,8 +1184,8 @@ function openPage(): void {
   }
 
   /** The capture in the view, shaped by the table: moved, trimmed and reordered as it says. `then`
-   * has the view before it draws. */
-  function shapeCapture(then?: (view: TickwaveView) => void): void {
+   * has the view before it draws, and `next` the focus after. */
+  function shapeCapture(then?: (view: TickwaveView) => void, next: HTMLElement = save): void {
     const c = capture!;
     result = null;
     merging(false);
@@ -1165,6 +1205,8 @@ function openPage(): void {
         taking.rows.forEach(shapeRow);
         giveRows();
         steps.begins("setup");
+        // A merge taken apart leaves the units typed in it.
+        void workOutAgain();
       });
       view.addEventListener("tickwave-shape", (e) => {
         const d = (e as CustomEvent<{ shape: Record<string, ChannelShape>; channels: string[] }>).detail;
@@ -1173,8 +1215,7 @@ function openPage(): void {
         steps.changes("setup");
       });
       conversionFacts(c.file, c.codes, c.seconds);
-      // The next thing to do is save it.
-      return save;
+      return next;
     }, null, null, notes, held);
   }
 
@@ -1411,6 +1452,7 @@ function openPage(): void {
       corner.hideDecoders(taken.hidden);
       await editor?.decode(taken.decoders);
     });
+    void workOutAgain();
   }
 
   /** The table as `taken` has it. */
@@ -1829,8 +1871,8 @@ function openPage(): void {
         return steps.forth;
       },
       turn(forth) {
-        // What takes the recording's place wouldn't have it.
-        if (!stage.hidden && !start.shown && !replacing && stills === 0) void steps.turn(forth);
+        // What takes the recording's place wouldn't have it, nor a capture not drawn yet.
+        if (!stage.hidden && !start.shown && !replacing && stills === 0 && (!making() || setupNow())) void steps.turn(forth);
       },
     },
     details: () => [...(tookSaid ? [["Written", tookSaid] as const] : []), ...(storedSaid ? [["Stored", storedSaid] as const] : [])],
