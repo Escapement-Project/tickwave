@@ -21,6 +21,7 @@ use crate::edges::{self, Edges};
 use crate::error::warn;
 use crate::held::{Held, NEVER};
 use crate::items::{self, Items};
+use crate::remade;
 use crate::samples::{self, Samples};
 use crate::thresholds;
 
@@ -35,6 +36,47 @@ pub fn open(py: Python<'_>, source: &Bound<'_, PyAny>) -> PyResult<Recording> {
         Ok(bytes) => Held::open_bytes(py, PyBackedBytes::from(bytes.clone())).map(Recording::of),
         Err(_) => Recording::at(py, source.extract()?),
     }
+}
+
+/// Puts recordings on one time axis in a new recording at `path`, and opens it: what `tickwave
+/// merge` writes. Each brings its channels, and its annotations and decoders as it was opened with
+/// them. A channel whose name an earlier recording has gets its file's name before its own.
+///
+/// `align` has the same moment as each recording has it, in order: `[a.edges("TRIG").rises[0],
+/// b.edges("TRIG").rises[0]]`, or times as `"8.6 ms"`. The first stays, and the others move so that
+/// theirs falls together with it. Without it, all of them start together.
+///
+/// A warning says what doesn't come along. A file already at `path` is a `FileExistsError`, and a
+/// merge that fails or is stopped leaves nothing there.
+#[pyfunction]
+#[pyo3(signature = (recordings, path, align=None))]
+pub fn merge(
+    py: Python<'_>,
+    recordings: Vec<Bound<'_, Recording>>,
+    path: PathBuf,
+    align: Option<Vec<Bound<'_, PyAny>>>,
+) -> PyResult<Recording> {
+    if let Some(given) = align
+        .as_ref()
+        .map(Vec::len)
+        .filter(|&n| n != recordings.len())
+    {
+        return Err(PyValueError::new_err(format!(
+            "align has {given} moments for {} recordings: give each its own",
+            recordings.len()
+        )));
+    }
+    let held: Vec<_> = recordings
+        .iter()
+        .map(|r| Arc::clone(&r.get().held))
+        .collect();
+    let align = align.unwrap_or_default();
+    let align = align
+        .iter()
+        .zip(&held)
+        .map(|(at, held)| tick(held.view(), "align", Some(at), 0));
+    remade::joined(py, &held, &align.collect::<PyResult<Vec<_>>>()?, &path)?;
+    Recording::at(py, path)
 }
 
 /// A channel worked out from others reads as any analog one.
@@ -470,6 +512,34 @@ impl Recording {
             .held
             .read(py, |view| items::read(view, &given, &asked))?;
         Items::new(py, rows)
+    }
+
+    /// Writes a part of it to a new recording at `path`, and opens that: what `tickwave trim` writes.
+    /// `start` and `stop` are ticks, or times as `"8.6 ms"`; the recording's own ends without them.
+    ///
+    /// The annotations in that part and the decoders come along, as this recording was opened with
+    /// them, and tick 0 is at `start`. A warning says what else is left out. A file already at `path`
+    /// is a `FileExistsError`, and a trim that fails or is stopped leaves nothing there.
+    #[pyo3(signature = (path, start=None, stop=None))]
+    fn trim(
+        &self,
+        py: Python<'_>,
+        path: PathBuf,
+        start: Option<&Bound<'_, PyAny>>,
+        stop: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let span = self.span(start, stop)?;
+        let stretch = span.start.max(0)..span.end.min(self.length());
+        if stretch.is_empty() {
+            return Err(PyValueError::new_err(format!(
+                "nothing of the recording is in ticks {} to {}: it runs from 0 to {}",
+                span.start,
+                span.end,
+                self.length()
+            )));
+        }
+        remade::cut(py, &self.held, stretch, &path)?;
+        Self::at(py, path)
     }
 
     fn __repr__(&self) -> String {

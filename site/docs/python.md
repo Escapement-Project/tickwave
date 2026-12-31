@@ -200,6 +200,35 @@ first = rises[np.searchsorted(rises, transfers.start)]
 If the recording already says how it's decoded, leave `recipe` out. It can also be the path of a file of
 `[[decode]]` tables, as the viewers write them.
 
+## Cutting and merging
+
+`trim` writes part of a recording to a new one, and opens that:
+
+```python
+fault = rec.trim("fault.tickwave", "376 ms", "380 ms")
+```
+
+The notes in that part and the decoders come along, so you can send the file to somebody as it is.
+
+`merge` puts recordings on one time axis. If two instruments saw the same edge, say where each of them
+has it:
+
+```python
+board = tickwave.open("board.tickwave")
+supply = tickwave.open("supply.tickwave")
+both = tickwave.merge([board, supply], "both.tickwave",
+                      align=[board.edges("RESET").rises[0], supply.edges("TRIG").rises[0]])
+```
+
+`align` takes a tick or a time of its own for each recording. The first recording stays where it is, and
+the others move until their moments fall together with its. Without `align`, they all start together. To
+take only some channels, or to make up for a clock that runs fast, use
+[`tickwave merge`](converter.md#merging-recordings).
+
+The new recording has ticks of its own, counted from its own start, so ask it for its edges again. Its
+notes are the ones that were there when you opened the old one. If there's a file at that path already,
+you get a `FileExistsError` and the file stays as it was.
+
 ## Leaving a note
 
 The package only reads notes. To mark what a script found, have it run [`tickwave annotations

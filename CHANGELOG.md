@@ -17,6 +17,11 @@
 - In the JSON of `edges` and `measure`, `recording.content_id` is `null` for a capture with channels that you
   didn't name.
 
+### Python
+
+- `rec.trim` writes part of a recording to a new one, and `tickwave.merge` puts several on one time axis.
+  Notes and decoders come along.
+
 ### The Rust crates
 
 - **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
