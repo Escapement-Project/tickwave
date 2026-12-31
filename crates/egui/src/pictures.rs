@@ -16,6 +16,13 @@ use crate::viewer::{Pending, PictureAsk, PictureOf, PictureRead, ReadAs, Viewer}
 /// stretch changed goes on drawing the one before.
 #[derive(Default)]
 pub struct Pictures {
+    /// Those of each viewer, by its id.
+    of: HashMap<u64, Traces>,
+    pass: u64,
+}
+
+#[derive(Default)]
+struct Traces {
     of: Option<ReadAs>,
     held: HashMap<Id, Picture>,
     pending: Option<Pending<Vec<PictureRead>>>,
@@ -56,24 +63,30 @@ impl Pictures {
         scale: Option<(f64, f64)>,
         p: &Palette,
     ) -> Option<(f64, f64)> {
-        self.begin(ui.ctx().cumulative_pass_nr(), viewer);
+        let pass = ui.ctx().cumulative_pass_nr();
+        if self.pass != pass {
+            let last = std::mem::replace(&mut self.pass, pass);
+            self.of.retain(|_, traces| traces.pass == last);
+        }
+        let traces = self.of.entry(viewer.id()).or_default();
+        traces.begin(pass, viewer);
         let columns = (rect.width() * ui.ctx().pixels_per_point()).round();
         let wants = PictureOf {
             channel,
             stretch,
             columns: columns.max(1.0) as u32,
         };
-        let held = self.held.entry(id).or_insert_with(|| Picture {
+        let held = traces.held.entry(id).or_insert_with(|| Picture {
             wants: wants.clone(),
             read: None,
-            pass: self.pass,
+            pass,
         });
-        held.pass = self.pass;
+        held.pass = pass;
         held.read.take_if(|r| r.of.channel != channel);
         if held.wants != wants {
             held.wants = wants;
         }
-        if held.missing() && self.pending.is_none() {
+        if held.missing() && traces.pending.is_none() {
             ui.ctx().request_repaint();
         }
         // No value has a place on a scale of no height, or without an end.
@@ -95,7 +108,9 @@ impl Pictures {
         }
         drawn.reach
     }
+}
 
+impl Traces {
     /// The first of a pass takes in what was read, and asks for what the pass before lacked.
     fn begin(&mut self, pass: u64, viewer: &Viewer) {
         if self.pass == pass {

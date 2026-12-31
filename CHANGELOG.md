@@ -5,7 +5,7 @@
 ### The Rust crates
 
 - **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
-  be compared.
+  be compared, and one `Pictures` can draw from several viewers.
 
 ## v0.5.0
 

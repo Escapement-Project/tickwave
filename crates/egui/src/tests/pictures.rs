@@ -17,7 +17,8 @@ const RANGE: usize = 2;
 const DIO0: usize = 4;
 
 struct Form {
-    viewer: Viewer,
+    /// The traces go by turns to each.
+    viewers: Vec<Viewer>,
     pictures: Pictures,
     /// Each trace's channel and stretch.
     shows: Vec<(usize, Range<i64>)>,
@@ -30,10 +31,14 @@ fn at(k: usize) -> Rect {
 }
 
 fn form(shows: &[(usize, Range<i64>)]) -> Harness<'static, Form> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let path = path.join("../../web/fixtures/energy.tickwave");
+    form_of(&["energy"], shows)
+}
+
+fn form_of(recordings: &[&str], shows: &[(usize, Range<i64>)]) -> Harness<'static, Form> {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/fixtures");
     let ctx = egui::Context::default();
-    let viewer = Viewer::open(&ctx, &path).unwrap();
+    let open = |name| Viewer::open(&ctx, &fixtures.join(format!("{name}.tickwave"))).unwrap();
+    let viewers = recordings.iter().map(open).collect();
     (Harness::builder().with_size(vec2(400.0, 300.0))).build_ui_state(
         |ui, f: &mut Form| {
             let (p, shows, scale) = (palette(), f.shows.clone(), f.scale);
@@ -41,12 +46,13 @@ fn form(shows: &[(usize, Range<i64>)]) -> Harness<'static, Form> {
             f.reach = (draws)
                 .map(|(k, of)| {
                     let at = (Id::unique(k), at(k));
-                    f.pictures.draw(ui, at, &f.viewer, of, scale, &p)
+                    let viewer = &f.viewers[k % f.viewers.len()];
+                    f.pictures.draw(ui, at, viewer, of, scale, &p)
                 })
                 .collect();
         },
         Form {
-            viewer,
+            viewers,
             pictures: Pictures::default(),
             shows: shows.to_vec(),
             scale: None,
@@ -162,4 +168,14 @@ fn a_trace_is_on_the_scale_its_host_gives() {
     h.state_mut().scale = Some((lo, f64::NAN));
     h.step();
     assert!(drawn(&h, 0).is_finite());
+}
+
+/// Two recordings side by side are each drawn from their own, though one form has both.
+#[test]
+fn each_recording_has_its_own_trace() {
+    // Volts in the one, and a wire in the other.
+    let mut h = form_of(&["energy", "burst"], &[(V, 0..900_000), (V, 0..900_000)]);
+    read(&mut h, |h| (0..2).all(|k| drawn(h, k).is_positive()));
+    let reach = &h.state().reach;
+    assert!(reach[0].is_some() && reach[1].is_none(), "{reach:?}");
 }
