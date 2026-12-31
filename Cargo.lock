@@ -2158,7 +2158,6 @@ name = "escapement-tickwave-words"
 version = "0.5.0"
 dependencies = [
  "intl_pluralrules",
- "serde",
  "serde_json",
  "unic-langid",
 ]

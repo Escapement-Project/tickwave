@@ -58,7 +58,11 @@ fn a_file_that_is_no_language_says_why() {
         r#""{n} rows": {"one": "{n} строка", "few": "{m} строки"}"#,
     ));
     assert_eq!(extra, r#""{n} rows" has no {m} to say"#);
-    assert!(read(&with(r#""Save": {"single": "a"}"#)).contains("line 1"));
+    let single = read(&with(r#""Save": {"single": "a"}"#));
+    assert_eq!(single, "\"Save\" has no form \"single\"");
+    let count = read(&with(r#""Save": 3"#));
+    assert_eq!(count, "\"Save\" has something else than words");
+    assert_eq!(read("[]"), "it has no `language` or no `texts`");
     let unknown = read(r#"{"language": "Russian", "texts": {}}"#);
     assert_eq!(unknown, "\"Russian\" is no language with known plurals");
 }

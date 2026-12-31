@@ -26,7 +26,7 @@ use std::fmt::{Display, Write};
 use std::sync::{PoisonError, RwLock};
 
 use intl_pluralrules::{PluralCategory, PluralRuleType, PluralRules};
-use serde::Deserialize;
+use serde_json::Value;
 use unic_langid::LanguageIdentifier;
 
 /// A language's words for the viewers' texts, each under its English.
@@ -36,56 +36,42 @@ pub struct Language {
 }
 
 /// What a language says for a text: the same whatever it counts, or by the form its count takes.
-#[derive(Deserialize)]
-#[serde(untagged)]
 enum Words {
     Always(String),
-    ByCount(Forms),
+    ByCount(Vec<(PluralCategory, String)>),
 }
 
-/// The forms that Unicode's CLDR names, those that the language has.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Forms {
-    zero: Option<String>,
-    one: Option<String>,
-    two: Option<String>,
-    few: Option<String>,
-    many: Option<String>,
-    other: Option<String>,
-}
-
-impl Forms {
-    fn all(&self) -> [Option<&String>; 6] {
-        let Self {
-            zero,
-            one,
-            two,
-            few,
-            many,
-            other,
-        } = self;
-        [zero, one, two, few, many, other].map(Option::as_ref)
-    }
-
-    fn of(&self, category: PluralCategory) -> Option<&String> {
-        let [zero, one, two, few, many, other] = self.all();
-        match category {
-            PluralCategory::ZERO => zero,
-            PluralCategory::ONE => one,
-            PluralCategory::TWO => two,
-            PluralCategory::FEW => few,
-            PluralCategory::MANY => many,
-            PluralCategory::OTHER => other,
-        }
+impl Words {
+    fn of(&self, form: PluralCategory) -> Option<&str> {
+        let forms = match self {
+            Self::Always(says) => return Some(says),
+            Self::ByCount(forms) => forms,
+        };
+        let has = |form| forms.iter().find(|(is, _)| *is == form);
+        let (_, says) = has(form).or_else(|| has(PluralCategory::OTHER))?;
+        Some(says)
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    language: String,
-    texts: HashMap<String, Words>,
+/// The form that CLDR calls `name`.
+fn form(name: &str) -> Option<PluralCategory> {
+    Some(match name {
+        "zero" => PluralCategory::ZERO,
+        "one" => PluralCategory::ONE,
+        "two" => PluralCategory::TWO,
+        "few" => PluralCategory::FEW,
+        "many" => PluralCategory::MANY,
+        "other" => PluralCategory::OTHER,
+        _ => return None,
+    })
+}
+
+/// The plurals of the language of `tag`, by its first part alone, which tells all apart but Portugal's
+/// Portuguese from Brazil's: reading a whole tag takes 25 KB of the page's WASM.
+fn plurals(tag: &str) -> Option<PluralRules> {
+    let mut language = LanguageIdentifier::default();
+    language.language = tag.split('-').next()?.parse().ok()?;
+    PluralRules::create(language, PluralRuleType::CARDINAL).ok()
 }
 
 impl Language {
@@ -94,40 +80,47 @@ impl Language {
     /// forms. Says what is wrong with a file that isn't one, or whose words take a part that their
     /// English doesn't have.
     pub fn read(json: &str) -> Result<Self, String> {
-        let File { language, texts } = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        let tag = language.parse::<LanguageIdentifier>().ok();
-        let plurals = tag
-            .and_then(|tag| PluralRules::create(tag, PluralRuleType::CARDINAL).ok())
-            .ok_or_else(|| format!("{language:?} is no language with known plurals"))?;
-        for (english, words) in &texts {
-            let says = match words {
-                Words::Always(says) => vec![says],
-                Words::ByCount(forms) => forms.all().into_iter().flatten().collect(),
-            };
-            for name in says.into_iter().flat_map(|says| names(says)) {
-                if !names(english).any(|has| has == name) {
-                    return Err(format!("{english:?} has no {{{name}}} to say"));
+        let file: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        let (Some(tag), Some(all)) = (file["language"].as_str(), file["texts"].as_object()) else {
+            return Err("it has no `language` or no `texts`".into());
+        };
+        let plurals =
+            plurals(tag).ok_or_else(|| format!("{tag:?} is no language with known plurals"))?;
+        let mut texts = HashMap::with_capacity(all.len());
+        for (english, words) in all {
+            let says = |says: &Value| {
+                let says = says.as_str();
+                let says =
+                    says.ok_or_else(|| format!("{english:?} has something else than words"))?;
+                match names(says).find(|name| !names(english).any(|has| has == *name)) {
+                    Some(name) => Err(format!("{english:?} has no {{{name}}} to say")),
+                    None => Ok(says.to_owned()),
                 }
-            }
+            };
+            let words = match words.as_object() {
+                None => Words::Always(says(words)?),
+                Some(forms) => {
+                    let forms = forms.iter().map(|(name, words)| {
+                        let form = form(name);
+                        let form =
+                            form.ok_or_else(|| format!("{english:?} has no form {name:?}"))?;
+                        Ok((form, says(words)?))
+                    });
+                    Words::ByCount(forms.collect::<Result<_, String>>()?)
+                }
+            };
+            texts.insert(english.clone(), words);
         }
         Ok(Self { texts, plurals })
     }
 
     fn of(&self, english: &str) -> Option<&str> {
-        match self.texts.get(english)? {
-            Words::Always(says) => Some(says),
-            Words::ByCount(forms) => forms.other.as_deref(),
-        }
+        self.texts.get(english)?.of(PluralCategory::OTHER)
     }
 
     fn of_count(&self, n: u64, english: &str) -> Option<&str> {
-        match self.texts.get(english)? {
-            Words::Always(says) => Some(says),
-            Words::ByCount(forms) => {
-                let form = self.plurals.select(n).ok().and_then(|c| forms.of(c));
-                form.or(forms.other.as_ref()).map(String::as_str)
-            }
-        }
+        let form = self.plurals.select(n).unwrap_or(PluralCategory::OTHER);
+        self.texts.get(english)?.of(form)
     }
 }
 
