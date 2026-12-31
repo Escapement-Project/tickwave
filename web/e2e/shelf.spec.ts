@@ -1152,12 +1152,20 @@ for (const when of ["its recording is read", "its sidecar is read", "its decode 
     if (when === "its decode is bound") await expect.poll(() => waiting(page)).toBeGreaterThan(0);
     if (when === "its sidecar is read") await drawn(view);
     await openList(view, "find");
+    // What its count says at any moment.
+    await count(view).evaluate((c) => {
+      const said: string[] = [];
+      new MutationObserver(() => said.push(c.textContent!)).observe(c, { childList: true, characterData: true, subtree: true });
+      Object.assign(window, { said });
+    });
     await view.locator("input.find").fill("read dp");
     expect(await shown(view)).not.toEqual(want);
     if (when === "its decode is bound") await letGo(page);
     else release();
     await settled(view);
     await expect.poll(() => shown(view), { timeout: 20_000 }).toEqual(want);
+    const said = await page.evaluate(() => (window as unknown as { said: string[] }).said);
+    expect(new Set(said.filter((s) => s.startsWith("all"))), said.join("; ")).toEqual(new Set([want.count]));
   });
 
 test("a find's count that says all of them says so while it looks again for a note whose words came", async ({ page }) => {

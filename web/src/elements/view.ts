@@ -3239,6 +3239,7 @@ export class TickwaveView extends TickwaveElement {
       notes: () => (this.#loaded ? this.#decoding.annotationsOf(this.#loaded).list : []),
       readNotes: () => this.#readNotes(),
       partial: () => this.#loaded?.annotations.partial === true,
+      annotated: () => this.#annotated,
       awaitsNotes: () => !this.#annotated && this.#expectsNotes,
       lays: () => this.#lays.entry(),
       pressLays: () => void this.#lays.press(),

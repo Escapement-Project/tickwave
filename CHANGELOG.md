@@ -8,6 +8,11 @@
   with the recording, in the app or the browser. Give `--module` again for another file. `tickwave-viewer`
   takes it too.
 
+### On the web
+
+- A find that you type while the recording is still loading says "all" only once it has looked everywhere. It
+  said "all 0" for a moment.
+
 ### The command line
 
 - **A question about one wire of a large capture is answered sooner.** `edges`, `measure`, `decode` with `-d`

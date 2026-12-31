@@ -32,6 +32,8 @@ export interface ListsHost {
   /** The annotations read, and a read of the rest where only a part of them is. */
   notes(): readonly Annotation[];
   readNotes(): Promise<void>;
+  /** Whether the sidecar is in, or the first part of it. */
+  annotated(): boolean;
   /** What the recording's channels are called. */
   channels(): readonly Name[];
   selected(): Selected | null;
@@ -306,8 +308,13 @@ abstract class Search extends Lists {
   /** Over where the page its count is of was: what the decode says comes before or after that. */
   override get done(): number | null {
     const at = this.at();
-    if (this.page?.over ?? at?.over ?? true) return null;
+    if (this.page?.over ?? at?.over ?? this.told) return null;
     return at ? Math.min(1, at.at / this.host.length()) : 0;
+  }
+
+  /** With no page, whether that is the answer: a decode still being bound has looked at nothing. */
+  protected get told(): boolean {
+    return !this.host.decode()?.binding;
   }
 
   override get says(): string {
@@ -424,6 +431,8 @@ export class FindList extends Search {
   #notes: readonly Annotation[] = [];
   #fixed: readonly Row[] = [];
   #again = false;
+  /** Whether what is typed was looked for: in the notes alone, where nothing is decoded. */
+  #told = false;
 
   constructor(host: ListsHost) {
     super(host);
@@ -501,14 +510,27 @@ export class FindList extends Search {
 
   override async read(): Promise<Float64Array | null> {
     const text = this.field.value.trim();
-    if (text !== this.#asked) await this.#ask(text);
+    if (text !== this.#asked) {
+      await this.#ask(text);
+      // Overtaken, as by notes that came meanwhile: the read after that says what is found.
+      if (text !== this.#asked) throw new DOMException("asked again", "AbortError");
+    }
     if (text === "") {
       // Nor does it say anything of the find that was still running.
       [this.page, this.narrowed] = [null, null];
       return null;
     }
-    if (this.host.decode()) return super.read();
+    const d = this.host.decode();
+    if (d) {
+      const bound = !d.binding;
+      const spans = await super.read();
+      if (text === this.#asked) this.#told = bound;
+      return spans;
+    }
     this.page = null;
+    // Nor is it known yet whether it's decoded.
+    if (!this.host.annotated()) return null;
+    this.#told = true;
     const n = this.#notes.length;
     return Float64Array.from({ length: 2 * n }, (_, i) => (i < n ? this.#notes[i].start : (this.#notes[i - n].end ?? this.#notes[i - n].start)));
   }
@@ -562,15 +584,19 @@ export class FindList extends Search {
     this.#asked = null;
     this.#seq++;
     this.group = null;
-    this.#again = false;
+    this.#again = this.#told = false;
+  }
+
+  protected override get told(): boolean {
+    return this.#told;
   }
 
   /** The notes changed, whose words it looks through too: it looks again, through items that are as
    * they were, and says what it came to until that is over. */
   renoted(): void {
-    const [again, { group }] = [this.#again || this.page?.over === true, this];
+    const [again, told, { group }] = [this.#again || this.page?.over === true, this.#told, this];
     this.stale();
-    [this.#again, this.group] = [again, group];
+    [this.#again, this.#told, this.group] = [again, told, group];
   }
 
   protected override took(page: FoundPage | null): boolean {
