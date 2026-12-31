@@ -15,7 +15,7 @@ use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
 use escapement_tickwave_egui::{Expected, Graph, RowMenu, SelectedItem, ShapeChange, Shown};
 use escapement_tickwave_viewing::page::{At, link};
-use escapement_tickwave_words::{tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::off::UNSAVED;
 use super::writing::About;
@@ -34,20 +34,22 @@ use crate::source::Source;
 const HEADING: usize = 48;
 
 /// A page draws a recording's notes and items by the sidecar as saved, so it has none that isn't.
-const NOTE_FIRST: &str = tr_mark!("Save the notes first, or the page won't have this one");
-const DECODERS_FIRST: &str = tr_mark!("Save the decoders first, or the page won't have this item");
+const NOTE_FIRST: Marked = tr_mark!("Save the notes first, or the page won't have this one");
+const DECODERS_FIRST: Marked =
+    tr_mark!("Save the decoders first, or the page won't have this item");
 
 /// Why nothing opens in the browser.
-const IN_ZIP: &str = tr_mark!("Take the recording out of its zip first, to open it in the browser");
-const NO_COMMAND: &str = tr_mark!(
+const IN_ZIP: Marked =
+    tr_mark!("Take the recording out of its zip first, to open it in the browser");
+const NO_COMMAND: Marked = tr_mark!(
     "A file opens in the browser by the tickwave command, which isn't beside \
      this app or on your PATH"
 );
 /// What the page is without, which has the notes and the decoders as they are saved, or as they are
 /// at their address.
-const WITHOUT_UNSAVED: &str =
+const WITHOUT_UNSAVED: Marked =
     tr_mark!("The page won't have the changes you haven't saved to a file");
-const WITHOUT_CHANGES: &str =
+const WITHOUT_CHANGES: Marked =
     tr_mark!("The page won't have your changes to the notes and the decoders");
 
 /// What a menu is of, besides the row under it.
@@ -67,7 +69,7 @@ pub(super) enum On {
 #[derive(Clone, Debug)]
 pub struct ToBrowser {
     pub way: Way,
-    pub without: Option<&'static str>,
+    pub without: Option<Marked>,
 }
 
 /// The row a menu is of: a channel's, an overlaid one's by its first, or a decoder's by its
@@ -104,7 +106,7 @@ pub(super) struct RightClick {
 struct Open {
     of: Asked,
     /// A stretch's way to the browser, or why it has none, looked up as the menu opens.
-    browser: Result<ToBrowser, &'static str>,
+    browser: Result<ToBrowser, Option<Marked>>,
     /// What had the focus, which gets it back.
     back: Option<Id>,
     /// What in the menu had it last.
@@ -203,8 +205,8 @@ impl Capture {
             let keyed = !ctx.input(|i| i.pointer.any_click());
             let at = None;
             let browser = match of.on {
-                Some(On::Stretch(_)) => self.to_browser(),
-                _ => Err(""),
+                Some(On::Stretch(_)) => self.to_browser().map_err(Some),
+                _ => Err(None),
             };
             self.right_click.open = Some(Open {
                 of,
@@ -351,7 +353,7 @@ impl Capture {
                 true => (tr!("Note this…"), About::Named),
                 false => (tr!("Edit…"), About::Change),
             };
-        if entry(ui, words, None, None, self.unedited(id)) {
+        if entry(ui, words, None, None, self.unedited(id).map(of)) {
             self.write_about(ui.ctx(), about(id.to_owned()));
         }
         if let Some(kind) = self.navigating.navigation.kind(id) {
@@ -383,8 +385,8 @@ impl Capture {
 
     /// "Copy for a page": the phrase `words`, which shows `cited` there. `unsaved` says why a page
     /// couldn't.
-    fn page_entry(&self, ui: &mut Ui, cited: &str, words: &str, unsaved: Option<&str>) {
-        let off = self.off(Offer::Cite).or(unsaved);
+    fn page_entry(&self, ui: &mut Ui, cited: &str, words: &str, unsaved: Option<Marked>) {
+        let off = self.off(Offer::Cite).or(unsaved).map(of);
         if entry(ui, tr!("Copy for a page"), None, None, off) {
             let markup = self.files().reference(cited, words);
             ui.ctx().copy_text(markup);
@@ -402,7 +404,7 @@ impl Capture {
 
     /// What the window shows, as a page can show it. It has the notes and the decoders as saved, so
     /// the selected item is left out where they'd give another.
-    pub fn to_browser(&self) -> Result<ToBrowser, &'static str> {
+    pub fn to_browser(&self) -> Result<ToBrowser, Marked> {
         if let Some(why) = self.off(Offer::Browse) {
             return Err(why);
         }
@@ -480,7 +482,7 @@ impl Capture {
         &mut self,
         ui: &mut Ui,
         span: &Range<i64>,
-        browser: Result<ToBrowser, &'static str>,
+        browser: Result<ToBrowser, Option<Marked>>,
     ) {
         let length = self.time(span.end - span.start);
         let title = tr!("A to B, {length}", length);
@@ -491,6 +493,7 @@ impl Capture {
         self.note_entry(ui, || About::Stretch(span.clone(), vec![]));
         self.read_notes(ui.ctx());
         let (off, without) = (self.off(Offer::Cite), self.page_without());
+        let (off, without) = (off.map(of), without.map(of));
         if entry(ui, tr!("Copy for a page"), None, without, off) {
             ui.ctx().copy_text(self.page_view(span.clone()));
         }
@@ -503,12 +506,13 @@ impl Capture {
             self.right_click.cuts |= entry(ui, words, None, None, None);
         } else {
             let words = tr!("Save A to B as a recording…");
-            if entry(ui, words, None, None, self.off(Offer::Trim)) {
+            if entry(ui, words, None, None, self.off(Offer::Trim).map(of)) {
                 self.save_stretch(span.clone());
             }
         }
         let without = browser.as_ref().ok().and_then(|to| to.without);
-        let off = browser.as_ref().err().copied();
+        let off = browser.as_ref().err().copied().flatten().map(of);
+        let without = without.map(of);
         if entry(ui, tr!("Open in the browser"), None, without, off)
             && let Ok(ToBrowser { way, .. }) = browser
         {
@@ -531,13 +535,19 @@ impl Capture {
     }
 
     /// What such a page is without.
-    pub fn page_without(&self) -> Option<&'static str> {
+    pub fn page_without(&self) -> Option<Marked> {
         self.editing_changed().then_some(WITHOUT_UNSAVED)
     }
 
     /// "Note this…", which opens the form on a note `about` it.
     fn note_entry(&mut self, ui: &mut Ui, about: impl FnOnce() -> About) {
-        if entry(ui, tr!("Note this…"), None, None, self.off(Offer::NewNote)) {
+        if entry(
+            ui,
+            tr!("Note this…"),
+            None,
+            None,
+            self.off(Offer::NewNote).map(of),
+        ) {
             self.write_about(ui.ctx(), about());
         }
     }

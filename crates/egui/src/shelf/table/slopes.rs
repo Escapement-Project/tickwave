@@ -15,7 +15,7 @@ use escapement_tickwave_view::readouts::{
     NBSP, format_count, format_source_interval, format_value,
 };
 use escapement_tickwave_view::{ChannelInfo, Error, Recording};
-use escapement_tickwave_words::{either_side, of, tr, tr_mark, tr_n, tr_parts};
+use escapement_tickwave_words::{Marked, either_side, of, tr, tr_mark, tr_n, tr_parts};
 
 use super::cells::{Cell, Goes, NONE, WAITS, cell, widest_wire};
 use super::columns::{AFTER, ARROW, PAD, width};
@@ -33,7 +33,7 @@ pub(super) const TALL: f32 = 3.0 * ROW;
 const FIELD: f32 = 62.0;
 const CONTROL: f32 = 22.0;
 const GAP: f32 = 6.0;
-const FIGURES: [(&str, Which); 3] = [
+const FIGURES: [(Marked, Which); 3] = [
     (tr_mark!("shortest"), Which::Shortest),
     (tr_mark!("median"), Which::Median),
     (tr_mark!("longest"), Which::Longest),
@@ -352,7 +352,7 @@ impl Table {
         for (n, (head, _)) in FIGURES.iter().enumerate() {
             let at = pos2(left + places.figure(n), y(0.0));
             let font = paint.fonts.heads.clone();
-            (paint.rest).text(at, Align2::RIGHT_CENTER, of(head), font, paint.p.ink_2);
+            (paint.rest).text(at, Align2::RIGHT_CENTER, of(*head), font, paint.p.ink_2);
         }
         let mut pressed = self.turned(ui, paint, (y(0.0), k, &places), on);
         // The higher level over the lower one, as they are on the plot.
@@ -602,7 +602,7 @@ impl Table {
         ui.interact(rect, id, Sense::hover()).widget_info(|| {
             let figures = FIGURES.iter().zip(&cells);
             let figures =
-                figures.map(|((head, _), cell)| format!(", {} {}", of(head), of(&cell.says)));
+                figures.map(|((head, _), cell)| format!(", {} {}", of(*head), cell.says.said()));
             let name = on.scene.whole(line.channel);
             let says = match way {
                 Some(way) => counted_of(way.count, falls, name),

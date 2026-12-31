@@ -3,13 +3,13 @@
 
 use eframe::egui::{Link, OpenUrl, Response, RichText, Ui};
 use escapement_tickwave_egui::Palette;
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::command::Command;
 use crate::help::{DOCUMENTATION, Page};
 
-pub const DOCUMENTS: &str = tr_mark!("Documentation");
-pub const ABOUT: &str = tr_mark!("About tickwave");
+pub const DOCUMENTS: Marked = tr_mark!("Documentation");
+pub const ABOUT: Marked = tr_mark!("About tickwave");
 /// How far apart they stand.
 pub const APART: f32 = 16.0;
 

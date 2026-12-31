@@ -10,7 +10,7 @@ use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::annotations::{Analysis, Persistence};
 use escapement_tickwave_present::persistence::renamed;
-use escapement_tickwave_words::tr;
+use escapement_tickwave_words::{of, tr};
 
 use super::Capture;
 use super::off::WRITING;
@@ -97,7 +97,7 @@ impl Capture {
         };
         // The dialog that asked where leaves the window to the reader.
         let plan = match self.unfinished() {
-            true => Err(WRITING.to_owned()),
+            true => Err(of(WRITING).to_owned()),
             false => plan,
         };
         let problem = match plan.and_then(|plan| Saving::start(ctx, plan)) {

@@ -3,7 +3,7 @@
 //! the table leaves none out. A host has a table of its own for the keys it adds.
 
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers};
-use escapement_tickwave_words::tr_mark;
+use escapement_tickwave_words::{Marked, tr_mark};
 
 /// Where the context's memory has it that Escape on the graph of `plot` is the shelf's.
 #[cfg(feature = "decode")]
@@ -13,7 +13,7 @@ pub(crate) fn held_escape(plot: egui::Id) -> egui::Id {
 
 /// Where a key works, as a list of keys names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place(pub &'static str);
+pub struct Place(pub Marked);
 
 pub const PLOT: Place = Place(tr_mark!("The plot"));
 /// The whole recording over the plot, with `Graph::overview`.
@@ -141,7 +141,7 @@ pub struct Keys {
     pub place: Place,
     pub presses: &'static [Press],
     /// What they do, each key's in order where they differ.
-    pub does: &'static str,
+    pub does: Marked,
 }
 
 impl Keys {
@@ -292,7 +292,7 @@ const ESCAPE: &[Press] = &[Press::Key(Key::Escape)];
 /// What opens the menu of what has the focus, as a right click does.
 pub const ITS_MENU: &[Press] = &[Press::Key(Key::Menu), Press::Shift(Key::F10)];
 
-const fn keys(place: Place, presses: &'static [Press], does: &'static str) -> Keys {
+const fn keys(place: Place, presses: &'static [Press], does: Marked) -> Keys {
     Keys {
         place,
         presses,

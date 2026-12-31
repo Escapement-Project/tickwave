@@ -1,6 +1,8 @@
 use super::*;
+use escapement_tickwave_words::Marked;
 
 fn said(says: &'static str) -> Said {
+    let says = Marked::new(says);
     Said {
         says,
         away: None,
@@ -68,7 +70,7 @@ fn a_cut_takes_a_text_back_and_makes_it_again() {
 #[test]
 fn a_cut_leaves_a_text_that_has_changed_since() {
     let cut = Cut::of("one two", "one 2").unwrap();
-    let since = Err(CHANGED_SINCE.to_owned());
+    let since = Err(CHANGED_SINCE.english().to_owned());
     assert_eq!(cut.without("one two"), since);
     assert_eq!(cut.without("on"), since);
     // Where it was made is as it was, so what came after it stays.
@@ -83,10 +85,10 @@ fn steps_go_back_and_forth_in_turn_and_a_new_one_leaves_nothing_to_make_again() 
     assert_eq!(turned(&mut steps, false, "ab").as_deref(), Ok("a"));
     assert!(steps.next(false).is_none());
     assert_eq!(turned(&mut steps, true, "a").as_deref(), Ok("ab"));
-    assert_eq!(steps.next(true).unwrap().said.says, "abc");
+    assert_eq!(steps.next(true).unwrap().said.says.english(), "abc");
     steps.note(9, said("other"), file("ab", "x"), "x");
     assert!(steps.next(true).is_none());
-    assert_eq!(steps.next(false).unwrap().said.says, "other");
+    assert_eq!(steps.next(false).unwrap().said.says.english(), "other");
 }
 
 #[test]
@@ -96,7 +98,7 @@ fn what_one_press_changes_is_one_step_by_its_first_words_and_none_where_it_comes
     steps.note(1, said("then"), file("ab", "xab"), "xab");
     steps.note(1, said("rows"), kept(0, 1), "xab");
     let step = Arc::clone(steps.next(false).unwrap());
-    assert_eq!(step.said.says, "first");
+    assert_eq!(step.said.says.english(), "first");
     assert!(step.changed.rows.is_some());
     assert_eq!(turned(&mut steps, false, "xab").as_deref(), Ok("a"));
     assert!(steps.next(false).is_none());
@@ -112,7 +114,7 @@ fn a_step_that_couldnt_be_turned_is_to_turn_again_unless_another_came() {
     typed(&mut steps, &["a", "ab"]);
     let step = steps.turn(false).unwrap();
     assert!(steps.unturn(&step, false));
-    assert_eq!(steps.next(false).unwrap().said.says, "ab");
+    assert_eq!(steps.next(false).unwrap().said.says.english(), "ab");
     for forth in [false, true] {
         let mut steps = Steps::default();
         typed(&mut steps, &["a", "ab", "abc"]);
@@ -124,7 +126,7 @@ fn a_step_that_couldnt_be_turned_is_to_turn_again_unless_another_came() {
                 break;
             }
         }
-        assert_eq!(steps.next(false).unwrap().said.says, "since");
+        assert_eq!(steps.next(false).unwrap().said.says.english(), "since");
     }
 }
 
@@ -151,8 +153,8 @@ fn notes_in_another_file_leave_the_steps_that_are_of_none() {
     steps.note(9, said("both"), kept(1, 2), "abc");
     steps.refiled();
     let both = steps.turn(false).unwrap();
-    assert_eq!(both.said.says, "both");
+    assert_eq!(both.said.says.english(), "both");
     assert!(!both.changed.of_file());
-    assert_eq!(steps.turn(false).unwrap().said.says, "rows");
+    assert_eq!(steps.turn(false).unwrap().said.says.english(), "rows");
     assert!(steps.next(false).is_none());
 }

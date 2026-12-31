@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{Color32, FontId, Galley, TextStyle};
-use escapement_tickwave_words::{either_side, of, tr, tr_parts};
+use escapement_tickwave_words::{Marked, either_side, of, tr, tr_parts};
 
 use super::overview::{Icon, Lies, paint_icon};
 use super::*;
@@ -23,8 +23,8 @@ const APART: f32 = 6.0;
 const BREATH: f64 = 1.4;
 const DRAWN_EVERY: Duration = Duration::from_millis(66);
 
-const FOLLOW: &str = tr_mark!("Follow");
-const STAYS: &str = tr_mark!("Stay at the end as it grows (End)");
+const FOLLOW: Marked = tr_mark!("Follow");
+const STAYS: Marked = tr_mark!("Stay at the end as it grows (End)");
 /// Follow's height, and the room left of its mark, between that and its word, and after it.
 const TALL: f32 = 28.0;
 const PAD: (f32, f32, f32) = (6.0, 5.0, 10.0);

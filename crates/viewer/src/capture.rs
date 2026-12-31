@@ -56,7 +56,7 @@ use escapement_tickwave_egui::{
 use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
-use escapement_tickwave_words::{in_english, of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, in_english, of, tr, tr_mark};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::begun::Begun;
@@ -108,7 +108,7 @@ use crate::undo::{NO_PRESS, SETUP_TAKEN};
 /// Seconds of input time an open, or the plot's data, may take before the window says it is
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
-pub const STILL_LOADING: &str = tr_mark!("Still loading after 5 s.");
+pub const STILL_LOADING: Marked = tr_mark!("Still loading after 5 s.");
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -135,7 +135,7 @@ pub struct Capture {
     pub works: Works,
     /// Why no other recording can join this one now, and whether the reader asked for one, from a
     /// folder where true.
-    joins_off: Option<&'static str>,
+    joins_off: Option<Marked>,
     joins: Option<bool>,
     corner: Option<Beside>,
     /// How much of its lane's right end the window draws in.
@@ -287,8 +287,8 @@ fn scroll_rows(ui: &egui::Ui, shown: &Shown) {
 }
 
 /// The lane's words where no annotation lies on a channel shown: the web's `EMPTY_LANE`.
-const CURSORS: &str = tr_mark!("The cursors asked for are outside the tick range.");
-const EMPTY_LANE: &str = tr_mark!("No notes on the channels shown");
+const CURSORS: Marked = tr_mark!("The cursors asked for are outside the tick range.");
+const EMPTY_LANE: Marked = tr_mark!("No notes on the channels shown");
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
@@ -538,7 +538,7 @@ impl Capture {
         let rate = self.viewer.recording(|r| r.timebase());
         let ticks: Option<Vec<_>> = times.iter().map(|t| time::to_ticks(t, rate)).collect();
         let (Some(ticks), Some(extent)) = (ticks, self.extent()) else {
-            self.navigating.problem = Some(CURSORS.into());
+            self.navigating.problem = Some(of(CURSORS).into());
             return;
         };
         self.cursors.clear();
@@ -1003,7 +1003,7 @@ impl Capture {
         let under_way = [
             self.save_line(),
             notes.and_then(Document::write_line),
-            (self.stalled(now)).then(|| STILL_LOADING.to_owned()),
+            (self.stalled(now)).then(|| of(STILL_LOADING).to_owned()),
             self.navigating.status(),
             self.unread(),
         ];

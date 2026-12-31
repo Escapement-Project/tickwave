@@ -7,7 +7,7 @@ use egui::{
 };
 use escapement_tickwave_present::new_role::NewLook;
 use escapement_tickwave_view::format::annotations::Role;
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::{Chip, One};
 use crate::draw::{Pen, along, role_pen_of};
@@ -19,8 +19,8 @@ const CHIP: egui::Vec2 = vec2(64.0, 28.0);
 const TRACE: egui::Vec2 = vec2(54.0, 9.0);
 /// How long a role's label can be, however many bytes its letters take.
 const LONG: usize = 60;
-const SUCH: &str = tr_mark!("who, such as bootloader");
-const NAMED: &str = tr_mark!("Who it is");
+const SUCH: Marked = tr_mark!("who, such as bootloader");
+const NAMED: Marked = tr_mark!("Who it is");
 
 pub(super) fn field(id: Id) -> Id {
     id.with("a role of its own")

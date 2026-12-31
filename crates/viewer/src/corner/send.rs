@@ -9,7 +9,7 @@ use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, ROOM};
 use escapement_tickwave_egui::sheet::{Entry, Sheet, Stands, group};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::save::AGENTS_TOO;
 use super::{Dropped, decoded, lane};
@@ -36,10 +36,10 @@ const APART: f32 = 7.0;
 /// How long it says that it has copied, in seconds.
 const SAID: f64 = 2.0;
 
-const LINK: &str = tr_mark!("A link to this window");
-const NO_LINK: &str = tr_mark!("Files from this computer can't be shared by link.");
-const COPY: [&str; 2] = [tr_mark!("Copy the link"), tr_mark!("Copied")];
-const SAVE: &str = tr_mark!("Save the file");
+const LINK: Marked = tr_mark!("A link to this window");
+const NO_LINK: Marked = tr_mark!("Files from this computer can't be shared by link.");
+const COPY: [Marked; 2] = [tr_mark!("Copy the link"), tr_mark!("Copied")];
+const SAVE: Marked = tr_mark!("Save the file");
 
 /// What it keeps from frame to frame: when the link was copied, in input time.
 #[derive(Default)]
@@ -55,10 +55,10 @@ impl Sending {
         ctx: &Context,
         p: &Palette,
         (by, open): (&Response, &mut bool),
-        (capture, asked): (&mut Capture, Option<&'static str>),
+        (capture, asked): (&mut Capture, Option<Marked>),
         pressed: &mut Vec<Command>,
     ) {
-        let sheet = Sheet::new(Dropped::Send.id(), by, look::titled(lane::SEND));
+        let sheet = Sheet::new(Dropped::Send.id(), by, look::titled(of(lane::SEND)));
         let sheet = sheet.stands(by.rect, Stands::Under).wide(WIDE);
         sheet.show(ctx, p, open, |ui| {
             // What the file takes along needs them read.
@@ -88,7 +88,7 @@ impl Sending {
                     }
                     ragged(&mut ui[1], |ui| {
                         let save = (Mark::File, of(SAVE), 0.0);
-                        if button(ui, p, save, (true, off.or(asked))).clicked() {
+                        if button(ui, p, save, (true, off.or(asked).map(of))).clicked() {
                             pressed.push(Command::Save(Some(Elsewhere::Copy)));
                             ui.close();
                         }
@@ -151,7 +151,7 @@ fn by_link(ui: &mut Ui, p: &Palette, linked: Option<&Linked>) {
 }
 
 /// The file `name`, and what goes along with it, or why it can't be saved now.
-fn as_file(ui: &mut Ui, p: &Palette, name: &str, along: Option<&Along>, off: Option<&str>) {
+fn as_file(ui: &mut Ui, p: &Palette, name: &str, along: Option<&Along>, off: Option<Marked>) {
     let any = along.is_some_and(|along| along.any);
     drawing(ui, p, |d| file_drawn(d, p, any));
     ui.add(Label::new(strong(name)).wrap());

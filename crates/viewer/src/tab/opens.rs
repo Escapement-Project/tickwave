@@ -84,7 +84,7 @@ impl Tab {
                 }
                 _ => {
                     if let Some(why) = files::unread_own(&[filename(&capture)]) {
-                        return self.unopen(filename(&capture), why.into());
+                        return self.unopen(filename(&capture), why);
                     }
                 }
             }

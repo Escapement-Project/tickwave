@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Align2, Context, Response, TextEdit, Ui, Vec2, vec2};
 use escapement_tickwave_egui::{Palette, modal};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::command::Next;
 use crate::http::is_address;
@@ -13,8 +13,8 @@ use crate::lines;
 /// How wide the form is, which has room beside its names for a long address.
 const WIDTH: f32 = 640.0;
 /// What Open says to a field that holds no address.
-pub const NOT_AN_ADDRESS: &str = tr_mark!("Give an address starting http:// or https://.");
-pub const SIDECARS: &str = tr_mark!("Its sidecar's address, if it has one");
+pub const NOT_AN_ADDRESS: Marked = tr_mark!("Give an address starting http:// or https://.");
+pub const SIDECARS: Marked = tr_mark!("Its sidecar's address, if it has one");
 
 #[derive(Default)]
 pub struct Addresses {
@@ -24,7 +24,7 @@ pub struct Addresses {
 
 impl Addresses {
     /// What opens them, or why they can't be.
-    pub fn next(&self) -> Result<Next, &'static str> {
+    pub fn next(&self) -> Result<Next, Marked> {
         let recording = self.recording.trim().to_owned();
         let sidecar = Some(self.sidecar.trim().to_owned()).filter(|s| !s.is_empty());
         let given = || std::iter::once(&recording).chain(&sidecar);
@@ -60,7 +60,7 @@ fn field(ui: &mut Ui, (text, hint): (&mut String, &str), size: Vec2) -> (Respons
 pub struct AddressForm {
     pub given: Addresses,
     /// Why the last Open was refused.
-    pub problem: Option<&'static str>,
+    pub problem: Option<Marked>,
     /// The form's first frame has put the keyboard in the recording's field.
     pub focused: bool,
 }

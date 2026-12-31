@@ -115,7 +115,7 @@ fn the_list_comes_back_over_the_one_that_is_open() {
     let nodes = chosen(&mut app, &ctx, &nodes, "overlaid");
     let leaving = &app.tab.leaving;
     assert!(matches!(leaving, Some(Leave::Open(Next::Member(3)))));
-    assert!(says(&nodes, LOSE_ON_OPEN));
+    assert!(says(&nodes, LOSE_ON_OPEN.english()));
 }
 
 /// Over the list nothing of the recording under it shows, what it says neither, and the key for an

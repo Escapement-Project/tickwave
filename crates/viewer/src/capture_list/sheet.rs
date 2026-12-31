@@ -5,7 +5,7 @@
 use eframe::egui::{Align2, Context, Id, Key, Label, Rect, Response, RichText, TextEdit, Ui};
 use escapement_tickwave_egui::sheet::{Sheet, Stands};
 use escapement_tickwave_egui::{Palette, Rooms};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::{Row, Shaping, in_unit, say_unreadable};
 use crate::capture_words::{channel_about, remove_label};
@@ -23,23 +23,23 @@ pub enum AtSheet {
 
 /// A time's field: its words, what a screen reader calls it of the channel `name`, and what it says
 /// while it is empty.
-type Time = (&'static str, fn(&str) -> String, &'static str);
+type Time = (Marked, fn(&str) -> String, Option<Marked>);
 
 const TIMES: [Time; 3] = [
     (
         tr_mark!("Moved by"),
         |name| tr!("Move {name} by", name),
-        "0",
+        None,
     ),
     (
         tr_mark!("Keep from"),
         |name| tr!("Keep {name} from", name),
-        tr_mark!("its start"),
+        Some(tr_mark!("its start")),
     ),
     (
         tr_mark!("Keep to"),
         |name| tr!("Keep {name} to", name),
-        tr_mark!("its end"),
+        Some(tr_mark!("its end")),
     ),
 ];
 
@@ -197,7 +197,7 @@ fn fields(ui: &mut Ui, p: &Palette, row: &mut Row) -> bool {
     let mut left = false;
     for (i, (words, called, empty)) in TIMES.into_iter().enumerate() {
         let edit = TextEdit::singleline(&mut row.times[i]).font(p.figures.clone());
-        let hint = RichText::new(of(empty)).font(p.figures.clone());
+        let hint = RichText::new(empty.map_or("0", of)).font(p.figures.clone());
         let edit = edit.hint_text(hint).align(Align2::LEFT_CENTER);
         let edit = look::field(ui, of(words), edit);
         named(ui, &edit, &called(&row.source));

@@ -5,12 +5,12 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairUnit};
 use escapement_tickwave_view::readouts::format_count;
 use escapement_tickwave_view::time::{TimeSpec, parse_time, typed_time};
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use crate::spread::Spread;
 
 /// What a limit's field says of text that is no time.
-pub const NO_TIME: &str = tr_mark!("Write a time as \"10 us\"");
+pub const NO_TIME: Marked = tr_mark!("Write a time as \"10 us\"");
 
 /// The arrow that stands for an edge of `kind`.
 pub fn arrow(kind: EdgeKind) -> &'static str {

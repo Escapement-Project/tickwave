@@ -1,18 +1,17 @@
 //! What the reader picks in a file dialog, or drops, and what is then done with it.
 
-use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Stopped;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
-use escapement_tickwave_words::tr;
+use escapement_tickwave_words::{of, tr};
 
 use super::Tab;
 use crate::capture::{Capture, Offer};
 use crate::dialog::{Dialog, OPENS, Picked, Wants};
-use crate::files::{self, Added, SIDECAR_ALONE, Taken};
+use crate::files::{self, Added, Refusal, SIDECAR_ALONE, Taken};
 use crate::folders::{filename, folder_name, own_files};
 use crate::jobs::{landed, start};
 use crate::navigation::OpenAt;
@@ -32,11 +31,7 @@ impl Tab {
 
     /// What the annotations dropped, the files at `paths`, are called, and why they don't go with what
     /// is shown, where they don't; `folder` names the one they are all of. Not of other files.
-    pub fn refused(
-        &self,
-        paths: &[PathBuf],
-        folder: Option<&str>,
-    ) -> Option<(String, Cow<'static, str>)> {
+    pub fn refused(&self, paths: &[PathBuf], folder: Option<&str>) -> Option<(String, Refusal)> {
         let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
         match self.taken(&names) {
             Taken::Refuse(say) if files::only_sidecars(&names) => {
@@ -243,7 +238,7 @@ impl Tab {
             }
             Taken::Convert => match files::capture(&names, folder.as_deref()) {
                 Ok(chosen) => self.convert(shared, ctx, (chosen, items), target),
-                Err(say) => self.unopen(together, say.into()),
+                Err(say) => self.unopen(together, say),
             },
             Taken::Unzip { zips, rest } => {
                 self.unzip(shared, ctx, &items, (&zips, &rest), folder, false);
@@ -251,7 +246,7 @@ impl Tab {
                     unzipping.target = target;
                 }
             }
-            Taken::Refuse(say) => self.unopen(together, say.into()),
+            Taken::Refuse(say) => self.unopen(together, say),
         }
     }
 
@@ -339,14 +334,14 @@ impl Tab {
                 return self.unzip(shared, ctx, &items, (&zips, &rest), folder, true);
             }
             Added::Refuse(say) => {
-                self.error = Some(say.into());
+                self.error = Some(say.says.into());
                 return;
             }
             Added::Join {
                 capture: Some(Err(say)),
                 ..
             } => {
-                self.error = Some(say.into());
+                self.error = Some(of(say).into());
                 return;
             }
             Added::Join {

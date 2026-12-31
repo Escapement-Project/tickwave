@@ -1,7 +1,6 @@
 //! What a recording is, as the Open page says it at a glance and under "All details"
 //! (site/facts.ts): a label and a value a row, both held to testdata/view/facts.json.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use escapement_tickwave_egui::view::format::header::{Kept, Offset, RateOrigin, SourceHeader};
@@ -11,7 +10,7 @@ use escapement_tickwave_egui::view::readouts::{
     format_brief, format_bytes, format_interval, format_source_interval, format_tick,
 };
 use escapement_tickwave_egui::view::{ChannelKind, Recording};
-use escapement_tickwave_words::{tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 use serde::{Deserialize, Serialize};
 
 /// A recording as the details read it: what the web's `RecordingInfo` holds that `recordingFacts`
@@ -83,7 +82,7 @@ fn entries(map: &BTreeMap<String, String>) -> Vec<(String, String)> {
 }
 
 fn owned(meta: &BTreeMap<String, String>) -> impl Iterator<Item = (Name, String)> {
-    entries(meta).into_iter().map(|(k, v)| (k.into(), v))
+    entries(meta).into_iter().map(|(k, v)| (Name::Key(k), v))
 }
 
 /// A channel as the details list it: its name, an analog one's unit, how it was moved and where
@@ -176,9 +175,22 @@ impl Described {
     }
 }
 
-/// A row's label: borrowed where it is the viewer's own English, which is said as it is shown;
-/// owned where it is a key of the recording's metadata.
-pub type Name = Cow<'static, str>;
+/// A row's label: the viewer's own words, said as they are shown, or a name shown as it is, such
+/// as a key of the recording's metadata.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Name {
+    Ours(Marked),
+    Key(String),
+}
+
+impl Name {
+    pub fn said(&self) -> &str {
+        match self {
+            Name::Ours(words) => of(*words),
+            Name::Key(name) => name,
+        }
+    }
+}
 
 /// What the recording is, at a glance: `notes` is how many it has, in words.
 pub fn brief(d: &Described, notes: &str) -> Vec<(Name, String)> {
@@ -214,7 +226,7 @@ pub fn brief(d: &Described, notes: &str) -> Vec<(Name, String)> {
     );
     rows.extend(d.content_id.clone().map(|id| (tr_mark!("Content id"), id)));
     (rows.into_iter())
-        .map(|(label, value)| (label.into(), value))
+        .map(|(label, value)| (Name::Ours(label), value))
         .collect()
 }
 
@@ -225,16 +237,19 @@ pub fn rows(d: &Described) -> Vec<(Name, String)> {
         .map(|c| channel_facts(c, d.timebase, c.step.unwrap_or(step)))
         .collect();
     let mut rows = vec![
-        (tr_mark!("Recording").into(), d.called().to_owned()),
+        (Name::Ours(tr_mark!("Recording")), d.called().to_owned()),
         (
-            tr_mark!("Length").into(),
+            Name::Ours(tr_mark!("Length")),
             format_interval(d.length, d.timebase, step),
         ),
-        (tr_mark!("One tick").into(), format_tick(d.timebase, step)),
-        (tr_mark!("Channels").into(), channels.join(", ")),
+        (
+            Name::Ours(tr_mark!("One tick")),
+            format_tick(d.timebase, step),
+        ),
+        (Name::Ours(tr_mark!("Channels")), channels.join(", ")),
     ];
     if let Some(bytes) = d.bytes {
-        rows.push((tr_mark!("Size").into(), format_bytes(bytes)));
+        rows.push((Name::Ours(tr_mark!("Size")), format_bytes(bytes)));
     }
     for s in &d.sources {
         let from: Vec<String> = (given(&s.title).into_iter())
@@ -242,14 +257,14 @@ pub fn rows(d: &Described) -> Vec<(Name, String)> {
             .chain(s.files.iter().cloned())
             .filter(|part| !part.is_empty())
             .collect();
-        rows.push((tr_mark!("From").into(), from.join(", ")));
+        rows.push((Name::Ours(tr_mark!("From")), from.join(", ")));
         // A capture trimmed at its start: its own time where the recording's 0 is, by its own clock.
         let m = (s.origin < 0).then(|| source_step(d.timebase, s.stretch, s.timebase));
         if let Some(m) = m.flatten() {
             let into = Mapping::new(s.origin, 0, m).first_at(0);
             let into = format_interval(into, s.timebase, Ratio::ONE);
             rows.push((
-                tr_mark!("Starts").into(),
+                Name::Ours(tr_mark!("Starts")),
                 tr!("{time} into the capture", time = into),
             ));
         }
@@ -257,22 +272,22 @@ pub fn rows(d: &Described) -> Vec<(Name, String)> {
         rows.extend(owned(&s.meta));
         match s.rate {
             Some(RateOrigin::Inferred) => rows.push((
-                tr_mark!("Sample rate").into(),
+                Name::Ours(tr_mark!("Sample rate")),
                 tr!("inferred from the edges").into(),
             )),
             Some(RateOrigin::Given) => rows.push((
-                tr_mark!("Sample rate").into(),
+                Name::Ours(tr_mark!("Sample rate")),
                 tr!("given when it was converted").into(),
             )),
             None => {}
         }
         if let Some(converter) = given(&s.converter) {
-            rows.push((tr_mark!("Converted by").into(), converter));
+            rows.push((Name::Ours(tr_mark!("Converted by")), converter));
         }
     }
     rows.extend(owned(&d.meta));
     if let Some(id) = &d.content_id {
-        rows.push((tr_mark!("Content id").into(), id.clone()));
+        rows.push((Name::Ours(tr_mark!("Content id")), id.clone()));
     }
     rows
 }
@@ -451,7 +466,10 @@ mod tests {
 
     fn english(rows: Vec<(Name, String)>) -> Vec<(String, String)> {
         (rows.into_iter())
-            .map(|(label, value)| (label.into_owned(), value))
+            .map(|(label, value)| match label {
+                Name::Ours(words) => (words.english().to_owned(), value),
+                Name::Key(name) => (name, value),
+            })
             .collect()
     }
 

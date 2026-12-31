@@ -18,7 +18,7 @@ use escapement_tickwave_view::probe::{
 use escapement_tickwave_view::readouts::format_value;
 use escapement_tickwave_view::spans::Tick;
 use escapement_tickwave_view::{ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::draw::{
     Frame, Mark, Read, SPOT, Spot, Swatch, TraceRow, overlay_pen, swatch, text_width,
@@ -32,12 +32,12 @@ use crate::viewer::{Facts, Held, Measure, Measured};
 /// this long, in seconds.
 pub(crate) const REST: f64 = 0.15;
 /// The reading where one pixel holds several edges, after its edges and its share of time high.
-const ZOOM_IN: &str = tr_mark!("zoom in to measure");
-const UNMEASURED: &str = tr_mark!("unmeasured");
+const ZOOM_IN: Marked = tr_mark!("zoom in to measure");
+const UNMEASURED: Marked = tr_mark!("unmeasured");
 /// An overlaid row's line for a trace that holds no value at the pointer.
 const NONE_READ: &str = "–";
-const EDGES_LOST: &str = tr_mark!("edges lost");
-const MEASURING: &str = tr_mark!("measuring…");
+const EDGES_LOST: Marked = tr_mark!("edges lost");
+const MEASURING: Marked = tr_mark!("measuring…");
 /// Room between the reading and what it sits beside, and inside its box, in points.
 const GAP: f32 = 4.0;
 const PAD: f32 = 4.0;

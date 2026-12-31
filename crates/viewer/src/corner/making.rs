@@ -4,14 +4,14 @@
 use eframe::egui::{Align2, Key, Response, TextEdit, Ui, vec2};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, SQUARE};
-use escapement_tickwave_words::{of, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 use super::{GAP, Named, TALL, name_font};
 use crate::capture::Capture;
 use crate::keys::{self, VIEWS};
 use crate::lines;
 
-const NAME: &str = tr_mark!("Save it as");
+const NAME: Marked = tr_mark!("Save it as");
 
 /// Lays it out in the room of `named` where `capture` isn't a recording yet: the button, and whether
 /// the field asks for Save.

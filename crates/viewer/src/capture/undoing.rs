@@ -11,7 +11,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_format::annotations::Persistence;
 use escapement_tickwave_present::decoding;
 use escapement_tickwave_present::persistence::View;
-use escapement_tickwave_words::{of, tr};
+use escapement_tickwave_words::{Marked, tr};
 
 use super::over_foot::OverFoot;
 use super::shelved::Reveal;
@@ -112,7 +112,7 @@ impl Capture {
     }
 
     /// What Undo takes back, in words, or with `forth` what Redo makes again.
-    pub fn undoes(&self, forth: bool) -> Option<&'static str> {
+    pub fn undoes(&self, forth: bool) -> Option<Marked> {
         Some(self.undoing.steps.next(forth)?.said.says)
     }
 
@@ -428,7 +428,6 @@ impl Capture {
         if self.undoing.steps.unturn(&step, forth) {
             self.put_back(&step.changed, !forth);
         }
-        let why = of(&why);
         let said = match forth {
             true => tr!("That can't be made again: {why}", why),
             false => tr!("That can't be undone: {why}", why),

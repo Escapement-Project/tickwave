@@ -247,9 +247,9 @@ fn an_address_is_typed_where_nothing_is_open() {
     for tries in [click(button), vec![enter()], vec![typed("e.org"), enter()]] {
         app.tab.error = None;
         let nodes = after(&mut app, &ctx, WIDE, tries);
-        assert_eq!(app.tab.error.as_deref(), Some(NOT_AN_ADDRESS));
+        assert_eq!(app.tab.error.as_deref(), Some(NOT_AN_ADDRESS.english()));
         assert_eq!(typing(&nodes), Some(field));
-        assert!(nodes.iter().any(|n| n.value == NOT_AN_ADDRESS));
+        assert!(nodes.iter().any(|n| n.value == NOT_AN_ADDRESS.english()));
     }
     let all = tapped(Key::A, CTRL);
     let url = server.url("/f/overlaid.tickwave");

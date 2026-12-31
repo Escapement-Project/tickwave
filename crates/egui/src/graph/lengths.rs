@@ -3,7 +3,7 @@
 use egui::{Align2, Id, StrokeKind};
 use escapement_tickwave_look::{DotRow, Piece};
 use escapement_tickwave_view::readouts::format_source_interval;
-use escapement_tickwave_words::{tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, tr, tr_mark, tr_n};
 
 use super::*;
 use crate::Lengths;
@@ -12,7 +12,7 @@ use crate::icons::{self, Mark};
 use crate::lengths::{self, Place, Pointed};
 
 /// What a row says of itself, how far in from the channel's name, and the side of its cross.
-const SAYS: &str = tr_mark!("how long each lasts");
+const SAYS: Marked = tr_mark!("how long each lasts");
 const UNDER: f32 = 8.0;
 const INSET: f32 = DotRow::INSET as f32;
 const CROSS: f32 = 12.0;

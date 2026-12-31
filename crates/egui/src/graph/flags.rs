@@ -4,13 +4,13 @@ use egui::accesskit::Invalid;
 use egui::{Align2, FontSelection, Frame as Around, Margin, TextEdit, UiBuilder, Widget};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::time::{to_ticks, typed_time};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::*;
 use crate::cursors::FLAG_PAD;
 
 /// What is said of text that isn't a time, as the web view says it.
-pub(super) const HOW: &str = tr_mark!("Write a time as \"12.4 ms\"");
+pub(super) const HOW: Marked = tr_mark!("Write a time as \"12.4 ms\"");
 /// The field's least width, in points.
 const FIELD: f32 = 120.0;
 

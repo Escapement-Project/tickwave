@@ -506,8 +506,12 @@ fn every_key_is_listed_by_place() {
     };
     let seen = all(&mut app, LEAST);
     for line in (crate::keys::APP.0.iter()).chain(crate::keys::VIEWS.0) {
-        assert!(seen.contains(line.does), "{:?} in {seen:?}", line.does);
-        assert!(seen.contains(line.place.0) && seen.contains(&line.text(&ctx)));
+        assert!(
+            seen.contains(line.does.english()),
+            "{:?} in {seen:?}",
+            line.does
+        );
+        assert!(seen.contains(line.place.0.english()) && seen.contains(&line.text(&ctx)));
     }
     let escape = vec![tapped(Key::Escape, Modifiers::NONE)];
     let shut = after(&mut app, &ctx, LEAST, escape);

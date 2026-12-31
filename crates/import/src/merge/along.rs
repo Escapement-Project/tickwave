@@ -12,7 +12,7 @@ use escapement_tickwave_format::annotations::persistence::{Anchor, PERSISTENCES_
 use escapement_tickwave_format::annotations::roles::{DASH_AT_MOST, ROLES_AT_MOST, Role};
 use escapement_tickwave_format::annotations::{self, Citation};
 use escapement_tickwave_format::model::Ratio;
-use escapement_tickwave_words::tr_mark;
+use escapement_tickwave_words::{Marked, tr_mark};
 use serde_json::Value;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
@@ -43,16 +43,16 @@ pub(super) const OVERLAY: Held = Held::Overlay;
 pub(super) const VIEW: Held = Held::View;
 
 /// Why they stay behind.
-const NO_CHANNEL: &str = tr_mark!("none of their channels is taken");
-pub(super) const UNNAMED: &str = tr_mark!("what they name doesn't come along");
-const FULL: &str = tr_mark!("a sidecar holds 64 at most");
+const NO_CHANNEL: Marked = tr_mark!("none of their channels is taken");
+pub(super) const UNNAMED: Marked = tr_mark!("what they name doesn't come along");
+const FULL: Marked = tr_mark!("a sidecar holds 64 at most");
 
 /// What stays behind of one input: how many of each, and why.
 #[derive(Default)]
-pub(super) struct Left(Vec<(usize, Held, &'static str)>);
+pub(super) struct Left(Vec<(usize, Held, Marked)>);
 
 impl Left {
-    fn add(&mut self, what: Held, why: &'static str) {
+    fn add(&mut self, what: Held, why: Marked) {
         match self.0.iter_mut().find(|l| (l.1, l.2) == (what, why)) {
             Some((count, ..)) => *count += 1,
             None => self.0.push((1, what, why)),
@@ -60,7 +60,7 @@ impl Left {
     }
 
     /// Whether one of `what` `comes` along.
-    fn unless(&mut self, what: Held, comes: Result<(), &'static str>) -> bool {
+    fn unless(&mut self, what: Held, comes: Result<(), Marked>) -> bool {
         if let Err(why) = comes {
             self.add(what, why);
         }
@@ -74,7 +74,7 @@ impl Left {
 
 impl Place {
     /// Its start and end, or why it has none.
-    pub(super) fn there(self) -> Result<(i64, Option<i64>), &'static str> {
+    pub(super) fn there(self) -> Result<(i64, Option<i64>), Marked> {
         match self {
             Place::At(start, end) => Ok((start, end)),
             Place::NoChannel => Err(NO_CHANNEL),

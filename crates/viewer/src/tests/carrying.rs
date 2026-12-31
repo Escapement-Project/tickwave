@@ -262,7 +262,7 @@ fn save_carries_the_notes_into_the_recording() {
     edit(&mut app, &ctx, note(0, "since", (5000, 6000), &[]));
     assert!(capture(&mut app).unsaved());
     in_sheet(&mut app, &ctx, "Shape again");
-    assert!(says(&mut app, &ctx, LOSE_ON_SHAPE_AGAIN));
+    assert!(says(&mut app, &ctx, LOSE_ON_SHAPE_AGAIN.english()));
     press(&mut app, &ctx, "Keep editing");
     assert!(
         capture(&mut app).stage.saved().is_some(),
@@ -718,7 +718,7 @@ fn notes_saved_since_are_asked_about_as_the_capture_is_shaped_again() {
     assert_eq!(held(&mut other), [true, true]);
 
     in_sheet(&mut app, &ctx, "Shape again");
-    assert!(says(&mut app, &ctx, LEAVE_ON_SHAPE_AGAIN));
+    assert!(says(&mut app, &ctx, LEAVE_ON_SHAPE_AGAIN.english()));
     assert!(capture(&mut app).stage.shaping().is_none(), "asked first");
     press(&mut app, &ctx, "Shape again without them");
     quiet(&mut app, &ctx);

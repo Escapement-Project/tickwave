@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::{Pending, Stopped};
-use escapement_tickwave_words::tr;
+use escapement_tickwave_words::{of, tr};
 
 use super::Tab;
 use crate::annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
@@ -124,7 +124,7 @@ impl Tab {
                 self.error = None;
             }
             Err(NOTHING_TO_SAVE) => {}
-            Err(why) => self.error = Some(why.into()),
+            Err(why) => self.error = Some(of(why).into()),
         }
     }
 

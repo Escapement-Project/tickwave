@@ -395,7 +395,8 @@ fn leaving_a_changed_capture_asks_first() {
     frame(&mut noted, &ctx, vec![], true, None).drop_without_applying_deltas();
     let said = quiet(&mut noted, &ctx);
     assert!(
-        said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_CLOSE),
+        said.iter()
+            .any(|(l, _)| l == LOSE_CAPTURE_ON_CLOSE.english()),
         "{said:?}"
     );
     drop(noted);
@@ -410,7 +411,9 @@ fn leaving_a_changed_capture_asks_first() {
         );
         frame(&mut laid, &ctx, vec![], true, None).drop_without_applying_deltas();
         let said = quiet(&mut laid, &ctx);
-        let asked = said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_CLOSE);
+        let asked = said
+            .iter()
+            .any(|(l, _)| l == LOSE_CAPTURE_ON_CLOSE.english());
         assert_eq!(asked, asks, "{said:?}");
     }
     drop(laid);
@@ -421,7 +424,8 @@ fn leaving_a_changed_capture_asks_first() {
     out.drop_without_applying_deltas();
     let said = quiet(&mut app, &ctx);
     assert!(
-        said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_CLOSE),
+        said.iter()
+            .any(|(l, _)| l == LOSE_CAPTURE_ON_CLOSE.english()),
         "{said:?}"
     );
     press(&mut app, &ctx, "Keep editing");
@@ -437,7 +441,8 @@ fn leaving_a_changed_capture_asks_first() {
     press_listed(&mut app, &ctx, "energy.tickwave, 30.0\u{a0}ms, 6 channels");
     let said = quiet(&mut app, &ctx);
     assert!(
-        said.iter().any(|(l, _)| l == LOSE_CAPTURE_ON_OPEN),
+        said.iter()
+            .any(|(l, _)| l == LOSE_CAPTURE_ON_OPEN.english()),
         "{said:?}"
     );
     app.tab.set = None;
@@ -458,7 +463,10 @@ fn leaving_a_changed_capture_asks_first() {
     add_a_note(&mut app, &ctx);
     frame(&mut app, &ctx, vec![], true, None).drop_without_applying_deltas();
     let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_CLOSE), "{said:?}");
+    assert!(
+        said.iter().any(|(l, _)| l == LOSE_ON_CLOSE.english()),
+        "{said:?}"
+    );
 }
 
 /// A capture with a decoder on it and nothing else changed asks before it goes, in words that

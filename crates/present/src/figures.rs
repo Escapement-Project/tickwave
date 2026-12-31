@@ -11,10 +11,10 @@ use escapement_tickwave_view::runs::{Runs, index_at_or_after};
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::spans::known_spans;
 use escapement_tickwave_view::{ChannelKind, Error, Recording, statistics_names};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 /// What the figure is called that a channel reads where the row starts.
-pub const STARTS: &str = tr_mark!("as it starts");
+pub const STARTS: Marked = tr_mark!("as it starts");
 
 /// The most rows listed by what they come to.
 pub const LISTED: usize = 10_000;

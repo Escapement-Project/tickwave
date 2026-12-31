@@ -27,7 +27,7 @@ use escapement_tickwave_format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_format::model::{
     Channel, ChannelData, Grid, Kept, Levels, Offset, Ratio, Recording, Shaping, Source,
 };
-use escapement_tickwave_words::{of, tr, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_n};
 
 use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::derive;
@@ -561,7 +561,7 @@ pub enum Note {
         stem: String,
         count: usize,
         what: Held,
-        why: &'static str,
+        why: Marked,
     },
     /// Lines of generators' files, or a hand-written file's tables, left out since the input's own
     /// readers leave them out: they don't read, or break a rule against its recording. `why` gives
@@ -682,7 +682,7 @@ impl std::fmt::Display for Note {
                 input,
                 name = stem,
                 list = what.counted(*count),
-                why = of(why)
+                why = of(*why)
             )
             .into(),
             Note::LinesLeftOut {

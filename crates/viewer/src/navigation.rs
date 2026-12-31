@@ -12,7 +12,7 @@ use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, NoteMoves, Viewer};
 use escapement_tickwave_import::sidecar::is_agents;
-use escapement_tickwave_words::{tr, tr_mark};
+use escapement_tickwave_words::{Marked, tr, tr_mark};
 
 #[derive(Clone, Debug, Default)]
 pub struct OpenAt {
@@ -74,9 +74,9 @@ pub fn around(span: Range<i64>, length: i64) -> Range<i64> {
 }
 
 /// What a card calls the program that wrote an annotation, what it names, and what names it.
-const WRITER: &str = tr_mark!("written by");
-const NAMES: &str = tr_mark!("names");
-const NAMED: &str = tr_mark!("named by");
+const WRITER: Marked = tr_mark!("written by");
+const NAMES: Marked = tr_mark!("names");
+const NAMED: Marked = tr_mark!("named by");
 
 struct Entry {
     id: String,
@@ -89,7 +89,7 @@ struct Entry {
     moved: i64,
     /// The program that wrote it, where one did, and what it names or is named by, as its card
     /// says it.
-    about: Vec<(&'static str, String)>,
+    about: Vec<(Marked, String)>,
     text: Option<String>,
     /// A span's measure, and the span: an alias's comes with its item.
     measure: Option<(Measure, Range<i64>)>,
@@ -457,7 +457,7 @@ impl Catalog {
     }
 }
 
-pub const READING: &str = tr_mark!("Reading annotations…");
+pub const READING: Marked = tr_mark!("Reading annotations…");
 
 /// Where an annotation shows: its span, or the decoded item an alias cites, which the decode
 /// finds.
@@ -823,7 +823,7 @@ pub struct Selected<'a> {
     pub when: (String, Option<String>),
     pub channels: &'a [String],
     pub kind: Option<&'a str>,
-    pub about: &'a [(&'static str, String)],
+    pub about: &'a [(Marked, String)],
     pub text: Option<&'a str>,
     pub measure: Option<(&'a Measure, Range<i64>)>,
     pub values: Option<&'a BTreeMap<String, String>>,

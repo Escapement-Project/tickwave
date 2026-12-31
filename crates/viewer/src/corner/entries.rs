@@ -4,7 +4,7 @@ use eframe::egui::{Id, Ui};
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::{Entry, group};
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use crate::annotation_edit::Elsewhere;
 use crate::capture::{Capture, NO_SETUP, Offer, SAVING, Saves, Stage, UNREAD};
@@ -13,22 +13,23 @@ use crate::help::Page;
 use crate::keys;
 use crate::links::links;
 
-const ANNOTATIONS: &str = tr_mark!("In place of the notes and decoders shown");
-const SETUP: &str =
+const ANNOTATIONS: Marked = tr_mark!("In place of the notes and decoders shown");
+const SETUP: Marked =
     tr_mark!("Take the channels' names and order, and the decoders, of a recording you saved");
 /// What the entry of `Capture::back_words` puts back.
-const BACK: &str = tr_mark!("The stretch you see, the channels and the decoders. Your notes stay");
-const SETTINGS_ALIKE: &str = tr_mark!("The decoders are as the recording has them");
-const AS_IT_STANDS: &str =
+const BACK: Marked =
+    tr_mark!("The stretch you see, the channels and the decoders. Your notes stay");
+const SETTINGS_ALIKE: Marked = tr_mark!("The decoders are as the recording has them");
+const AS_IT_STANDS: Marked =
     tr_mark!("The window, the rows' order, what is hidden and the persistence views");
 
 /// Why some of it can't be done now, whatever is open.
 #[derive(Clone, Copy, Default)]
 pub struct Off {
     /// Why nothing can be asked now, where a dialog waits for its answer.
-    pub asked: Option<&'static str>,
+    pub asked: Option<Marked>,
     /// Why nothing can be opened now, where nothing can.
-    pub busy: Option<&'static str>,
+    pub busy: Option<Marked>,
 }
 
 /// Lays them out, with the way back to the list of as many recordings as are `listed` that it was

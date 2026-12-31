@@ -3,14 +3,14 @@
 
 use escapement_tickwave_view::ChannelInfo;
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_value, prefixed_units};
-use escapement_tickwave_words::{of, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 /// Why a level can't be taken as it was typed.
-pub const NO_LEVEL: &str = tr_mark!("Not a level, such as 10 % or 0.8 V");
+pub const NO_LEVEL: Marked = tr_mark!("Not a level, such as 10 % or 0.8 V");
 /// Why there is nothing to time.
-const NOTHING: &str = tr_mark!("no samples here");
-const STILL: &str = tr_mark!("stays at one value");
-const SAME: &str = tr_mark!("both levels are the same");
+const NOTHING: Marked = tr_mark!("no samples here");
+const STILL: Marked = tr_mark!("stays at one value");
+const SAME: Marked = tr_mark!("both levels are the same");
 
 /// Where a rise begins and a fall ends, or the other way round.
 #[derive(Clone, Debug, PartialEq)]
@@ -228,9 +228,9 @@ mod tests {
     fn a_channel_that_goes_nowhere_has_nothing_to_time() {
         let c = channel("V", None);
         let levels = Levels::default();
-        assert_eq!(levels.on(None, &c), Err(NOTHING));
-        assert_eq!(levels.on(Some([3.3, 3.3]), &c), Err(STILL));
+        assert_eq!(levels.on(None, &c), Err(NOTHING.english()));
+        assert_eq!(levels.on(Some([3.3, 3.3]), &c), Err(STILL.english()));
         let same = Levels([Level::Share(50.0), Level::Share(50.0)]);
-        assert_eq!(same.on(Some([0.0, 1.0]), &c), Err(SAME));
+        assert_eq!(same.on(Some([0.0, 1.0]), &c), Err(SAME.english()));
     }
 }

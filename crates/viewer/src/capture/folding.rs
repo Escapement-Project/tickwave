@@ -1,11 +1,11 @@
 //! The persistence views over a capture: those its sidecar declares and those the reader sets up, and
 //! the one shown in the graph's place.
 
-use escapement_tickwave_words::tr;
 use std::sync::Arc;
 
 use escapement_tickwave_egui::view::format::annotations::{self, Persistence};
 use escapement_tickwave_egui::{Folded, Lays};
+use escapement_tickwave_words::tr;
 
 use super::over_foot::OverFoot;
 use super::{Capture, bundled};

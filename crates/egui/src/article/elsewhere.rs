@@ -12,14 +12,14 @@ use egui::{
 };
 use escapement_tickwave_viewing::app::{self, Place};
 use escapement_tickwave_viewing::page::{self, At};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::Article;
 use super::stands::Stands;
 use crate::Palette;
 use crate::cells::ring;
 
-const WORDS: &str = tr_mark!("Open in tickwave");
+const WORDS: Marked = tr_mark!("Open in tickwave");
 const PAD: Vec2 = vec2(10.0, 6.0);
 const ROUND: f32 = 6.0;
 

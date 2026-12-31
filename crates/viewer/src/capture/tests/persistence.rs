@@ -3,6 +3,7 @@
 
 use escapement_tickwave_egui::Folded;
 use escapement_tickwave_egui::view::format::annotations::persistence::{Anchor, Edge, SpanOf};
+use escapement_tickwave_words::Marked;
 
 use super::*;
 
@@ -212,7 +213,7 @@ fn no_note_is_written_while_a_view_shows() {
     scene.folding.show_table(Some("en".into()));
     folded_whole(&mut scene);
     assert_eq!(
-        scene.off(Offer::NewNote),
+        scene.off(Offer::NewNote).map(Marked::english),
         Some("Go back to the timeline first")
     );
     scene.folding.show_table(None);

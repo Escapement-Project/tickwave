@@ -8,8 +8,9 @@ use super::*;
 use crate::capture::off::Saves;
 use crate::left::Left;
 use crate::undo::{CHANGES_DISCARDED, Changed, Cut, RowsStand};
+use escapement_tickwave_words::Marked;
 
-const NOTHING: Result<Saves, &str> = Err(annotation_edit::NOTHING_TO_SAVE);
+const NOTHING: Result<Saves, Marked> = Err(annotation_edit::NOTHING_TO_SAVE);
 /// The overlaid fixture's rows.
 const ROWS: [&str; 6] = ["V5", "V3", "V1", "I", "EN", "P"];
 
@@ -35,7 +36,7 @@ impl Scene {
 
     /// What Undo would take back, and Redo make again.
     pub(super) fn ways(&self) -> [Option<&'static str>; 2] {
-        [false, true].map(|forth| self.undoes(forth))
+        [false, true].map(|forth| self.undoes(forth).map(Marked::english))
     }
 
     fn removes(&mut self, id: &str) {
@@ -90,9 +91,12 @@ fn a_notes_changes_go_back_and_forth() {
     assert!(s.says("Taken out: The first"));
     let steps = ["note added", "note changed", "note taken out"];
     for (k, step) in steps.iter().enumerate().rev() {
-        assert_eq!(s.undoes(false), Some(*step));
+        assert_eq!(s.undoes(false).map(Marked::english), Some(*step));
         s.turns(false);
-        assert_eq!((s.file(), s.undoes(true)), (texts[k].clone(), Some(*step)));
+        assert_eq!(
+            (s.file(), s.undoes(true).map(Marked::english)),
+            (texts[k].clone(), Some(*step))
+        );
     }
     assert!(s.undoes(false).is_none() && !s.unsaved());
     for text in &texts[1..] {
@@ -150,7 +154,7 @@ fn a_field_keeps_its_own_undo() {
     s.asks_to_turn(false);
     s.quiet();
     assert_eq!(
-        (s.file(), s.undoes(false)),
+        (s.file(), s.undoes(false).map(Marked::english)),
         (without, Some("note taken out"))
     );
 }
@@ -193,7 +197,10 @@ fn a_decoders_changes_go_back_and_forth() {
     let with = s.file();
     s.take("SWD", "Take it off");
     s.quiet();
-    assert_eq!(s.undoes(false), Some("decoder taken off"));
+    assert_eq!(
+        s.undoes(false).map(Marked::english),
+        Some("decoder taken off")
+    );
     s.press("Undo");
     s.until("it back", |s| s.decoding.running() == added);
     s.quiet();
@@ -268,11 +275,14 @@ fn the_rows_go_back_and_forth() {
     let mut s = open(&recording);
     drag(&mut s, "P", "V5", 50.0);
     rows_are(&mut s, &["P", "V5", "V3", "V1", "I", "EN"]);
-    assert_eq!(s.undoes(false), Some("row moved"));
+    assert_eq!(s.undoes(false).map(Marked::english), Some("row moved"));
     by_menu(&mut s, "V1", "Keep it at the top");
     let kept = ["V1", "P", "V5", "V3", "I", "EN"];
     rows_are(&mut s, &kept);
-    assert_eq!(s.undoes(false), Some("row kept at the top"));
+    assert_eq!(
+        s.undoes(false).map(Marked::english),
+        Some("row kept at the top")
+    );
     s.turns(false);
     rows_are(&mut s, &["P", "V5", "V3", "V1", "I", "EN"]);
     s.turns(false);
@@ -332,7 +342,10 @@ fn a_discard_is_one_step() {
     s.discard();
     s.quiet();
     assert_eq!(s.to_save(), NOTHING);
-    assert_eq!(s.undoes(false), Some("changes discarded"));
+    assert_eq!(
+        s.undoes(false).map(Marked::english),
+        Some("changes discarded")
+    );
     s.turns(false);
     assert_eq!(s.file(), with);
     s.folding.show_table(Some("en".into()));

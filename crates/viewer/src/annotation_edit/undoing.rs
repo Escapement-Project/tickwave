@@ -6,6 +6,7 @@ use crate::undo::{
     CHANGES_DISCARDED, Changed, Cut, Said, agents_said, decoder_called, decoders_said, notes_said,
     opens_said,
 };
+use escapement_tickwave_words::of;
 
 /// What a change of the reader's made of the document.
 pub struct Made {
@@ -73,7 +74,7 @@ impl Was {
     /// before.
     pub fn without(self, id: &str, called: String, all: Agents) -> Result<Outcome, String> {
         let mut without = Sidecar::clone(&self.standing);
-        let taken = Agents::taken(&mut without.files, id).ok_or(GONE)?;
+        let taken = Agents::taken(&mut without.files, id).ok_or_else(|| of(GONE))?;
         let without = Arc::new(without);
         let viewer = (&*self.viewer, &*self.header);
         let mut applied = applied(self.hand.clone(), &without, viewer, false)?;

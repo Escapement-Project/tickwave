@@ -5,7 +5,7 @@
 use egui::{Label, RichText, Ui, UiBuilder};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input};
 use escapement_tickwave_present::decoding::Offer;
-use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use super::{Stack, cited, cited_id};
 use crate::graph::Placing;
@@ -20,7 +20,7 @@ use crate::viewer::Viewer;
 const RECENT_AT_MOST: usize = 3;
 /// How far a choice's wash reaches past the field on either side.
 const REACH: f32 = 8.0;
-const FROM_A_MODULE: &str = tr_mark!("A decoder from a module…");
+const FROM_A_MODULE: Marked = tr_mark!("A decoder from a module…");
 
 /// What can have a row besides decoders, for the list that `DecodeState::add_row` opens
 /// (`Decode::sheet`).

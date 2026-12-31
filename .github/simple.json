@@ -107,6 +107,7 @@
   "crates/egui/src/probe.rs read": 85,
   "crates/egui/src/probe.rs read_lane": 154,
   "crates/egui/src/shelf/pairs/spread.rs View::field": 85,
+  "crates/egui/src/shelf/table/copy.rs table": 81,
   "crates/egui/src/track.rs Track::density_bins": 94,
   "crates/egui/src/track.rs Track::parts_of": 83,
   "crates/egui/src/viewer/fold.rs start": 99,

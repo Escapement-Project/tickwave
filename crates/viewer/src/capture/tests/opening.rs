@@ -52,7 +52,7 @@ kind = "mark"
     let nodes = capture.whole(vec![]);
     let labels = heard(&nodes);
     let lead = (labels.iter())
-        .position(|l| l == PROBLEMS_LEAD)
+        .position(|l| l == PROBLEMS_LEAD.english())
         .unwrap_or_else(|| panic!("no lead in {labels:?}"));
     let problems: Vec<&str> = (labels.iter())
         .filter(|l| l.starts_with("annotation "))
@@ -97,7 +97,10 @@ kind = "mark"
     assert_eq!(drawn.len(), 3);
     capture.click(at(&nodes, "Shut").center());
     let labels = heard(&capture.whole(vec![]));
-    assert!(!labels.iter().any(|l| l == PROBLEMS_LEAD), "{labels:?}");
+    assert!(
+        !labels.iter().any(|l| l == PROBLEMS_LEAD.english()),
+        "{labels:?}"
+    );
     assert!(
         !labels.iter().any(|l| l.starts_with("annotation ")),
         "{labels:?}"
@@ -206,9 +209,12 @@ start = 999999999999
     let nodes = shown.whole(vec![]);
     let labels = heard(&nodes);
     let lead = (labels.iter())
-        .position(|l| l == REFUSED_LEAD)
+        .position(|l| l == REFUSED_LEAD.english())
         .unwrap_or_else(|| panic!("no lead in {labels:?}"));
-    assert!(!labels.iter().any(|l| l == PROBLEMS_LEAD), "{labels:?}");
+    assert!(
+        !labels.iter().any(|l| l == PROBLEMS_LEAD.english()),
+        "{labels:?}"
+    );
     let problems: Vec<&str> = (labels.iter())
         .filter(|l| l.starts_with("annotation "))
         .map(String::as_str)
@@ -230,7 +236,10 @@ start = 999999999999
     shown.click(at(&nodes, "Shut").center());
     let nodes = shown.whole(vec![]);
     let labels = heard(&nodes);
-    assert!(!labels.iter().any(|l| l == REFUSED_LEAD), "{labels:?}");
+    assert!(
+        !labels.iter().any(|l| l == REFUSED_LEAD.english()),
+        "{labels:?}"
+    );
     assert!(
         !labels.iter().any(|l| l.starts_with("annotation ")),
         "{labels:?}"

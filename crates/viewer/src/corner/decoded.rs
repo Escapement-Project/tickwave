@@ -2,14 +2,14 @@
 //! it: in Save's menu and on Send's sheet.
 
 use eframe::egui::{Frame, Label, Margin, RichText, Ui};
-use escapement_tickwave_words::{of, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 use crate::annotation_edit::Too;
 use crate::capture::Capture;
 use crate::lines;
 
-const DECODED_TOO: &str = tr_mark!("What was decoded too");
-const SAYS: &str = tr_mark!("It then opens with its decoding done");
+const DECODED_TOO: Marked = tr_mark!("What was decoded too");
+const SAYS: Marked = tr_mark!("It then opens with its decoding done");
 const WORDS: f32 = 13.0;
 
 /// Lays it out where anything decodes. The line under it is there without words too, so that nothing

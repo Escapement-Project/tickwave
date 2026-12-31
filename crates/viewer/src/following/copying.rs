@@ -12,7 +12,7 @@ use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::reader::{Ending, Event, ReadBlock, Reader};
 use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_format::writer::{WriteError, WriteOptions, Writer};
-use escapement_tickwave_words::{of, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 /// The zstd level of what the copy compresses itself, which goes with it: a fast one.
 const LEVEL: i32 = 3;
@@ -20,7 +20,7 @@ const LEVEL: i32 = 3;
 /// Why no more of a recording can be copied, in words that follow "Stopped: ".
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const NEWER: &str = tr_mark!("it holds what this version can't read");
+const NEWER: Marked = tr_mark!("it holds what this version can't read");
 
 #[derive(Default)]
 pub struct Copier {

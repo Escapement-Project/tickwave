@@ -1,11 +1,11 @@
 //! What is said in a language, in one test: `speak` has the whole program speak it.
 
 use escapement_tickwave_words::{
-    Language, Part, count_forms, either_side, in_english, of, speak, takes, tr, tr_in, tr_mark,
-    tr_n, tr_parts,
+    Language, Marked, Part, count_forms, either_side, in_english, of, speak, takes, tr, tr_in,
+    tr_mark, tr_n, tr_parts,
 };
 
-const LATER: &str = tr_mark!("Close the window");
+const LATER: Marked = tr_mark!("Close the window");
 
 const RUSSIAN: &str = r#"{
     "language": "ru",
@@ -31,7 +31,7 @@ fn a_text_is_said_in_the_language_or_in_english_where_that_has_none() {
     let why = "no such file";
     let read = || tr!("{file}: {why}", file = "a.tickwave", why);
     let low = || (tr!("Low"), tr_in!("a level", "Low"));
-    assert_eq!((of(LATER), low()), (LATER, ("Low", "Low")));
+    assert_eq!((of(LATER), low()), (LATER.english(), ("Low", "Low")));
     assert_eq!(read(), "a.tickwave: no such file");
     assert_eq!(
         [0, 1, 2, 21].map(edges),
@@ -57,7 +57,7 @@ fn a_text_is_said_in_the_language_or_in_english_where_that_has_none() {
     assert_eq!([1, 2].map(hidden), ["скрыта 1", "скрыто 2"]);
     // What goes into a file, and after it the screen again.
     let filed = in_english(|| (of(LATER), edges(2), in_english(|| of(LATER))));
-    assert_eq!(filed, (LATER, "2 edges".into(), LATER));
+    assert_eq!(filed, (LATER.english(), "2 edges".into(), LATER.english()));
     assert_eq!(of(LATER), "Закрыть окно");
     // A form that is missing.
     assert_eq!(tr_n!(3, "{n} row", "{n} rows", n = 3), "3 строк");
@@ -67,7 +67,7 @@ fn a_text_is_said_in_the_language_or_in_english_where_that_has_none() {
     assert_eq!(sides, ("из 12 первые ".into(), String::new()));
 
     speak(None);
-    assert_eq!((of(LATER), edges(1)), (LATER, "1 edge".into()));
+    assert_eq!((of(LATER), edges(1)), (LATER.english(), "1 edge".into()));
 }
 
 #[test]

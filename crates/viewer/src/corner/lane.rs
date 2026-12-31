@@ -8,7 +8,7 @@ use eframe::egui::{
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, ROOM, SQUARE};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::{CLEAR, GAP, over};
 use crate::capture::Capture;
@@ -22,9 +22,9 @@ const WORDS: f32 = 13.0;
 /// What the graph may need of the lane: where the cursors' flags fill the plot's, it puts one mark
 /// here.
 const MARK: f32 = 30.0;
-const NOTE: &str = tr_mark!("Write a note");
-const HOW: &str = tr_mark!("Write a note, from A to B where they are set");
-pub const SEND: &str = tr_mark!("Send it");
+const NOTE: Marked = tr_mark!("Write a note");
+const HOW: Marked = tr_mark!("Write a note, from A to B where they are set");
+pub const SEND: Marked = tr_mark!("Send it");
 
 /// What stands at the lane's right end, by the room there is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,5 +129,5 @@ fn note(ui: &mut Ui, p: &Palette, at: Rect, may: Result<(), &'static str>, captu
         capture.note(ui.ctx());
     }
     r.on_hover_text(of(HOW))
-        .on_disabled_hover_text(of(off.unwrap_or(HOW)));
+        .on_disabled_hover_text(off.unwrap_or_else(|| of(HOW)));
 }

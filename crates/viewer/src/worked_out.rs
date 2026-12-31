@@ -18,7 +18,7 @@ use escapement_tickwave_egui::sheet::{Sheet, Stands};
 use escapement_tickwave_egui::{Palette, Pictures, Viewer};
 use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_present::worked::{Choice, Make, inputs, product};
-use escapement_tickwave_words::{of, tr, tr_mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::keys::{self, VIEWS};
 use crate::lines::{live, named, text_width};
@@ -27,7 +27,7 @@ use crate::look;
 use trial::Trial;
 pub use trial::Work;
 
-const TITLE: &str = tr_mark!("Worked out from others");
+const TITLE: Marked = tr_mark!("Worked out from others");
 const WIDE: f32 = 400.0;
 /// One of what can be worked out, and between two of them.
 const TILE: f32 = 74.0;
@@ -50,12 +50,12 @@ const RESULT: f32 = 62.0;
 const REACH: f32 = 88.0;
 const APART: f32 = 12.0;
 
-const BY_OUTPUT: &str = tr_mark!("By what its output stands for");
-const BY_SHUNT: &str = tr_mark!("By a shunt and its gain");
-const FIRST: &str = tr_mark!("Work one out first");
-const ADD: &str = tr_mark!("Add the row");
-const DIGITAL: &str = tr_mark!("Digital");
-const SET_LEVELS: &str = tr_mark!("Set its levels");
+const BY_OUTPUT: Marked = tr_mark!("By what its output stands for");
+const BY_SHUNT: Marked = tr_mark!("By a shunt and its gain");
+const FIRST: Marked = tr_mark!("Work one out first");
+const ADD: Marked = tr_mark!("Add the row");
+const DIGITAL: Marked = tr_mark!("Digital");
+const SET_LEVELS: Marked = tr_mark!("Set its levels");
 
 /// What the reader types in.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,25 +69,40 @@ enum Field {
     Name,
 }
 
+/// What a field says while it is empty.
+#[derive(Clone, Copy)]
+enum Hint {
+    Words(Marked),
+    Figure(&'static str),
+}
+
 /// The fields for a current, by a shunt and by what the sensor's output stands for: the words over each
 /// and what it says while it is empty, which is what it counts as then, or an example of what to type.
-const SHUNT: [(Field, &str, &str); 3] = [
-    (Field::Shunt, tr_mark!("Shunt, Ω"), tr_mark!("such as 0.5")),
-    (Field::Gain, tr_mark!("Gain"), "1"),
-    (Field::Zero, tr_mark!("At no current, mV"), "0"),
+const SHUNT: [(Field, Marked, Hint); 3] = [
+    (
+        Field::Shunt,
+        tr_mark!("Shunt, Ω"),
+        Hint::Words(tr_mark!("such as 0.5")),
+    ),
+    (Field::Gain, tr_mark!("Gain"), Hint::Figure("1")),
+    (
+        Field::Zero,
+        tr_mark!("At no current, mV"),
+        Hint::Figure("0"),
+    ),
 ];
-const OUTPUT: [(Field, &str, &str); 3] = [
+const OUTPUT: [(Field, Marked, Hint); 3] = [
     (
         Field::Output,
         tr_mark!("Its output"),
-        tr_mark!("such as 100 mV"),
+        Hint::Words(tr_mark!("such as 100 mV")),
     ),
     (
         Field::Reading,
         tr_mark!("is a reading of"),
-        tr_mark!("such as 1 mA"),
+        Hint::Words(tr_mark!("such as 1 mA")),
     ),
-    (Field::AtZero, tr_mark!("Output at 0"), "0 V"),
+    (Field::AtZero, tr_mark!("Output at 0"), Hint::Figure("0 V")),
 ];
 
 /// Where the focus goes.
@@ -221,7 +236,7 @@ impl WorkedOut {
         let sheet = Sheet::new(
             Id::unique("worked out from others"),
             by,
-            look::titled(TITLE),
+            look::titled(of(TITLE)),
         );
         let sheet = sheet.stands(by.rect, Stands::Beside).wide(WIDE);
         let asked = sheet.show(ctx, p, &mut open, |ui| {
@@ -442,15 +457,19 @@ impl WorkedOut {
             let wide = (ui.available_width() - 2.0 * FIELDS_APART) / 3.0;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = FIELDS_APART;
-                for field in fields {
+                for (field, words, hint) in fields {
+                    let hint = match hint {
+                        Hint::Words(words) => of(words),
+                        Hint::Figure(figure) => figure,
+                    };
                     // While it is empty it says so in the words' own face, not as if it were filled in.
                     let figures = FontId::new(13.0, p.figures.family.clone());
                     let fonts = [figures, desktop::Role::Label.font()];
-                    entered |= self.field(ui, field, (wide, fonts));
+                    entered |= self.field(ui, (field, words, hint), (wide, fonts));
                 }
             });
             let other = if self.by_output { BY_SHUNT } else { BY_OUTPUT };
-            let other = RichText::new(other).size(desktop::Role::Label.font().size);
+            let other = RichText::new(of(other)).size(desktop::Role::Label.font().size);
             if link(ui, p, other).clicked() {
                 self.by_output = !self.by_output;
                 self.next = Some(self.first_field());
@@ -464,14 +483,14 @@ impl WorkedOut {
     fn field(
         &mut self,
         ui: &mut Ui,
-        (field, words, hint): (Field, &str, &str),
+        (field, words, hint): (Field, Marked, &str),
         (wide, [font, empty]): (f32, [FontId; 2]),
     ) -> bool {
         let edit = ui.vertical(|ui| {
             ui.set_width(wide);
             ui.spacing_mut().item_spacing.y = UNDER;
             ui.label(look::quiet(ui, of(words)));
-            let hint = RichText::new(of(hint)).font(empty);
+            let hint = RichText::new(hint).font(empty);
             let edit = TextEdit::singleline(&mut self.typed[field as usize]).hint_text(hint);
             let edit = edit.font(font).align(Align2::LEFT_CENTER);
             ui.add_sized(vec2(wide, INPUT), edit)
@@ -488,7 +507,7 @@ impl WorkedOut {
     /// be.
     fn end(&mut self, ui: &mut Ui, free: &str) -> bool {
         let button = TextStyle::Button.resolve(ui.style());
-        let button = text_width(ui, ADD, &button).ceil() + 2.0 * ui.spacing().button_padding.x;
+        let button = text_width(ui, of(ADD), &button).ceil() + 2.0 * ui.spacing().button_padding.x;
         let row = Layout::left_to_right(Align::Max);
         ui.allocate_ui_with_layout(vec2(ui.available_width(), 0.0), row, |ui| {
             ui.spacing_mut().item_spacing.x = APART;
@@ -499,7 +518,7 @@ impl WorkedOut {
                 (Field::Name, tr_mark!("Name"), free),
                 (wide, [font.clone(), font]),
             );
-            let add = Button::new(ADD).min_size(vec2(button, INPUT));
+            let add = Button::new(of(ADD)).min_size(vec2(button, INPUT));
             ui.add(add.with_class(PRIMARY)).clicked() || entered
         })
         .inner
@@ -573,7 +592,7 @@ fn set_levels(ui: &mut Ui) -> bool {
     let size = vec2(ui.available_width(), INPUT);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.add(
-            Button::new(SET_LEVELS)
+            Button::new(of(SET_LEVELS))
                 .min_size(vec2(0.0, INPUT))
                 .with_class(PRIMARY),
         )

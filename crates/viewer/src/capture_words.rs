@@ -419,7 +419,7 @@ pub fn merge_report(notes: &[String]) -> String {
         let mut chars = note.chars();
         let first = chars.next().map(|c| c.to_uppercase().collect::<String>());
         let text = format!("{}{}", first.unwrap_or_default(), chars.as_str());
-        match text.ends_with(['.', '!', '?']) {
+        match text.ends_with(['.', '!', '?', '…', '。', '！', '？', '؟', '।']) {
             true => text,
             false => format!("{text}."),
         }

@@ -930,7 +930,7 @@ fn a_shaped_capture_takes_no_sidecar() {
         quiet(&mut app, &ctx);
         assert!(app.tab.leaving.is_none(), "no ask for {dropped:?}");
         assert_eq!(app.behind.place(), tab);
-        assert_eq!(app.tab.error.as_deref(), Some(said));
+        assert_eq!(app.tab.error.as_deref(), Some(said.english()));
         app.tabs_do(&ctx, Do::Show(0));
         let capture = app.tab.capture.as_ref().unwrap();
         assert!(capture.stage.shaping().is_some(), "the capture stays");

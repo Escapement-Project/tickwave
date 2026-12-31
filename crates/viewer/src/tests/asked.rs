@@ -159,7 +159,7 @@ fn a_window_that_gives_no_answer_is_said_to() {
     assert!(
         !quiet(&mut app, &ctx)
             .iter()
-            .any(|(l, _)| l.starts_with(READ))
+            .any(|(l, _)| l.starts_with(READ.english()))
     );
 }
 
@@ -203,11 +203,11 @@ fn the_reader_is_told_that_a_program_read_it() {
     let has = |nodes: &[(String, egui::Rect)], start: &str| {
         nodes.iter().any(|(l, _)| l.starts_with(start))
     };
-    assert!(!has(&before, READ));
-    assert!(has(&before, READ_BY) && has(&before, "Not since the viewer opened"));
+    assert!(!has(&before, READ.english()));
+    assert!(has(&before, READ_BY.english()) && has(&before, "Not since the viewer opened"));
     seen(&mut app, &ctx, &places);
     let after = quiet(&mut app, &ctx);
-    assert!(has(&after, READ), "{after:?}");
+    assert!(has(&after, READ.english()), "{after:?}");
     assert!(has(&after, "Last at ") && !has(&after, "Not since"));
     let place = |nodes: &[(String, egui::Rect)], label: &str| {
         (nodes.iter().find(|(l, _)| l == label)).map(|(_, rect)| *rect)
@@ -216,7 +216,10 @@ fn the_reader_is_told_that_a_program_read_it() {
         assert!(place(&before, label).is_some(), "{label}");
         assert_eq!(place(&before, label), place(&after, label), "{label}");
     }
-    let (said, eye) = after.iter().find(|(l, _)| l.starts_with(READ)).unwrap();
+    let (said, eye) = after
+        .iter()
+        .find(|(l, _)| l.starts_with(READ.english()))
+        .unwrap();
     assert_eq!(eye.size(), egui::Vec2::splat(28.0));
     click(&mut app, &ctx, eye.center());
     let read = quiet(&mut app, &ctx);
