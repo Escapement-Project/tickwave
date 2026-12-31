@@ -41,7 +41,7 @@ pub struct Channel {
     pub edges: u64,
 }
 
-/// The name of a channel to say: the one it's shown by, or the whole one, for what is saved or read out.
+/// The name of a channel to say: the one it's shown by, or the whole one, for what is read out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
     Shown,

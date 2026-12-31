@@ -34,8 +34,8 @@ This is a debug probe connecting to a chip:
 If your capture comes from a simulator, each wire is named by its whole path, and most of that says the
 same for all of them. tickwave leaves out the scopes that every channel is in, so
 `testbench.board.i2c.scl` can be just `i2c.scl`. The whole path is over the name when you point at it.
-You can find a wire by either, and what you copy or save has the whole one. A name you typed stays as
-you typed it.
+You can find a wire by either. What you copy has the whole one, and so does a recording you save, but a
+[picture](#saving-a-picture) has the names as you see them. A name you typed stays as you typed it.
 
 On the Open page, the corner has the recording's name as well. Press it to see how long the
 recording is, what it was converted from and how finely it tells time apart, and for everything else

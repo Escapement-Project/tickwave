@@ -1712,9 +1712,11 @@ impl Capture {
         }
         let open = self.decoding.opener(&self.source, &self.annotating.viewed);
         let shaping = self.stage.shaping();
-        let names = shaping.map(Shaping::names).unwrap_or_default();
+        let names = self.names();
+        let called = |c: usize| (c, names.of(c).shown.to_owned());
+        let names = (0..self.channels.len()).map(called).collect();
         let lays = &self.folding.lays;
-        let shows = match lays.table().zip(lays.said(By::Whole)) {
+        let shows = match lays.table().zip(lays.said(By::Shown)) {
             Some((table, says)) => Shows::Persistence(Box::new(table.clone()), says, names),
             None => {
                 let away = self.left_out();

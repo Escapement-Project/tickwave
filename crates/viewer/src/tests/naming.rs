@@ -3,7 +3,7 @@
 
 use super::converting::settled;
 use super::merging::typed;
-use super::shaping::{node, nodes, press_own};
+use super::shaping::{node, nodes, press_own, svg};
 use super::*;
 
 const WIRES: [&str; 3] = [
@@ -88,6 +88,28 @@ fn a_name_typed_that_is_anothers_short_one_leaves_it_whole() {
     let whole = |t: &str| t == WIRES[0] || t.starts_with('…') && WIRES[0].ends_with(&t[3..]);
     assert_eq!(count(&whole), 1, "{seen:?}");
     assert_eq!(count(&|t| t == "i2c.sda"), 1, "{seen:?}");
+}
+
+/// A picture shows what the window does: the short names and the one typed, over the rows and in what
+/// a persistence view is of.
+#[test]
+fn an_svg_has_the_names_that_the_window_shows() {
+    let (_dir, ctx, mut app) = simulated(&WIRES);
+    typed(&mut app, &ctx, &format!("Name for {}", WIRES[2]), "CLK");
+    let of_rows = svg(&mut app, &ctx);
+    press(&mut app, &ctx, "persistence");
+    until(&mut app, &ctx, "the fold", |app| {
+        (app.tab.capture.as_ref().unwrap().folded()).is_some_and(|f| f.complete)
+    });
+    let of_view = svg(&mut app, &ctx);
+    let says = |svg: &str, words: &str| assert!(svg.contains(&format!(">{words}<")), "{words}");
+    for name in ["i2c.scl", "i2c.sda", "CLK"] {
+        says(&of_rows, name);
+    }
+    says(&of_view, "At every rise of i2c.scl");
+    for svg in [of_rows, of_view] {
+        assert!(!svg.contains("testbench"), "{svg}");
+    }
 }
 
 /// Wires of long paths have the ends of their names in a decoder's form, which is as wide for them as
