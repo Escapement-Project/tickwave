@@ -79,6 +79,8 @@ test("a capture's setup is said by what was done to it", () => {
   assert.deepEqual(now([row("D0", { name: "SCL" }), row("D1")]), ["channel renamed", null, { channel: "D0" }]);
   assert.deepEqual(now([row("D0"), row("D1", { unit: "V" })]), ["unit changed", null, { channel: "D1" }]);
   assert.deepEqual(now([row("D0", { take: false }), row("D1")]), ["channel left out", null, { channel: "D0" }]);
+  // One gone is that, whatever the others' places.
+  assert.deepEqual(now([row("D0")]), ["channel removed", "Removed: SDA", { channel: "D1" }]);
   assert.deepEqual(now([row("D1"), row("D0")]), ["row moved", null, { channel: "D1" }]);
   assert.deepEqual(now([row("D0", { shape: { offset: 5, keep: null } }), row("D1")]), ["channel moved", null, { channel: "D0" }]);
   // A cut is shown where the channel lies, moved, and says what is gone; giving some back takes nothing.
