@@ -45,6 +45,8 @@
 - A recording's only note stays out of a merge once you've taken it out.
 - Pressing a moved channel's shortest or longest period goes to where it is.
 - The time axis over scrolled rows turns dark with the rest of the view.
+- While a recording's notes are still being read, **time between two wires** waits for them. It moved aside
+  as their count came in.
 - In Firefox, Ctrl+Z in a note you're writing also takes back what you typed before you gave the note its
   place.
 

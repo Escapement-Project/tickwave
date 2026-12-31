@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { about, entry as inName, factsSay, fromName } from "./corner.ts";
 import { addingRow, openTimes } from "./menus.ts";
-import { list, openList, says, tool } from "./shelf.ts";
+import { entry, list, openList, says, tool } from "./shelf.ts";
 import { addNote } from "./note.ts";
 import { tickwaveCommand } from "../test/cli.ts";
 
@@ -43,8 +43,8 @@ async function drawn(view: Locator): Promise<void> {
 }
 
 /** identify-swd opened with its sidecar, and the energy fixture added to it. */
-async function merging(page: Page): Promise<Locator> {
-  await page.goto("/dist/site/open.html");
+async function merging(page: Page, goes = true): Promise<Locator> {
+  if (goes) await page.goto("/dist/site/open.html");
   await page.locator("#files").setInputFiles(["identify-swd.tickwave", "identify-swd.annotations.toml", "identify-swd.swd.jsonl"].map((f) => join(FIXTURES, f)));
   await expect(page.locator("#name")).toBeVisible();
   await page.locator("#add-files").setInputFiles(join(FIXTURES, "energy.tickwave"));
@@ -144,6 +144,25 @@ test("a merge says that it decodes and pairs its edges once saved, and the recor
   await expect.poll(() => says(view)).toMatch(/^all [\d,]+$/);
   await expect((await addingRow(view)).getByRole("option").first()).toBeVisible();
   await expect(rows.locator(".options")).not.toContainText("save the merge first");
+});
+
+test("what stands after a merge's notes in the foot comes once they are counted, and stays where it came", async ({ page }) => {
+  await page.goto("/dist/site/open.html");
+  await page.evaluate(() => {
+    const places = new Set<number>();
+    Object.assign(globalThis, { places });
+    requestAnimationFrame(function look() {
+      const pairs = document.querySelector("tickwave-view[shaping]")?.shadowRoot!.querySelector('[data-key="pairs"]');
+      if (pairs) places.add(pairs.getBoundingClientRect().left);
+      requestAnimationFrame(look);
+    });
+  });
+  const view = await merging(page, false);
+  await expect(entry(view, "notes")).toHaveText(/700/);
+  await expect(entry(view, "pairs")).toBeVisible();
+  const places = () => page.evaluate(() => (globalThis as unknown as { places: Set<number> }).places.size);
+  await expect.poll(places).toBeGreaterThan(0);
+  expect(await places()).toBe(1);
 });
 
 test("an alignment that doesn't read marks its field aria-invalid=\"true\"; put right, \"false\"", async ({ page }) => {

@@ -1158,12 +1158,16 @@ export class TickwaveView extends TickwaveElement {
     while (last !== this.#annotating);
   }
 
+  /** Whether the recording's load says that some notes come, or a page has given a text. */
+  get #expectsNotes(): boolean {
+    return this.#laneKept || this.#annotationsText !== null;
+  }
+
   /** The notes' lane keeps its room with none on the channels shown: until they are `read`, where the
    * recording's load expects some or a page has given a text, and from then on where there are any at all,
    * but in a view for reading. */
   #keepLane(read: Resolved | null): void {
-    const expected = this.#laneKept || this.#annotationsText !== null;
-    this.#plot.keepLane = read === null ? expected : !this.#article && (read.partial === true || read.byTime.length > 0);
+    this.#plot.keepLane = read === null ? this.#expectsNotes : !this.#article && (read.partial === true || read.byTime.length > 0);
   }
 
   /** `l`, the recording shown, has `annotations` now: the note in focus stays. */
@@ -3235,6 +3239,7 @@ export class TickwaveView extends TickwaveElement {
       notes: () => (this.#loaded ? this.#decoding.annotationsOf(this.#loaded).list : []),
       readNotes: () => this.#readNotes(),
       partial: () => this.#loaded?.annotations.partial === true,
+      awaitsNotes: () => !this.#annotated && this.#expectsNotes,
       lays: () => this.#lays.entry(),
       pressLays: () => void this.#lays.press(),
       mayWrite: () => this.#tools?.writer.can === true,

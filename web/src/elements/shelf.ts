@@ -67,6 +67,8 @@ export interface ShelfHost extends Omit<ListsHost, "changed">, Omit<CardHost, "a
   leaving(then: () => void): void;
   /** Whether more notes than those read may be in the recording. */
   partial(): boolean;
+  /** Whether there are notes to come: some are expected, and none is read yet. */
+  awaitsNotes(): boolean;
   /** What stands for the persistence views; null where there can be none. */
   lays(): Entry | null;
   /** Goes to the persistence view, or back to the timeline. */
@@ -654,7 +656,8 @@ export class Shelf implements Under {
     const find: Entry = { key: "find", icon: "find", name: "find", count: null, ...own };
     const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: this.notesSaid, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
     const digital = h.pairs.loaded()?.info.channels.some((c) => c.kind === "digital") === true;
-    const pairs: Entry[] = digital ? [{ key: "pairs", icon: "pairs", name: "time between two wires", short: "timing", count: null, ...own }] : [];
+    // It stands after the notes, whose count would move it.
+    const pairs: Entry[] = digital && !h.awaitsNotes() ? [{ key: "pairs", icon: "pairs", name: "time between two wires", short: "timing", count: null, ...own }] : [];
     const foot = d?.foot;
     // The decoders stand before the notes and the pairs: none is shown until all are known.
     if (d && !foot && (d.binding || d.bound)) return [find];
