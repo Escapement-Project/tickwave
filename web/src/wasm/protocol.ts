@@ -29,7 +29,7 @@ export type Request =
   | { id: number; op: "lengthDots"; key: string; channel: number; ask: DotsAsk }
   | { id: number; op: "pulseNear"; key: string; channel: number; ask: PulseAsk }
   | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
-  | { id: number; op: "figures"; key: string; channel: number; figure: string; spans: Float64Array; atMost: number }
+  | { id: number; op: "figures"; key: string; channel: number; figure: number; spans: Float64Array; atMost: number }
   /** Starts on what a channel comes to, and gives the number the next two take; goes on and gives a
    * `TotalsRead`; lets it go. */
   | { id: number; op: "totals"; key: string; ask: TotalsAsk }

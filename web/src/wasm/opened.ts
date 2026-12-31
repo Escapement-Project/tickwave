@@ -968,7 +968,7 @@ export class Opened implements Tenant {
     return this.#ask(() => this.#rec.statistics(channel, start, end, atMost), signal);
   }
 
-  figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+  figures(channel: number, figure: number, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
     return this.#ask((rec) => rec.figures(channel, figure, spans, atMost), signal);
   }
 

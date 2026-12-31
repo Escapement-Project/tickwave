@@ -22,6 +22,7 @@ use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
 use escapement_tickwave_view::{
     self as view, Cache, ChannelKind, ChannelStatistics, Error, Fetch, Held, Listed, Overview,
 };
+use escapement_tickwave_words::of;
 use js_sys::{Array, Float32Array, Float64Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
@@ -501,7 +502,7 @@ impl Recording {
         };
         let (names, unit) = view::statistics_names(&c.unit);
         let words = Figure::ALL.map(|f| f.word(&c.unit));
-        let figures = [STARTS].into_iter().chain(words);
+        let figures = [of(STARTS)].into_iter().chain(words);
         let list = |all: &mut dyn Iterator<Item = JsValue>| all.collect::<Array>().into();
         object([
             ("names", list(&mut names.into_iter().map(JsValue::from))),

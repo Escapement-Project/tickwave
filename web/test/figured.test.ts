@@ -8,11 +8,11 @@ import type { TotalsRead } from "../src/pairs.ts";
 import type { AnalogChannel, RecordingInfo, Source } from "../src/source.ts";
 
 const channel = { kind: "analog", name: "I", unit: "A", resolution: 1e-6, significant: 4, statistics: { unit: "C" } } as unknown as AnalogChannel;
-const figured = (source: Partial<Source>, total = true): Figured => ({ source: source as Source, info: {} as RecordingInfo, index: 0, channel, name: "I", word: total ? "charge" : "most", orders: total ? ["most charge", "least charge"] : null });
+const figured = (source: Partial<Source>, total = true): Figured => ({ source: source as Source, info: {} as RecordingInfo, index: 0, channel, name: "I", figure: total ? 4 : 2, word: total ? "charge" : "most", orders: total ? ["most charge", "least charge"] : null });
 const signal = new AbortController().signal;
 
 /** Each stretch's figure is a millionth of its length, two of them a turn. */
-const byTwo = { figures: async (_: number, __: string, spans: Float64Array) => Float64Array.from({ length: Math.min(2, spans.length / 2) }, (_, i) => (spans[2 * i + 1] - spans[2 * i]) / 1e6) };
+const byTwo = { figures: async (_: number, __: number, spans: Float64Array) => Float64Array.from({ length: Math.min(2, spans.length / 2) }, (_, i) => (spans[2 * i + 1] - spans[2 * i]) / 1e6) };
 const spans = (...lengths: number[]) => lengths.flatMap((n, i) => [1e6 * i, 1e6 * i + n]);
 
 test("a column has a figure for each row, whatever a turn takes, all in the first part's unit, which the heading names", async () => {

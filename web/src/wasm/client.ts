@@ -216,7 +216,7 @@ export class WasmSource implements Source {
     return this.#call<SpanStatistics>({ op: "statistics", key: this.#key, channel, start, end, atMost }, signal);
   }
 
-  async figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+  async figures(channel: number, figure: number, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
     await this.#open();
     return this.#call<Float64Array>({ op: "figures", key: this.#key, channel, figure, spans, atMost }, signal);
   }

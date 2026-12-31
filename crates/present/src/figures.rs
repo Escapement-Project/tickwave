@@ -48,11 +48,6 @@ impl Figure {
         }
     }
 
-    /// The one called `word`, of values in `unit`.
-    pub fn of(word: &str, unit: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|f| f.word(unit) == word)
-    }
-
     /// It over `span` of channel `c`, as `Recording::channel_statistics` has it: None where no sample
     /// counts there. Over a span that takes more than `at_most` samples read one by one it reads none,
     /// and is infinite.

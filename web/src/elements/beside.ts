@@ -160,13 +160,13 @@ export class BesideRows {
     [this.#starts.hidden, this.#figures.hidden] = [words.length > 0, words.length === 0];
     if (this.#figures.dataset.says !== words.join()) {
       this.#figures.dataset.says = words.join();
-      this.#figures.replaceChildren(...words.map((w) => new Option(saidOf(w))));
+      this.#figures.replaceChildren(...words.map((w) => new Option(w)));
     }
     if (words.length > 0) this.#figures.selectedIndex = this.#figure;
     const was = this.#over;
     if (!of || !c || words.length === 0 || this.#figure === 0) this.#over = null;
     else {
-      const now: Figured = { source: of.source, info: of.info, index, channel: c, name: of.name(index).whole, word: words[this.#figure], orders: this.#figure === words.length - 1 ? orders : null };
+      const now: Figured = { source: of.source, info: of.info, index, channel: c, name: of.name(index).whole, figure: this.#figure, word: words[this.#figure], orders: this.#figure === words.length - 1 ? orders : null };
       if (!was || (Object.keys(now) as (keyof Figured)[]).some((k) => was[k] !== now[k])) this.#over = now;
     }
     if (this.#over !== was) this.#forget();

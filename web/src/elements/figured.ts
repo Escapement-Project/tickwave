@@ -19,6 +19,8 @@ export interface Figured {
   readonly channel: AnalogChannel;
   /** The name the channel shows under. */
   readonly name: string;
+  /** Its place in the channel's `statistics.figures`, and its word there. */
+  readonly figure: number;
   readonly word: string;
   /** It is the total: what the most and the least of it are called. */
   readonly orders: readonly [most: string, least: string] | null;
@@ -33,7 +35,7 @@ export function saysFigure({ channel: c, orders }: Figured, v: number | null): s
 
 /** `of` over the first of `spans`, two ticks each, as many as a turn takes, as they are shown. */
 export async function readFigures(of: Figured, spans: Float64Array, signal: AbortSignal): Promise<string[]> {
-  const got = await of.source.figures!(of.index, of.word, spans, SAMPLES_AT_MOST, signal);
+  const got = await of.source.figures!(of.index, of.figure, spans, SAMPLES_AT_MOST, signal);
   return Array.from(got, (v) => saysFigure(of, v));
 }
 
