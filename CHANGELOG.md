@@ -31,6 +31,9 @@
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them.
+- **`look`.** `Crossings` reads what a digital channel made from an analog one would show, without making
+  it: its trace over some columns, its edges, and how many it has. `rests` gives the two values that the
+  analog channel rests at, for the levels to lie between.
 
 ## v0.4.0
 

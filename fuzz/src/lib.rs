@@ -678,15 +678,34 @@ pub fn drain(recording: escapement_tickwave_format::model::Recording) {
     }
 }
 
-/// What `look` tells of a recording, and whose edges lie beside each channel's first lengths and its
-/// odd pulses.
+/// What `look` tells of a recording, whose edges lie beside each channel's first lengths and its odd
+/// pulses, and the digital channel that levels give of each analog one.
 pub fn look_at(file: std::sync::Arc<[u8]>) {
-    use escapement_tickwave_look::{Channel, Place, beside, look};
-    use escapement_tickwave_view::{Cache, Recording};
+    use escapement_tickwave_look::thresholds::Thresholds;
+    use escapement_tickwave_look::{Channel, Crossings, Place, Tails, beside, look, rests};
+    use escapement_tickwave_view::{Cache, Recording, columns::Grid};
     let Ok(rec) = Recording::open(std::sync::Arc::new(file), Cache::new(1 << 20)) else {
         return;
     };
     let (span, cancel) = (0..rec.length(), std::sync::atomic::AtomicBool::new(false));
+    let tails = Tails::default();
+    for c in 0..rec.channels().len().min(16) {
+        let at = Thresholds::between(
+            rests(&rec, c, &cancel).ok().flatten().unwrap_or_default(),
+            0.01,
+        );
+        let Ok(of) = Crossings::new(&rec, c, at, &tails, &cancel) else {
+            continue;
+        };
+        for count in [3, 500] {
+            for (x0, part) in [(-1.0, 1.0), (span.end as f64 / 3.0, 100.0)] {
+                let per = span.end as f64 / count as f64 / part;
+                let _ = of.trace(&Grid { x0, per, count });
+            }
+        }
+        let _ = of.nearest(span.end / 2, i64::MAX);
+        let _ = of.count(0..u64::MAX);
+    }
     let Ok(told) = look(&rec, &[], &span, &cancel) else {
         return;
     };
