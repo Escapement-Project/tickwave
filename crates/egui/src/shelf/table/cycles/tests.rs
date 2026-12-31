@@ -8,6 +8,7 @@ use escapement_tickwave_view::format::model;
 use super::*;
 
 static GO: AtomicBool = AtomicBool::new(false);
+const ALL: Range<i64> = i64::MIN..i64::MAX;
 
 fn open(name: &str) -> Recording {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -15,6 +16,12 @@ fn open(name: &str) -> Recording {
         .join(name);
     let bytes = std::fs::read(path).unwrap();
     Recording::open(Arc::new(bytes), Cache::new(16 << 20)).unwrap()
+}
+
+/// `between`, of a wire that keeps everything and has something there.
+fn does(recording: &Recording, channel: usize, span: &Range<i64>, falls: bool) -> Between {
+    let read = between(recording, channel, (span, &ALL), falls, &GO);
+    read.unwrap().unwrap()
 }
 
 /// What `between` should give of a wire's periods, told by looking at each edge's place among all
@@ -57,7 +64,10 @@ fn holds(recording: &Recording, channel: usize, places: &[i64]) -> u64 {
         for &end in &places[n + 1..] {
             for falls in [false, true] {
                 let at = format!("{start}..{end}, from falls {falls}");
-                let got = between(recording, channel, &(start..end), falls, &GO).unwrap();
+                let got = between(recording, channel, (&(start..end), &ALL), falls, &GO).unwrap();
+                let from = recording.known(channel).unwrap().start();
+                assert_eq!(got.is_none(), end <= from, "{at}: known from {from}");
+                let Some(got) = got else { continue };
                 let (starts, all) = looked_at(recording, channel, &(start..end), falls);
                 assert_eq!(got.starts, starts, "{at}");
                 let place = |(lasts, from): (i64, i64)| {
@@ -80,8 +90,12 @@ fn holds(recording: &Recording, channel: usize, places: &[i64]) -> u64 {
                     let edges = recording.edge_count(channel, start, end, &GO).unwrap();
                     assert_eq!(got.edges, edges, "{at}");
                 }
-                let parts = in_parts(recording, channel, &(start..end), falls, (3, &GO));
-                assert_eq!(parts.unwrap(), got, "{at}: in parts of three edges");
+                let parts = in_parts(recording, channel, (&(start..end), &ALL), falls, (3, &GO));
+                assert_eq!(
+                    parts.unwrap().unwrap(),
+                    got,
+                    "{at}: in parts of three edges"
+                );
                 periods += all.len() as u64;
             }
         }
@@ -110,9 +124,9 @@ fn a_periods_place_is_on_the_axis() {
     let gap = open("middle-gap.tickwave").moved(&[(0, 7_000)]).unwrap();
     assert!(holds(&gap, 0, &[7_000, 587_000, 592_000, 712_000]) > 0);
     let span = 7_000..200_000;
-    let got = between(&gap, 0, &span, false, &GO).unwrap();
+    let got = does(&gap, 0, &span, false);
     let unmoved = open("middle-gap.tickwave");
-    let was = between(&unmoved, 0, &(0..193_000), false, &GO).unwrap();
+    let was = does(&unmoved, 0, &(0..193_000), false);
     let by = |at: Option<Range<i64>>| at.map(|at| at.start + 7_000..at.end + 7_000);
     assert_eq!(got.longest, by(was.longest));
 }
@@ -121,8 +135,7 @@ fn a_periods_place_is_on_the_axis() {
 #[test]
 fn a_wire_stays_at_its_level_only_where_it_is_known() {
     let gap = open("middle-gap.tickwave");
-    let stays =
-        |channel, span: Range<i64>| between(&gap, channel, &span, false, &GO).unwrap().stays;
+    let stays = |channel, span: Range<i64>| does(&gap, channel, &span, false).stays;
     assert_eq!(stays(1, 395_000..700_000), Some(false));
     assert_eq!(stays(0, 600_001..611_999), None, "in a gap");
     let end = gap.length();
@@ -166,7 +179,7 @@ fn an_edge_on_the_last_tick_is_counted_once() {
         for from in [0, 42] {
             for to in [99, 100, 150] {
                 let within = edges.iter().filter(|&&t| from <= t && t < to).count() as u64;
-                let got = between(recording, 0, &(from + by..to + by), false, &GO).unwrap();
+                let got = does(recording, 0, &(from + by..to + by), false);
                 assert_eq!(got.edges, within, "{from}..{to}, moved {by}");
                 let periods = got.periods.unwrap();
                 let all = (periods.source_min, periods.source_max);

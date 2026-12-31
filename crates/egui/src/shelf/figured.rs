@@ -193,8 +193,8 @@ fn kept(
     insist(cancel, failed, || figures::kept(recording, shape, channel))
 }
 
-/// What of the row at `at` is kept.
-fn within(at: &Range<i64>, kept: &Range<i64>) -> Range<i64> {
+/// What of the stretch `at` is kept.
+pub(super) fn within(at: &Range<i64>, kept: &Range<i64>) -> Range<i64> {
     at.start.max(kept.start)..at.end.min(kept.end)
 }
 

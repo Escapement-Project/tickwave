@@ -1,16 +1,20 @@
 //! What the table has a thread of its own read (`Viewer::alone`), a channel at a time.
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_present::figures;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::scale::ValueRange;
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{Answer, Drawn, Error, Query, Recording};
 
 use super::cells::{Read, Totals, is_wire};
 use super::read::{Cursors, at_cursors, stretch, totals};
 use super::slopes::{Swings, between};
+use crate::shelf::figured::within;
 use crate::viewer::{Alone, Viewer, passes};
 
 /// The columns the whole recording is read in for the values an analog channel takes.
@@ -70,6 +74,8 @@ pub(super) struct Ask {
     pub totals: Vec<usize>,
     /// The channels whose rises and falls are timed, each between which two values.
     pub swings: Vec<(usize, [f64; 2])>,
+    /// How the host moves and trims the channels: what a trim cuts is in no figure.
+    pub shape: Arc<[ChannelShape]>,
 }
 
 impl Ask {
@@ -91,6 +97,7 @@ impl Ask {
     /// Gives each part as it is read; None once cancelled.
     fn read(&self, recording: &Recording, cancel: &AtomicBool, give: &dyn Fn(Given)) -> Option<()> {
         let (at, falls) = self.of;
+        let kept = |c| figures::kept(recording, &self.shape, c);
         let give = |channel: usize, (part, unread): (Part, bool)| {
             give(Given {
                 channel,
@@ -103,7 +110,8 @@ impl Ask {
             give(c, (Part::Whole(whole), whole.unread));
         }
         for &c in &self.reads {
-            let read = at_cursors(recording, c, at, falls, cancel);
+            let read = kept(c);
+            let read = read.and_then(|kept| at_cursors(recording, c, (at, &kept), falls, cancel));
             let read = said(read, |is| Part::Read(is.unwrap_or_else(Read::Failed)))?;
             give(c, read);
         }
@@ -116,11 +124,13 @@ impl Ask {
         }
         if let Some(span) = stretch(at) {
             for &c in &self.totals {
-                let read = totals(recording, c, &span, cancel);
+                let read = kept(c);
+                let read = read.and_then(|k| totals(recording, c, &within(&span, &k), cancel));
                 give(c, said(read, Part::Totals)?);
             }
             for &(c, values) in &self.swings {
-                let read = between(recording, c, values, &span, cancel);
+                let over = kept(c).map(|kept| within(&span, &kept));
+                let read = over.and_then(|over| between(recording, c, values, &over, cancel));
                 give(c, said(read, Part::Swings)?);
             }
         }

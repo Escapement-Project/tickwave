@@ -1649,6 +1649,7 @@ impl Standing<'_> {
                     scene,
                     shown,
                     viewer,
+                    shape,
                 };
                 state.table.show(ui, list, &on, did)
             }

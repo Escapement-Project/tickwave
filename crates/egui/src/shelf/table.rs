@@ -19,11 +19,13 @@ mod slopes;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use egui::{Rect, Ui};
 use escapement_tickwave_present::levels::Value;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_rate};
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
 
 use self::ask::{Ask, Given, Of, Part, Whole};
@@ -141,6 +143,8 @@ enum Wants {
 pub(super) struct Table {
     /// The recording read, and how its channels are moved: nothing read of another stands.
     of: Option<(u64, Vec<(usize, i64)>)>,
+    /// How the host moves and trims them: no figure read with another shape stands.
+    shape: Arc<[ChannelShape]>,
     /// How far it had come, and how many times it has grown.
     grown: ((u64, i64), u64),
     at: Option<Cursors>,
@@ -190,6 +194,7 @@ pub(super) struct On<'t> {
     pub scene: &'t Scene<'t>,
     pub shown: &'t Shown,
     pub viewer: &'t Viewer,
+    pub shape: &'t [ChannelShape],
 }
 
 impl On<'_> {
@@ -258,6 +263,16 @@ impl Table {
                 view,
                 ..Self::default()
             };
+        }
+        if *self.shape != *on.shape {
+            self.shape = on.shape.into();
+            for line in &mut self.lines {
+                (line.read, line.totals, line.swings) = (None, None, None);
+            }
+            (self.quick, self.totals, self.slopes) = (None, None, None);
+            self.stopped = false;
+            self.going.let_go();
+            self.stale();
         }
         let grown = (replaced, on.scene.facts.length);
         if self.grown.0 != grown {
@@ -562,6 +577,7 @@ impl Table {
         let lacks = |has: bool, was: bool| !has && !(was && rests);
         let mut quick = Ask {
             of,
+            shape: Arc::clone(&self.shape),
             ..Ask::default()
         };
         let mut totals = quick.clone();

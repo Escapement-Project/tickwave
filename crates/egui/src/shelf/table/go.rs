@@ -2,14 +2,17 @@
 //! its channel's row. A second press goes back.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use egui::Painter;
+use escapement_tickwave_present::figures;
 
 use super::On;
 use super::cells::Goes;
 use super::read::first_at;
 use crate::graph::Shown;
 use crate::palette::Palette;
+use crate::shelf::figured::within;
 use crate::shelf::{Did, Sees};
 use crate::viewer::{Alone, insist};
 
@@ -82,9 +85,11 @@ impl Going {
             Some(Place::At(at)) => self.see(figure, at, on, did),
             Some(Place::First(span, value)) => {
                 let (channel, goes) = figure;
+                let shape = Arc::<[_]>::from(on.shape);
                 let alone = on.viewer.alone(move |recording, cancel, give| {
                     let found = insist(cancel, &|_| {}, || {
-                        first_at(recording, channel, (&span, value, goes), cancel)
+                        let over = within(&span, &figures::kept(recording, &shape, channel)?);
+                        first_at(recording, channel, (&over, value, goes), cancel)
                     });
                     found.ok().flatten().into_iter().for_each(give);
                 });

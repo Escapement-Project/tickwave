@@ -14,6 +14,8 @@ use escapement_tickwave_view::readouts::{
 use escapement_tickwave_view::spans::ChannelPlace;
 use escapement_tickwave_view::{Error, Recording};
 
+use crate::shelf::figured::within;
+
 /// The most edges a part holds.
 const PART: u64 = 1 << 20;
 
@@ -35,26 +37,27 @@ pub(super) struct Between {
     pub m: Ratio,
 }
 
-/// What wire `channel` does over `span`, its periods from fall to fall where `falls`. A period that
-/// ends on the span's end counts, though the edge there is none of its edges.
+/// What wire `channel` does over what of `span` is `kept` of it, its periods from fall to fall where
+/// `falls`; None where it has nothing there. A period that ends on the span's end counts, though the
+/// edge there is none of its edges.
 pub(super) fn between(
     recording: &Recording,
     channel: usize,
-    span: &Range<i64>,
+    (span, kept): (&Range<i64>, &Range<i64>),
     falls: bool,
     cancel: &AtomicBool,
-) -> Result<Between, Error> {
-    in_parts(recording, channel, span, falls, (PART, cancel))
+) -> Result<Option<Between>, Error> {
+    in_parts(recording, channel, (span, kept), falls, (PART, cancel))
 }
 
 /// `between`, read in parts of `most` edges at most.
 fn in_parts(
     recording: &Recording,
     channel: usize,
-    span: &Range<i64>,
+    (span, kept): (&Range<i64>, &Range<i64>),
     falls: bool,
     (most, cancel): (u64, &AtomicBool),
-) -> Result<Between, Error> {
+) -> Result<Option<Between>, Error> {
     let map = recording.mapping(channel)?;
     let ChannelPlace::Digital {
         start, end, gaps, ..
@@ -62,10 +65,17 @@ fn in_parts(
     else {
         return Err(Error::NoChannel(channel));
     };
+    let known = within(&(start..end), kept);
+    if within(span, &known).is_empty() {
+        return Ok(None);
+    }
+    let whole = span.start >= known.start && span.end <= known.end;
+    // An edge on the end of what is known is none of the wire's, or its last again.
+    let closes = known.end > span.end;
+    let span = &within(span, kept);
     let from = gaps.partition_point(|g| g.to <= span.start);
     let gaps = gaps[from..].partition_point(|g| g.from < span.end);
-    let known = span.start >= start && span.end <= end;
-    let edges = Edges::read(recording, (channel, span), (most, cancel))?;
+    let edges = Edges::read(recording, (channel, span, closes), (most, cancel))?;
     let mut counter = PeriodCounter::new(false, DISTINCT_AT_MOST);
     let (mut count, mut starts, mut first) = (0, 0, None);
     // Whether a period starts at the next edge.
@@ -94,8 +104,8 @@ fn in_parts(
         let (at, lasts) = of(periods.as_ref()?);
         Some(map.axis_saturating(at)..map.axis_saturating(at + lasts))
     };
-    let still = count == 0 && gaps == 0 && known;
-    Ok(Between {
+    let still = count == 0 && gaps == 0 && whole;
+    Ok(Some(Between {
         edges: count,
         gaps,
         stays: first.filter(|_| still),
@@ -104,7 +114,7 @@ fn in_parts(
         longest: place(|p| (p.source_max_at, p.source_max)),
         periods,
         m: map.m(),
-    })
+    }))
 }
 
 /// What `Edges::walk` comes by.
@@ -123,21 +133,20 @@ struct Edges<'r> {
     parts: Vec<Range<i64>>,
     /// The one part, where there is one: what is walked twice is then read once.
     held: Option<SourceEdges>,
-    /// None where the wire ends with the span, and an edge read there would be its last again.
+    /// None where no edge there closes a period.
     closing: Option<SourceEdges>,
 }
 
 impl<'r> Edges<'r> {
     fn read(
         recording: &'r Recording,
-        (channel, span): (usize, &Range<i64>),
+        (channel, span, closes): (usize, &Range<i64>, bool),
         (most, cancel): (u64, &'r AtomicBool),
     ) -> Result<Self, Error> {
         let mut parts = Vec::new();
         cut(recording, (channel, most), span, cancel, &mut parts)?;
         let read = |part: Range<i64>| recording.source_edges(channel, part, cancel);
-        let ends = recording.known(channel)?.end() <= span.end;
-        let closing = (!ends).then(|| read(span.end..span.end.saturating_add(1)));
+        let closing = closes.then(|| read(span.end..span.end.saturating_add(1)));
         let held = match &parts[..] {
             [part] => Some(read(part.clone())?),
             _ => None,

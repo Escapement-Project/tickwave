@@ -1,5 +1,5 @@
-//! The figure beside each row of a list while a capture is moved and trimmed: what the list of the
-//! recording says that Save writes of it.
+//! The figure beside each row of a list, and the list A to B, while a capture is moved and trimmed: what
+//! those of the recording say that Save writes of it.
 
 use std::ops::Range;
 
@@ -219,4 +219,151 @@ fn a_merges_figures_are_the_merged_recordings() {
     assert!(shaped.0.iter().any(|v| v == "–") && shaped.0.iter().any(|v| v != "–"));
     assert_eq!(saves(&mut app, &ctx), None);
     comes_to(&mut app, &ctx, &shaped, "saved");
+}
+
+/// What the list A to B says of each channel with the cursors at each of `at`, and of how I rises and
+/// falls.
+fn a_to_b(app: &mut App, ctx: &Context, at: &[[i64; 2]]) -> Vec<Vec<String>> {
+    open_list(app, List::Cursors);
+    let capture = app.tab.capture.as_mut().unwrap();
+    capture.place_cursors(at[0]);
+    let t = std::time::Instant::now();
+    let opens = loop {
+        let mut nodes = nodes(app, ctx).into_iter();
+        if let Some(found) = nodes.find(|n| n.label == "Rise and fall times of I") {
+            break found;
+        }
+        assert!(t.elapsed() < HANGS, "no list");
+    };
+    if !opens.on {
+        click(app, ctx, opens.rect.center());
+    }
+    let of = |ends: &[i64; 2]| {
+        let capture = app.tab.capture.as_mut().unwrap();
+        capture.place_cursors(*ends);
+        let t = std::time::Instant::now();
+        loop {
+            let nodes = nodes(app, ctx);
+            let capture = app.tab.capture.as_mut().unwrap();
+            let stand = capture.placed() == ends.map(Some);
+            if stand && matches!(capture.shelf_mut().waits(), Some((0, 1..))) {
+                let rows = nodes.into_iter().filter(|n| n.role == Role::Row);
+                // A row worked out from two has another place once saved.
+                let mut rows: Vec<String> = rows.map(|n| n.label).collect();
+                rows.sort();
+                return rows;
+            }
+            assert!(t.elapsed() < HANGS, "{ends:?}");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    at.iter().map(of).collect()
+}
+
+/// What the list A to B says at each of `at` is what it says once saved, which this gives, and with
+/// nothing trimmed another.
+fn as_saved(
+    (app, ctx): (&mut App, &Context),
+    names: &[&str],
+    (by, keep): (i64, Range<i64>),
+    at: &[[i64; 2]],
+) -> Vec<Vec<String>> {
+    // Read whole first: that is of no use once a trim alone is another.
+    shape(app, names, by, None);
+    let whole = a_to_b(app, ctx, at);
+    let last = at.len() - 1;
+    shape(app, names, by, Some(keep));
+    let cut = a_to_b(app, ctx, &at[last..]);
+    assert_ne!(cut[0], whole[last], "{names:?}");
+    let shaped = a_to_b(app, ctx, at);
+    assert_eq!(saves(app, ctx), None);
+    let saved = a_to_b(app, ctx, at);
+    for ((at, shaped), saved) in at.iter().zip(&shaped).zip(&saved) {
+        assert_eq!(shaped, saved, "{names:?} at {at:?}");
+    }
+    saved
+}
+
+/// D keeps from its rise at 300 µs up to the one at 900, and V and I the same, 30 µs later.
+#[test]
+fn the_list_a_to_b_says_what_the_saved_recording_says_while_the_capture_is_shaped() {
+    // From inside to outside, to where the cut is, inside, outside on either side, and over it all.
+    let at = [
+        [500, 1000],
+        [100, 930],
+        [440, 480],
+        [929, 931],
+        [0, 300],
+        [950, 1100],
+        [0, 1190],
+    ];
+    for (names, over_all, outside) in [
+        (
+            &["D"][..],
+            "D, edges 6, rises 3, shortest 200 µs, median 200 µs, longest 200 µs, clock 5.00 kHz, \
+             mean of 2 periods",
+            "D, edges –, rises –, shortest –, median –, longest –, clock –",
+        ),
+        (
+            &["V", "I"],
+            "I, at A –, at B –, least 2 mA, greatest 5 mA, mean 4 mA, of 600 samples, charge 2.100 µC",
+            "I, at A –, at B –, least –, greatest –, mean –, of 0 samples, charge –",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = pulses(&dir);
+        let says = as_saved((&mut app, &ctx), names, (30, 300..900), &at);
+        for (at, want) in [(6, over_all), (5, outside), (4, outside)] {
+            assert!(says[at].contains(&want.to_owned()), "{:?}", says[at]);
+        }
+    }
+}
+
+/// I reads 2 mA from 200 µs on, and keeps it from 300. D rises at 300 and at 500, 30 µs later.
+#[test]
+fn a_figure_of_the_list_a_to_b_goes_to_a_place_that_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = pulses(&dir);
+    shape(&mut app, &["I"], 0, Some(300..900));
+    shape(&mut app, &["D"], 30, Some(300..900));
+    a_to_b(&mut app, &ctx, &[[0, 1190]]);
+    for (figure, at) in [
+        ("2\u{a0}mA, the least value", 250..350),
+        ("200\u{a0}µs, the shortest period", 280..580),
+    ] {
+        app.tab.capture.as_mut().unwrap().set_window(500..600);
+        press(&mut app, &ctx, figure);
+        run_until(&mut app, &ctx, SIZE, figure, |app| {
+            app.tab.capture.as_ref().unwrap().window() == Some(at.clone())
+        });
+    }
+}
+
+/// DIO0 isn't known from 10 ms to 10.5: cut in there, it is known up to that, or from after it. I is cut
+/// alike, which rises and falls all along.
+#[test]
+fn a_wire_cut_in_a_gap_does_what_it_does_in_the_merged_recording() {
+    const MS: i64 = 12_000_000;
+    let gap = 380 * MS + MS / 200;
+    let at = [
+        // Up to where it isn't known, there, from there on, over it, and over all of it.
+        [gap - MS, gap],
+        [gap + MS / 20, gap + MS / 10],
+        [gap + MS / 4, gap + 9 * MS],
+        [gap - MS, gap + MS],
+        [371 * MS, 400 * MS],
+    ];
+    let none = "DIO0, edges –, rises –, shortest –, median –, longest –, clock –".to_owned();
+    for (keep, has) in [
+        (2 * MS..10 * MS + MS / 5, [true, false, false, true, true]),
+        (10 * MS + MS / 5..20 * MS, [false, false, true, true, true]),
+    ] {
+        let ctx = desktop_context();
+        let (dir, mut app) = merging(&ctx);
+        crate::testing::set_save_to(&ctx, dir.path().join("merged.tickwave"));
+        typed(&mut app, &ctx, "Align energy.tickwave by", "370.005 ms");
+        let says = as_saved((&mut app, &ctx), &["DIO0", "V", "I"], (0, keep), &at);
+        let reads: Vec<bool> = says.iter().map(|rows| !rows.contains(&none)).collect();
+        assert_eq!(reads, has);
+    }
 }
