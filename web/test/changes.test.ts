@@ -71,7 +71,7 @@ test("a capture's setup is said by what was done to it", () => {
   const row = (key: string, over = {}) => ({ key, take: true, name: "", unit: "", shape: { offset: 0, keep: null }, ...over });
   const setup = (rows = [row("D0"), row("D1")], over: Partial<SetupStand> = {}): SetupStand => ({ rows, aligns: {}, clocks: {}, mets: [], as: "x", title: "", meta: "", stored: ["19"], hides: [], took: "", ...over });
   const now = (rows: SetupStand["rows"] | undefined, over: Partial<SetupStand> = {}, was = setup()) => {
-    const s = setupSaid(was, { ...setup(), ...(rows && { rows }), ...over }, (key) => (key === "D0" ? 100 : 0));
+    const s = setupSaid(was, { ...setup(), ...(rows && { rows }), ...over }, { channel: (key) => (key === "D1" ? "SDA" : key), movedBy: (key) => (key === "D0" ? 100 : 0) });
     return s && [s.says, s.away, s.back];
   };
   const keep = (from: number, to: number) => ({ shape: { offset: 0, keep: { from, to } } });
@@ -83,6 +83,7 @@ test("a capture's setup is said by what was done to it", () => {
   assert.deepEqual(now([row("D0", { shape: { offset: 5, keep: null } }), row("D1")]), ["channel moved", null, { channel: "D0" }]);
   // A cut is shown where the channel lies, moved, and says what is gone; giving some back takes nothing.
   assert.deepEqual(now([row("D0", keep(10, 90)), row("D1")]), ["channel trimmed", "Trimmed: D0", { channel: "D0", stretch: [110, 110] }]);
+  assert.equal(now([row("D0"), row("D1", keep(10, 90))])![1], "Trimmed: SDA");
   assert.deepEqual(now([row("D0", keep(10, 90)), row("D1")], {}, setup([row("D0", { name: "SCL", ...keep(10, 95) }), row("D1")]))![0], "channel renamed");
   assert.deepEqual(now([row("D0", keep(5, 90)), row("D1")], {}, setup([row("D0", keep(10, 90)), row("D1")])), ["channel trimmed", null, { channel: "D0" }]);
   assert.deepEqual(now([row("D0", keep(10, 90)), row("D1", keep(10, 90))]), ["channels trimmed", "Trimmed: 2 channels", { channel: "D0", stretch: [110, 110] }]);

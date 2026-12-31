@@ -21,6 +21,7 @@ mod act;
 #[cfg(feature = "article")]
 pub(crate) mod alone;
 mod card;
+mod figured;
 mod foot;
 mod head;
 mod list;
@@ -47,12 +48,11 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Span};
 use escapement_tickwave_present::decoding::{Common, Entry, Group, Opens, Running, SearchFor};
 use escapement_tickwave_present::find::{Query, RowsOf};
-use escapement_tickwave_present::{self as present, Index};
+use escapement_tickwave_present::{self as present, Index, persistence};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::ChannelShape;
 
-use crate::cells::scopes;
 use crate::decode::about::Of;
 use crate::decode::{
     Analysis, Around, Chosen, Decode, DecodeState, Expected, InnerGuard, KeptItem, rebound_since,
@@ -62,9 +62,11 @@ use crate::grip;
 use crate::icons;
 use crate::keyboard::{keyboard_last, letters};
 use crate::keys::{self, KEYS, Press};
+use crate::layout::Name;
 use crate::lays::Lays;
 use crate::modal::button_height;
 use crate::palette::Palette;
+use crate::pick::Choice;
 use crate::rows::ROW_STEP;
 use crate::track::decoder_roles;
 use crate::viewer::{Facts, Viewer};
@@ -263,6 +265,7 @@ pub struct ShelfState {
     /// as many as there can be.
     unsearched: bool,
     traces: trace::Traces,
+    figures: figured::Figures,
     marks: Marks,
     /// How many notes there are of each kind, for the rows of this generation.
     kinds: (u64, Vec<Group>),
@@ -395,6 +398,7 @@ impl ShelfState {
         // The find's own field has it.
         self.view = View::opening(self.open != Some(List::Find));
         self.traces = trace::Traces::default();
+        self.figures = self.figures.opening();
         self.table = Table::opening(&self.table);
     }
 
@@ -435,6 +439,7 @@ impl ShelfState {
             group: was.group.clone(),
             over: was.over.clone(),
             channel: was.channel.and_then(&now),
+            figures: was.figures.opening(),
             find: Finding {
                 typed: was.find.typed.clone(),
                 focused: was.find.focused,
@@ -699,16 +704,25 @@ struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// The name channel `c` shows under.
-    fn channel(&self, c: usize) -> &str {
-        let own = || self.facts.channels.get(c).map_or("", |c| c.name.as_str());
-        (self.names.iter().find(|(of, _)| *of == c)).map_or_else(own, |(_, name)| name)
+    /// The name channel `c` shows under, and its whole one.
+    fn named(&self, c: usize) -> Name<'_> {
+        Name::of(self.names, self.facts, c)
     }
 
-    /// The name of each channel in a list to choose from: without the scopes that all of them share.
-    fn listed<'s>(&'s self) -> impl Fn(usize) -> &'s str {
-        let from = scopes((0..self.facts.channels.len()).map(|c| self.channel(c)));
-        move |c| self.channel(c).get(from..).unwrap_or_default()
+    /// The name that is drawn for channel `c`.
+    fn channel(&self, c: usize) -> &str {
+        self.named(c).shown
+    }
+
+    /// Channel `c` in a list to choose from.
+    fn choice(&self, c: usize) -> Choice<'_> {
+        let name = self.named(c);
+        Choice::new(name.shown).whole(name.whole)
+    }
+
+    /// The name channel `c` is said and copied by.
+    fn whole(&self, c: usize) -> &str {
+        self.named(c).whole
     }
 
     /// The tick of channel `c`'s source: what a time of that channel alone reads to.
@@ -882,7 +896,8 @@ impl<'a> Shelf<'a> {
         let held = bound.as_ref().map(|(r, recipe)| (&**r, *recipe));
         let r = held.map(|(r, _)| r);
         let ids = foot::ids(&entries, r);
-        let firsts = foot::first_wires(&entries, held, (&self.viewer.facts(), self.names));
+        let facts = self.viewer.facts();
+        let firsts = foot::first_wires(&entries, held, (&facts, self.names));
         let errors = entries.iter().find(|e| e.opens == Opens::Errors);
         self.state.unsearched |= errors.is_some_and(|e| e.count.is_none());
         foot::show(
@@ -965,14 +980,18 @@ impl<'a> Shelf<'a> {
         let lays = self.lays.as_ref().filter(|l| l.any(self.viewer))?;
         let does = match lays.views().latest() {
             _ if self.state.aside => "Back to the timeline".to_owned(),
-            Some(view) => lays.every(&view.table.anchor),
+            Some(view) => lays.every(&view.table.anchor, persistence::By::Whole),
             None => match lays.holds().first() {
-                Some(at) => format!("Lay {} over the others", lays.every(&at)),
+                Some(at) => format!(
+                    "Lay {} over the others",
+                    lays.every(&at, persistence::By::Whole)
+                ),
                 None => String::new(),
             },
         };
         Some(foot::LaysEntry {
-            named: lays.named(),
+            named: lays.named(persistence::By::Shown),
+            whole: lays.named(persistence::By::Whole).map(|(name, _)| name),
             does,
             on: self.state.aside,
         })
@@ -1352,6 +1371,7 @@ impl<'a> Shelf<'a> {
             .is_some_and(|(_, state)| state.chosen.selected.is_some() || state.chosen.gone);
         if !self.state.shows() && !selected {
             self.state.traces.let_go();
+            self.state.figures.let_go();
             return None;
         }
         let r = held.map(|(r, _)| r);
@@ -1423,10 +1443,12 @@ impl<'a> Shelf<'a> {
         let stops = (anywhere && decoded.as_mut().is_some_and(|state| state.stop_look()))
             || match open {
                 Some(List::Cursors) => escaped && self.state.table.stop(),
-                Some(List::Pairs) => anywhere && self.state.pairs.stop(),
-                _ => false,
+                Some(List::Pairs) if anywhere && self.state.pairs.stop() => true,
+                Some(_) => anywhere && self.state.figures.stop(),
+                None => false,
             };
         let reads = self.state.open == Some(List::Pairs) && self.state.pairs.reads();
+        let reads = reads || self.state.figures.reads();
         let looks = decoded.is_some_and(|state| state.looks());
         hold_escape(ui.ctx(), self.plot, reads || looks);
         if stops {
@@ -1585,6 +1607,7 @@ impl Standing<'_> {
             ends(ui, scene.p, at, list.is_some(), did);
         }
         state.traces.ask(self.viewer);
+        state.figures.ask(ui, self.viewer);
         let [card, kept] = &mut state.cards;
         // One waits at a time: another ask would take its place.
         if !card.moment.ask(ui.ctx(), self.viewer) {
@@ -1611,6 +1634,10 @@ impl Standing<'_> {
         if matches!(open, None | Some(List::Cursors | List::Pairs)) {
             state.traces.let_go();
         }
+        state.figures.follow(viewer, ui.input(|i| i.time));
+        if let Some(file) = state.figures.written(scene) {
+            state.puts(ui.ctx(), file);
+        }
         match open {
             None => 0.0,
             Some(List::Cursors) => {
@@ -1632,7 +1659,8 @@ impl Standing<'_> {
                 };
                 let from = &from;
                 let on = pairs::On { scene, from, wide };
-                (state.pairs).show(ui, list, &on, (&mut state.view, step), did);
+                let how = (&mut state.view, step);
+                (state.pairs).show(ui, list, &on, how, &mut state.figures, did);
                 // At once as tall as it gets, or what is over its rows would move as they come.
                 f32::MAX
             }

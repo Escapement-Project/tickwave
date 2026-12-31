@@ -298,7 +298,8 @@ impl Capture {
         let is = Arc::new(is);
         let was = stood.setup.replace(Arc::clone(&is));
         let on_axis = |c: usize, own: i64| shaping.shape.placing(c).place(own);
-        let said = was.and_then(|was| Some((setup_said(&was, &is, on_axis)?, was)));
+        let called = |c: usize| self.shown_as(c);
+        let said = was.and_then(|was| Some((setup_said(&was, &is, (called, on_axis))?, was)));
         let Some((said, was)) = said else {
             return false;
         };
@@ -330,13 +331,13 @@ impl Capture {
         if !was.decoders.iter().all(runs) {
             Arc::make_mut(&mut was).decoders.retain(runs);
         }
-        let (names, registry) = (self.saved_names(), self.decoding.registry());
+        let registry = self.decoding.registry();
         let decoder = |id: &str| {
             let tables = self.decoding.running().to_tables();
             let table = tables.iter().find(|table| table.id == id);
             table.map_or_else(|| id.to_owned(), |table| decoder_called(table, &registry))
         };
-        if let Some(said) = rows_said(&was, &is, (|c: usize| names[c].clone(), decoder)) {
+        if let Some(said) = rows_said(&was, &is, (|c: usize| self.shown_as(c), decoder)) {
             let rows = Some([was, is]);
             self.step(
                 self.undoing.press(),

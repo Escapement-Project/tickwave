@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use escapement_tickwave_format::annotations::hand_keys;
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_present::persistence::{
-    Anchor, Filed, Holds, Usual, View, Views, renamed, written,
+    Anchor, By, Filed, Holds, Usual, View, Views, renamed, written,
 };
 use escapement_tickwave_view::format::annotations::persistence::Persistence;
 use serde::{Deserialize, Serialize};
@@ -124,7 +124,7 @@ impl Persistences {
     pub fn kept(&self) -> Result<String, JsError> {
         let Self { views, holds } = self;
         let kept = views.list().iter().map(|view| Kept {
-            name: holds.named(&view.table),
+            name: holds.named(&view.table, By::Shown),
             changed: views.changed(view),
             view,
         });
@@ -135,13 +135,16 @@ impl Persistences {
         Ok(self.holds.rows(&serde_json::from_str(at).map_err(js)?))
     }
 
-    pub fn every(&self, at: &str) -> Result<String, JsError> {
-        Ok(self.holds.every(&serde_json::from_str(at).map_err(js)?))
+    /// With each channel's `whole` name, or as it shows.
+    pub fn every(&self, at: &str, whole: bool) -> Result<String, JsError> {
+        let by = if whole { By::Whole } else { By::Shown };
+        let at = serde_json::from_str(at).map_err(js)?;
+        Ok(self.holds.every(&at, by))
     }
 
     pub fn many(&self, at: &str, n: f64) -> Result<String, JsError> {
         let at = serde_json::from_str(at).map_err(js)?;
-        Ok(self.holds.many(&at, n as u64))
+        Ok(self.holds.many(&at, n as u64, By::Shown))
     }
 
     /// What is usual of `spans`, the first occurrences' starts and lengths, in a recording `length`
@@ -198,7 +201,7 @@ impl Persistences {
         let Self { views, holds } = self;
         let stood = views.list().iter().map(|v| Stood {
             table: &v.table,
-            name: holds.named(&v.table),
+            name: holds.named(&v.table, By::Shown),
             waits: v.waits(),
             unmeasured: v.unmeasured(),
             home: v.home(),
@@ -210,7 +213,7 @@ impl Persistences {
             shown: views.shown().map(|v| v.table.id.as_str()),
             latest: views.latest().map(|v| v.table.id.as_str()),
             first: holds.first(),
-            besides: views.shown().and_then(|v| holds.besides(&v.table)),
+            besides: (views.shown()).and_then(|v| holds.besides(&v.table, By::Shown)),
             wires: holds.wires().map(|w| w.name.as_str()).collect(),
             kinds: holds.kinds(),
             unsaved: views.unsaved(),

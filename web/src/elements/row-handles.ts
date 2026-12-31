@@ -68,12 +68,12 @@ export class RowHandles {
     const rows = (l?.rows ?? []).map((r, i): Sizable => {
       const [least, most] = LIMITS[r.track.channel.kind];
       const kept = r.overlay ? ([plot.overlayHeights, plot.overlayKey(r.overlay.index)] as const) : ([plot.heights, r.track.index] as const);
-      return { top: r.top, height: r.height, name: plot.rowName(r), of: r.line?.of, limits: [Math.max(least, plot.rowLeast(i) ?? 0), most], kept };
+      return { top: r.top, height: r.height, name: plot.rowName(r).whole, of: r.line?.of, limits: [Math.max(least, plot.rowLeast(i) ?? 0), most], kept };
     });
     const band = plot.list?.band ?? 0;
     const lengths = (l?.lines ?? []).flatMap(({ row, top, height, of }): Sizable[] => {
       if (row.kind !== "lengths") return [];
-      const name = `the pulse lengths of ${plot.shownName(plot.info!.channels[row.of])}`;
+      const name = `the pulse lengths of ${plot.wholeName(plot.info!.channels[row.of])}`;
       return [{ top: top + band, height: height - band, name, of, limits: LENGTHS_LIMITS, kept: [plot.lengthHeights, row.of] }];
     });
     return [...rows, ...lengths];

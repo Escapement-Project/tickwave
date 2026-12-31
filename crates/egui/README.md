@@ -177,6 +177,11 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+A channel shows under the name you give it with `Graph::names`, else under its recorded one without the
+scopes that all of the recording's channels share: `testbench.board.i2c.scl` can be `i2c.scl`. The
+pointer over it, a screen reader and what is copied have the whole name. For words of yours beside the
+graph, `Viewer::names` gives both, and a `ChannelSheet` takes them.
+
 `Graph::kept` keeps the first channels of `Graph::order` at the top, where they stay in sight as the
 others scroll under them. A decoder stays there with all its rows. A row then moves only among those
 kept or among the others. Where the kept ones would take over three fifths of what shows, they scroll
@@ -1204,8 +1209,9 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   and the pairs over it are in the attention ink, a press away from a list of their own. A pair that's selected
   is lit on the plot and has a card, whose Measure and Note ask as an item's do (`Asks::measure`,
   `Writes::AboutPair`), and `ShelfState::pair` says which it is. All of the recording is read for the answer, on
-  a thread of its own. It can be stopped and gone on with. Over a capture that your reader moves and trims, give
-  `Shelf::shaped` the shape that the graph draws.
+  a thread of its own. It can be stopped and gone on with. While the figure beside the small traces is a
+  charge, an energy or an integral, the pairs can go by the most or the least of it too. Over a capture that
+  your reader moves and trims, give `Shelf::shaped` the shape that the graph draws.
 - **Errors that are expected**, such as the NAKs of a bus scan, count as none. The crossed-out cross at the
   end of an error's chip marks all that say the same, and the chip goes behind the others. The list, the
   foot's count, the strip and the rows then show the rest alone, and the card of an expected one says
@@ -1216,6 +1222,14 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   whole range has on the plot, and what it read as the item starts: "as it starts" stands over those
   figures. That's the first analog channel or, in a recording that has none, the first wire the decoder
   reads that isn't its clock. The reader can choose another over the list. Only the rows in sight are read.
+- **The figure beside the traces** is a choice where their channel is an analog one. "As it starts" is a
+  dropdown there, with the least, the most and the mean over each row's own time, and the charge of a current,
+  the energy of a power or the integral of anything else. What's chosen stays from list to list. A charge, an
+  energy or an integral also has its sum over all the rows, beside how many there are or, where that leaves no
+  room, beside the dropdown. Copy and Save have any of them as a last column. All that is read on threads of
+  its own, the rows in sight before the sum, and Escape or Stop stops a sum that takes long. A row that would
+  take more than 4,000,000 samples has a dash, and so has the sum with it. A list that has only some of its
+  rows decoded has no sum.
 - **A list of any length** scrolls from its first row to its last. Where all the items of its chain, every
   analysis's with their parts, are more than 150,000 (`DecodeOptions::list_at_most`), only the rows around
   those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows

@@ -13,8 +13,8 @@ export const LAYING: unique symbol = Symbol.for("tickwave-view/laying/1");
 
 /** What a recording has for views to be taken at and to have rows of. */
 export interface Holds {
-  /** Those this version reads, under the names shown. */
-  readonly channels: readonly { readonly name: string; readonly shown: string; readonly digital: boolean; readonly unit: string | null; readonly edges: number }[];
+  /** Those this version reads, under the names shown, and the `whole` ones where those are longer. */
+  readonly channels: readonly { readonly name: string; readonly shown: string; readonly whole?: string; readonly digital: boolean; readonly unit: string | null; readonly edges: number }[];
   readonly decoders: readonly LaidDecoder[];
   /** The notes of each kind, and the channels they name. */
   readonly noted: readonly { readonly kind: string; readonly count: number; readonly channels: readonly string[] }[];
@@ -95,8 +95,8 @@ export interface Setup {
   rows(at: PersistenceAnchor): readonly string[];
   /** That view, with what is usual of what it is taken at. */
   alone(holds: Holds, at: PersistenceAnchor, usual: Usual): DeclaredPersistence | null;
-  /** "every rise of SCL", and "SCL rises" for `n` of them. */
-  every(at: PersistenceAnchor): string;
+  /** "every rise of SCL", or by the wire's `whole` name, and "SCL rises" for `n` of them. */
+  every(at: PersistenceAnchor, whole?: boolean): string;
   many(at: PersistenceAnchor, n: number): string;
   /** What is usual of `spans`, the first occurrences' starts and lengths. */
   usual(spans: readonly Ticks[], length: number): Usual;

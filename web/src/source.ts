@@ -9,7 +9,7 @@
 // back from the axis, but for a channel that states them (`sourceTicks`).
 
 import type { Insisting } from "./insist.ts";
-import type { PairsAsk, PairsReading } from "./pairs.ts";
+import type { PairsAsk, PairsReading, TotalsAsk, TotalsReading } from "./pairs.ts";
 import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "./render/lengths.ts";
 import { cyclesOf, type Cycles, type CyclesAsk, type GapEnd, type SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
@@ -174,8 +174,10 @@ export interface AnalogChannel {
    * whose step changes with its range. */
   readonly significant?: number;
   /** What a readout's line calls its `SpanStatistics`, in the line's order, and the integral's unit;
-   * absent where its source gives none. */
-  readonly statistics?: { readonly names: readonly string[]; readonly unit: string };
+   * the figures a list has a choice of beside its rows, the first what the channel reads as a row
+   * starts and the last its total; and what the most and the least of that are called, such as "most
+   * charge". Absent where its source gives none. */
+  readonly statistics?: { readonly names: readonly string[]; readonly unit: string; readonly figures: readonly string[]; readonly orders: readonly [string, string] };
   /** A derived channel: computed by `op` from its `operands`' values, named in order (FORMAT.md,
    * "Derived channels"). The file stores none of its samples, and it sits where they do. */
   readonly derived?: { readonly op: string; readonly operands: readonly string[] };
@@ -213,6 +215,10 @@ export interface Sourced {
 }
 
 export type Channel = (DigitalChannel | AnalogChannel | UnavailableChannel) & Shaped & Sourced;
+
+/** The places in `channels` of those worked out from others: what can't be read has no source then. */
+export const workedOut = (channels: readonly Channel[]): number[] =>
+  channels.flatMap((c, i) => ((c.kind === "analog" && c.derived) || (c.kind === "unavailable" && c.source === undefined) ? [i] : []));
 
 /** A channel's mapping to the axis. */
 export function mapOf(c: { readonly map?: Mapping }): Mapping {
@@ -813,6 +819,9 @@ export interface RecordingInfo {
   /** The capture covers ticks [0, length). */
   readonly length: number;
   readonly channels: readonly Channel[];
+  /** The name each channel shows under where nobody gave it one: without the scopes of a simulator that
+   * all share. Absent: its own. */
+  readonly shown?: readonly string[];
   /** The recording's download size in bytes, where the source knows it. */
   readonly bytes?: number;
   /** What a .tickwave header states: its content id, where its channels came from, and free
@@ -956,6 +965,13 @@ export interface Swings {
   readonly across: number;
 }
 
+/** `spans`, two ticks each, each where `on` has it. */
+export function spansBy(spans: Float64Array, on: (start: number, end: number) => readonly [number, number, ...unknown[]]): Float64Array {
+  const placed = new Float64Array(spans.length);
+  for (let i = 0; i < spans.length; i += 2) [placed[i], placed[i + 1]] = on(spans[i], spans[i + 1]);
+  return placed;
+}
+
 /** `s` with each place in it where `on` has it. */
 export function placed(s: Swings, on: (tick: number) => number): Swings {
   if (!s.ways) return s;
@@ -999,6 +1015,15 @@ export interface Source {
    * none of them comes back to the caller. It reads at most `atMost` samples: a channel whose
    * overview keeps sums takes few however long the span, and any other takes them all. */
   statistics?(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics>;
+
+  /** One of an analog channel's figures, by its word in `statistics.figures`, over each of `spans`, two
+   * ticks each: of the first of them, as many as one turn takes, and one at the least. NaN where no
+   * sample counts, and infinite where it takes more than `atMost`. A source with `statistics` has it,
+   * and `totals`. */
+  figures?(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array>;
+
+  /** Starts on the last of them, the total, over many stretches. */
+  totals?(ask: TotalsAsk): Promise<TotalsReading>;
 
   /** How an analog channel goes between two levels over [start, end), as `tickwave measure
    * --between` counts it. It reads every sample there, or where they are more than `atMost`, none.

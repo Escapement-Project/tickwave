@@ -20,17 +20,18 @@ impl Capture {
 
     pub(super) fn share(&mut self, ctx: &Context, share: Share) {
         let name = |c: usize| self.channels[c].name.clone();
-        let (from, onto) = match share {
-            Share::Join { from, onto } => (from, Some(name(onto))),
-            Share::Split(channel) => (channel, None),
+        let (channel, onto, sharing) = match share {
+            Share::Join { from, onto } => {
+                let sharing = Sharing::Join {
+                    from: name(from),
+                    onto: name(onto),
+                };
+                (from, Some(self.shown_as(onto)), sharing)
+            }
+            Share::Split(channel) => (channel, None, Sharing::Split(name(channel))),
             _ => return,
         };
-        let said = undo::shared((from, &name(from)), onto.as_deref());
-        let from = name(from);
-        let sharing = match onto {
-            Some(onto) => Sharing::Join { from, onto },
-            None => Sharing::Split(from),
-        };
+        let said = undo::shared((channel, &self.shown_as(channel)), onto.as_deref());
         self.change_document(ctx, Change::Rows(sharing, said));
     }
 

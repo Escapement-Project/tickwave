@@ -7,6 +7,7 @@ mod decoder;
 mod decoding;
 mod editing;
 mod expected;
+mod figured;
 mod following;
 mod going;
 mod grounds;

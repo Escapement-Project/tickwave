@@ -229,8 +229,9 @@ fn setup() -> SetupStand {
 fn setup_became(was: &SetupStand, change: impl FnOnce(&mut SetupStand)) -> Option<Said> {
     let mut is = was.clone();
     change(&mut is);
+    let called = |c: usize| ["D0", "SDA"][c].to_owned();
     let on_axis = |c: usize, own: i64| own + if c == 0 { 100 } else { 0 };
-    setup_said(was, &is, on_axis)
+    setup_said(was, &is, (called, on_axis))
 }
 
 #[test]
@@ -268,7 +269,10 @@ fn a_recordings_clock_is_said_by_what_was_done_to_it() {
     };
     let (free, held) = (with(None), with(Some(clock(1_000_000, &[5]))));
     let stretched = with(Some(clock(1_000_001, &[5, 9])));
-    let says = |was: &SetupStand, is: &SetupStand| setup_said(was, is, |_, own| own).unwrap().says;
+    let says = |was: &SetupStand, is: &SetupStand| {
+        let said = setup_said(was, is, (|_| String::new(), |_, own| own));
+        said.unwrap().says
+    };
     assert_eq!(says(&free, &held), "recording held");
     assert_eq!(says(&held, &stretched), "recording stretched");
     assert_eq!(says(&stretched, &free), "recording let go");
@@ -290,6 +294,8 @@ fn a_trim_says_what_is_gone_and_shows_the_cut_where_the_channel_lies() {
     // Giving some back takes nothing away.
     let more = trimmed(Some(10..90), 5..90);
     assert_eq!(cut(&more), (None, Some(Sight::Channel(0))));
+    let other = setup_became(&setup(), |s| s.rows[1].keep = Some(10..90)).unwrap();
+    assert_eq!(other.away.as_deref(), Some("Trimmed: SDA"));
     let both = setup_became(&setup(), |s| {
         s.rows.iter_mut().for_each(|r| r.keep = Some(10..90));
     });

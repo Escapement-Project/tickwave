@@ -302,7 +302,7 @@ test("a trim typed and left with Tab says so and lets the focus go on, and a not
   await openTimes(page, "libsigrok.D1");
   await page.getByLabel("Keep libsigrok.D1 from", { exact: true }).fill("3 us");
   await page.keyboard.press("Tab");
-  await expect(said(view)).toHaveText("Trimmed: libsigrok.D1Undo");
+  await expect(said(view)).toHaveText("Trimmed: D1Undo");
   await expect(page.getByLabel("Keep libsigrok.D1 to", { exact: true })).toBeFocused();
   view = await open(page);
   await takeOut(view);

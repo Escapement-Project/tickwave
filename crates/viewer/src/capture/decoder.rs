@@ -24,7 +24,7 @@ impl Capture {
         let Some(row) = self.decoder_row(id) else {
             return;
         };
-        heading(ui, &row.name);
+        heading(ui, &row.name, &row.name);
         for entry in row.entries().concat() {
             if let Some(way) = of_a_row(ui, &entry) {
                 self.do_to_decoder(id, way);

@@ -99,6 +99,14 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       return (await recording(m.key)).pulseNear(m.channel, m.ask);
     case "statistics":
       return (await recording(m.key)).statistics(m.channel, m.start, m.end, m.atMost, signal);
+    case "figures":
+      return (await recording(m.key)).figures(m.channel, m.figure, m.spans, m.atMost, signal);
+    case "totals":
+      return (await recording(m.key)).totals(m.ask);
+    case "totalsOn":
+      return (await recording(m.key)).totalsOn(m.totals, signal);
+    case "totalsClose":
+      return (await recording(m.key)).totalsClose(m.totals);
     case "swings":
       return (await recording(m.key)).swings(m.channel, m.levels, m.start, m.end, m.atMost, signal);
     case "level":
@@ -121,6 +129,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "includes":
       if (m.url) return handJson(await fetchText(m.url, signal), unescaped(new URL(m.url).pathname)).include;
       return handJson(m.hand ?? "", m.where).include;
+    case "shownNames":
+      return (await loadModule())().shownNames(m.names, Uint32Array.from(m.workedOut));
     case "tail":
       return (await recording(m.key)).tail();
     case "read":

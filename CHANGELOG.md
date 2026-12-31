@@ -7,6 +7,15 @@
 - **A new note waits for its place.** Press Note with nothing selected and no cursor on the plot, and write
   it. Then click the plot where it happens. For a stretch, click again where it ends, or drag along the
   time axis.
+- **A simulator's wires go by short names.** A channel shows without the scopes that all of the recording's
+  channels are in, so `testbench.board.i2c.scl` reads `i2c.scl`. The whole path is over the name when you
+  point at it, and in the channel's sheet. It's what you copy, and what a recording keeps. You can find a
+  wire by either.
+- A long path chosen in a form is cut at its start, so you can tell which wire it is.
+- **What each row took of a current.** Over the figures beside a list, choose the least, the most or the
+  mean over each row's own time, or its charge. For a power that's its energy, and for anything else its
+  integral. A charge, an energy or an integral also has its sum over all the rows, and the time between two
+  wires can be sorted by it. What you copy or save has the figure as a column.
 
 ### On the web
 
@@ -14,6 +23,8 @@
 
 ### The native viewer
 
+- **Names, notes and lists are in the text font,** as on the page. Times, levels, counts and addresses keep
+  the font whose digits are all as wide.
 - A click or a zoom in the first moment of a recording lands where you made it.
 - A double click on an example or a recent recording opens it, and doesn't leave a cursor on it.
 - Close the window right after you remove or move a note, and it asks before the change is lost.
@@ -42,10 +53,15 @@
 ### The Rust crates
 
 - **`egui`.** A note can begin with no place, so `Written::start` and `WrittenNote::annotation` are options.
-  `FormAsk` has `Unplace`, which asks you to take your cursors away.
+  `FormAsk` has `Unplace`, which asks you to take your cursors away. `Palette::from(&Face)` gives the face's
+  text font for `labels`, so your rows' names take another width, and a line of notes is 18 px high.
+  A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
+  for words of your own, and `ChannelRow::of` takes them.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them.
+- **`look`.** `names` says what the channels of a recording show under.
+- **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
 
 ## v0.4.0
 

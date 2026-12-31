@@ -15,6 +15,7 @@ import type { Expected } from "../web/src/decode/protocol.ts";
 import { join, split } from "../web/src/one-row.ts";
 import { expectedAs } from "../web/src/expected.ts";
 import { fileNameOf } from "../web/src/names.ts";
+import { Names } from "../web/src/render/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
@@ -551,13 +552,15 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
    * tables. Where it can't take that, the page says why. */
   async function share(from: string, onto: string | null, made: Made): Promise<void> {
     if (!(await read())) return;
+    const names = new Names(info);
+    const shown = (name: string) => names.of(name).shown;
     const refused = await attempt(() => {
       const units = new Map(info.channels.flatMap((c) => (c.kind === "analog" && c.unit !== "" ? [[c.name, c.unit]] : [])));
       const rows = { overlays, unit: (c: string) => units.get(c) ?? null };
       const made = onto === null ? [split(rows, from)] : join(rows, from, onto);
       const all = made.flatMap((e) => (e ? [{ op: "overlay", ...e } as const] : []));
       return all.length > 0 ? all : null;
-    }, (was, is) => made(was, is, shared(from, onto)));
+    }, (was, is) => made(was, is, shared(shown(from), onto === null ? null : shown(onto))));
     if (refused) tell.refused(`Which channels share a row can't go into the sidecar: ${refused.why.join("; ")}`);
   }
 

@@ -187,14 +187,13 @@ function trimmedAt(was: Take, is: Take): number | null {
 
 /** What a capture's setup went through, `movedBy` how far a channel lies from its own ticks; null where
  * it is as it was. */
-export function setupSaid(was: SetupStand, is: SetupStand, movedBy: (key: string) => number): Said | null {
+export function setupSaid(was: SetupStand, is: SetupStand, { channel, movedBy }: { channel(key: string): string; movedBy(key: string): number }): Said | null {
   const pairs = is.rows.flatMap((now) => {
     const before = was.rows.find((r) => r.key === now.key);
     return before ? [[before, now] as const] : [];
   });
   const other = (of: (r: Take) => unknown) => pairs.filter(([a, b]) => !alike(of(a), of(b)));
   const at = (key: string): Sight => ({ channel: key });
-  const called = (r: Take) => r.name.trim() || r.key;
   const names = other((r) => r.name);
   if (names.length > 0) return said("channel renamed", [], at(names[0][1].key));
   const units = other((r) => r.unit);
@@ -205,7 +204,7 @@ export function setupSaid(was: SetupStand, is: SetupStand, movedBy: (key: string
     const end = trimmedAt(before, now);
     const place = end === null ? at(now.key) : { channel: now.key, stretch: [end + movedBy(now.key), end + movedBy(now.key)] as const };
     if (trims.length > 1) return said("channels trimmed", end === null ? [] : [String(trims.length)], place);
-    return said("channel trimmed", end === null ? [] : [called(now)], place);
+    return said("channel trimmed", end === null ? [] : [channel(now.key)], place);
   }
   const offsets = other((r) => r.shape?.offset ?? 0);
   if (offsets.length > 0) return said("channel moved", [], at(offsets[0][1].key));

@@ -27,7 +27,7 @@ use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
-use escapement_tickwave_egui::{Clock, Palette, ShapeChange, ShapeState, Shown};
+use escapement_tickwave_egui::{Clock, Names, Palette, ShapeChange, ShapeState, Shown};
 use escapement_tickwave_format::annotations::Analysis;
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::derive::{self, Derive};
@@ -187,6 +187,8 @@ pub struct Shaping {
     stem: String,
     /// How many edges each digital channel has, by channel, where the recording says.
     pub edges: Vec<Option<u64>>,
+    /// The recording's own names, whole and as they are shown.
+    pub names: Names,
     of: Of,
     /// A merge's head rows, one a recording.
     heads: Vec<Head>,
@@ -549,6 +551,7 @@ impl Shaping {
             save_as: stem.clone(),
             stem,
             edges: Vec::new(),
+            names: Names::default(),
             of,
             heads: Vec::new(),
             last: None,
@@ -963,6 +966,27 @@ impl Shaping {
             .collect()
     }
 
+    /// `row`'s own name as it is drawn: whole where another goes by the short one.
+    fn shown_own<'a>(&'a self, row: &'a Row) -> &'a str {
+        let own = self.names.of(row.channel);
+        let another = |short: &str| {
+            let mut others = self.rows.iter().filter(|r| r.channel != row.channel);
+            others.any(|r| r.called() == short)
+        };
+        match own.whole == row.own && own.is_short() && !another(own.shown) {
+            true => own.shown,
+            false => &row.own,
+        }
+    }
+
+    /// What `row` is called as it is drawn: the name typed, else its own.
+    fn shown<'a>(&'a self, row: &'a Row) -> &'a str {
+        match row.name.trim() {
+            "" if row.own == row.source => self.shown_own(row),
+            _ => row.called(),
+        }
+    }
+
     /// The rows' channels, in the list's order.
     pub fn order(&self) -> Vec<usize> {
         self.rows.iter().map(|r| r.channel).collect()
@@ -1136,7 +1160,12 @@ impl Shaping {
         let read = row.times.each_ref().map(|t| ticks_of(t, self.timebase));
         row.unreadable = read.map(|t| t == Err(Unreadable));
         let [Ok(offset), Ok(from), Ok(to)] = read else {
-            self.problem = Some(bad_time(&row.source));
+            let row = &self.rows[r];
+            let name = match row.own == row.source {
+                true => self.shown_own(row),
+                false => &row.source,
+            };
+            self.problem = Some(bad_time(name));
             return false;
         };
         self.problem = None;
@@ -1307,7 +1336,7 @@ impl Shaping {
         let user = (self.rows.iter())
             .find(|u| (u.derived.as_ref()).is_some_and(|d| d.operands().contains(&source)));
         if let Some(user) = user {
-            let (user, its) = (self.named(&user.source), self.named(&source));
+            let (user, its) = (self.shown(user), self.shown(&self.rows[r]));
             self.problem = Some(format!("{user} is worked out from {its}: remove it first."));
             return None;
         }

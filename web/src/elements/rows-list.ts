@@ -222,7 +222,7 @@ export class RowsList {
     const from = (): Listing => ({
       channels: plot.rowChannels(),
       info,
-      shown: (c) => plot.shownName(info.channels[c]),
+      called: (c) => plot.names.of(info.channels[c].name),
       groups: plot.groups,
       analyses: this.#host.analyses(),
       order: this.#moving?.order ?? this.#order,
@@ -511,7 +511,7 @@ export class RowsList {
     const { box, grip, out, fold, button, name, reading, line } = cell;
     const { row } = line;
     if (out && row.kind === "lengths") {
-      const of = this.#host.plot.shownName(this.#host.info()!.channels[row.of]);
+      const of = this.#host.plot.wholeName(this.#host.info()!.channels[row.of]);
       out.style.left = byFinger() ? "0" : `${nameX(line, list.names) - 20}px`;
       out.setAttribute("aria-label", `Take away the row of how long ${of}'s pulses last`);
     }
@@ -521,6 +521,7 @@ export class RowsList {
       grip?.setAttribute("part", row.kind === "decoder" ? "button row-grip track-grip" : "button row-grip");
     }
     const own = row.kind === "channel" || row.kind === "wire";
+    const { name: called = line.name, beside = line.beside } = line.whole ?? {};
     const given = own ? (this.#host.capture()?.row(row.channel) ?? null) : null;
     if (given) {
       if (given.parentNode !== box) box.append(given);
@@ -533,7 +534,7 @@ export class RowsList {
       grip.hidden = !first || (own && this.#host.shaping());
       if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
       else grip.setAttribute("aria-disabled", "true");
-      grip.setAttribute("aria-label", `Move ${line.name}`);
+      grip.setAttribute("aria-label", `Move ${called}`);
       grip.title = "Drag to move the row, or press ↑ or ↓";
     }
     const x = nameX(line, list.names);
@@ -556,9 +557,9 @@ export class RowsList {
     // cross what the row reads.
     const wide = names || list.band > 0 ? Math.min(end - x, this.#host.plot.lineWidth(line) + 8) : end - x;
     Object.assign(over.style, { left: `${x - 4}px`, width: `${Math.max(0, wide)}px` });
-    const whole = line.beside ? `${line.name}, ${line.beside}` : line.name;
+    const whole = beside ? `${called}, ${beside}` : called;
     if (!out) over.title = row.kind === "decoder" ? `${whole}${article ? "" : ": its ports and settings"}${this.#recorded(row.analysis)}` : sets ? `${whole}: its scale and place` : whole;
-    if (names) button.setAttribute("aria-label", line.name);
+    if (names) button.setAttribute("aria-label", called);
     if (sets) button.setAttribute("aria-haspopup", "dialog");
     else button.removeAttribute("aria-haspopup");
     reading.style.right = `${width - readingEnd(line, list, width, this.#scaled(line))}px`;
@@ -781,7 +782,7 @@ export class RowsList {
   #tell(name: HTMLElement, channel: number): void {
     const { plot } = this.#host;
     const odd = plot.lengths.get(channel)?.dots?.odd ?? 0;
-    const says = `How long each pulse of ${plot.shownName(this.#host.info()!.channels[channel])} lasts${odd > 0 ? `, ${odd} here unlike the rest` : ""}`;
+    const says = `How long each pulse of ${plot.wholeName(this.#host.info()!.channels[channel])} lasts${odd > 0 ? `, ${odd} here unlike the rest` : ""}`;
     if (name.ariaLabel === says) return;
     name.removeAttribute("aria-hidden");
     Object.assign(name, { role: "img", ariaLabel: says, title: says });

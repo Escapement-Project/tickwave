@@ -31,6 +31,12 @@ This is a debug probe connecting to a chip:
   each decoder found, and how many notes. [Press one](#the-lists) and its list opens over it. Press
   it again and the list shuts.
 
+If your capture comes from a simulator, each wire is named by its whole path, and most of that says the
+same for all of them. tickwave leaves out the scopes that every channel is in, so
+`testbench.board.i2c.scl` can be just `i2c.scl`. The whole path is over the name when you point at it.
+You can find a wire by either. What you copy has the whole one, and so does a recording you save, but a
+[picture](#saving-a-picture) has the names as you see them. A name you typed stays as you typed it.
+
 On the Open page, the corner has the recording's name as well. Press it to see how long the
 recording is, what it was converted from and how finely it tells time apart, and for everything else
 you can do with it: open another, save a picture, print it, see the keys, or change [how the page
@@ -227,9 +233,6 @@ To see how long a chip takes to answer, or how long a data line is steady before
 put cursor A on one edge and B on the other. Press Every pair between their flags, and a list opens
 with every such pair in the recording.
 
-If your capture comes from a simulator, the list leaves out the scopes that all its wires share, so
-`top.i2c.scl` can be just `scl` there.
-
 You don't need the cursors for it. "Time between two wires" at the foot opens the same list on the row
 you pressed last. It starts with the time from one rise to the next, which for a clock is its periods.
 
@@ -250,6 +253,10 @@ thousands, so the odd one out is easy to spot.
   which must not be too short, press "3 under". Press it again to list them all. To take the limit
   away, drag it off the right end, or empty it.
 - **Put the longest first.** The list is in order of time. The mark beside Copy sorts it by length.
+- **Add up what each took.** To see what a chip draws each time it wakes, choose the current as the
+  channel beside the pairs, and charge where it says "as it starts". Each pair has its charge, and
+  beside their number stands what they come to together. With a limit pressed, that's of those pairs
+  alone. The mark beside Copy then also puts the most or the least charge first.
 - **Take them with you.** Copy and Download give the pairs listed as a table, with the units in its
   heads.
 
@@ -258,8 +265,9 @@ between. A request that nobody answers before the next request is in no pair, an
 second answer. A line under the figures counts those, and the edges whose partner may be lost in a
 gap. Press one of them, and the list has only those edges.
 
-In a long capture, the list has the first 10,000 pairs, or the 1,000 longest or shortest, and says so.
-The bars, the figures and the limit count all of them.
+In a long capture, the list has the first 10,000 pairs, the 1,000 longest or shortest, or the 10,000
+with the most or the least charge, and says so. The bars, the figures, the limit and the charge beside
+the count are of every pair.
 
 Press Every pair again to close the list. If you're merging captures, save the merge first.
 
@@ -384,6 +392,15 @@ an entry, and its list opens at the time you're looking at:
 Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
 and the one before from anywhere in the view. Each row has a small trace of what one channel did
 just then, and what that channel read as the row's item starts. Choose the channel in the list's head.
+
+If that channel is analog, "as it starts" over the figures is a dropdown too. Choose the least, the
+most or the mean over each row's own time, or the charge of a current, the energy of a power or the
+integral of anything else. That shows you the current during each I2C transfer, say, or the least supply
+voltage during each error. What you choose stays as you go from list to list, and Copy and Download give
+it as a column.
+
+The last three also have their sum over all the rows, beside their number. Rows that overlap each count
+in full. A list of so many items that only the ones in sight are decoded has no sum.
 
 **This window** keeps the list to what you see in the plot, and it follows as you move. A decoder's
 list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.

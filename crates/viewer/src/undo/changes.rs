@@ -333,12 +333,12 @@ pub fn laid_said(
     (another || new).then(|| VIEW_CHANGED.said())
 }
 
-/// What a capture's setup went through; None where it is as it was. `on_axis` places a tick of a
-/// channel's own on the axis.
+/// What a capture's setup went through; None where it is as it was. `called` is what a channel shows
+/// as, and `on_axis` places a tick of its own on the axis.
 pub fn setup_said(
     was: &SetupStand,
     is: &SetupStand,
-    on_axis: impl Fn(usize, i64) -> i64,
+    (called, on_axis): (impl Fn(usize) -> String, impl Fn(usize, i64) -> i64),
 ) -> Option<Said> {
     let pairs: Vec<(&RowStand, &RowStand)> = (is.rows.iter())
         .filter_map(|now| Some((was.rows.iter().find(|r| r.channel == now.channel)?, now)))
@@ -366,7 +366,7 @@ pub fn setup_said(
         let names = if count > 1 {
             count.to_string()
         } else {
-            now.called().to_owned()
+            called(now.channel)
         };
         let end = on_axis(now.channel, end);
         return Some(what.to(&[&names]).at(Sight::Tick(now.channel, end)));

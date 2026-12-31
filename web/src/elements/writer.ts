@@ -4,6 +4,7 @@
 import type { Annotation, PendingAlias, Resolved } from "../annotations.ts";
 import { kindsIn } from "../annotations.ts";
 import type { Expected, Selected } from "../decode/protocol.ts";
+import type { Name } from "../render/names.ts";
 import type { Look, Role } from "../roles.ts";
 import type { Loaded } from "./base.ts";
 import { NoteForm, type Named, type Written } from "./note-form.ts";
@@ -30,7 +31,7 @@ export interface WriterHost {
   wiresOf(k: number): readonly string[];
   shelf(): Shelf;
   time(tick: number): string;
-  shownName(channel: string): string;
+  nameOf(channel: string): Name;
   look(role: string | Role): { readonly look: Look; readonly line: number } | null;
   marks(): Marks;
   setMarks(m: Marks): void;
@@ -300,7 +301,7 @@ export class Writer implements NoteWriting {
     this.#form = new NoteForm(
       {
         time: (t) => this.#host.time(t),
-        channels: () => l.info.channels.map((c) => ({ name: c.name, says: this.#host.shownName(c.name), digital: c.kind === "digital" })),
+        channels: () => l.info.channels.map((c) => ({ name: c.name, says: this.#host.nameOf(c.name), digital: c.kind === "digital" })),
         roles: () => l.annotations.declared.roles,
         look: (role) => this.#host.look(role),
         kinds: () => kindsIn(notes?.list ?? []),

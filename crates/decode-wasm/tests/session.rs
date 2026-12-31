@@ -4784,10 +4784,11 @@ fn all_rows_of_a_long_list_are_read_for_a_file() {
     let mut s = with_room(400);
     lists(&mut s, &ask);
     s.read_all();
-    let (mut text, mut rows, mut takes) = (String::new(), 0, 0);
+    let (mut text, mut rows, mut takes, mut lie) = (String::new(), 0, 0, vec![]);
     loop {
         let some = s.take_all();
         text += some["text"].as_str().expect("being read");
+        lie.extend(some["spans"].as_array().unwrap().iter().map(|t| t.as_f64()));
         rows += some["rows"].as_u64().unwrap();
         takes += usize::from(some["rows"] != 0);
         if some["share"] == 1.0 {
@@ -4802,6 +4803,8 @@ fn all_rows_of_a_long_list_are_read_for_a_file() {
     let line = |r: &Value| r["tabbed"].as_str().unwrap().to_owned() + "\n";
     assert_eq!(text, every.iter().map(line).collect::<String>());
     assert_eq!(rows, every.len() as u64);
+    let ends = |r: &Value| ["start", "frameEnd"].map(|end| r[end].as_f64());
+    assert_eq!(lie, every.iter().flat_map(ends).collect::<Vec<_>>());
     assert!(takes > 3, "{takes} pieces");
     assert_eq!(s.take_all(), Value::Null);
     s.read_all();
@@ -5263,7 +5266,7 @@ fn a_find_over_every_analysis_narrows_to_its_groups() {
         errors_of(&faulted(600, &[100, 400]), &twice(), BindWith::default());
     errors_over(&mut s, &held, &served.bytes);
     let first = error_rows(&s)[0].1["anchor"].as_i64().unwrap();
-    assert!(s.find(None, None, "fault to", vec![0, first + 1]));
+    assert!(s.find(None, None, "fault to", vec![(0, 0), (first + 1, first + 1)]));
     find_over(&mut s, &held, &served.bytes);
     let page = |which, group: &Value| {
         let narrowed = serde_json::from_value(json!({ "group": group })).unwrap();
@@ -5318,8 +5321,7 @@ fn spans(page: &Value) -> Vec<f64> {
     rows.iter().map(start).chain(rows.iter().map(end)).collect()
 }
 
-/// A search says where its rows start and end, those of a group alone where it's narrowed to one. A
-/// note ends where it starts.
+/// A search says where its rows start and end, those of a group alone where it's narrowed to one.
 #[test]
 fn a_search_says_where_its_rows_start_and_end() {
     let (served, held, mut s) =
@@ -5333,7 +5335,7 @@ fn a_search_says_where_its_rows_start_and_end() {
     assert!(every[0] < every[every.len() / 2], "it ends after its start");
 
     let note = every[0] as i64 - 10;
-    assert!(s.find(None, None, "fault to", vec![note]));
+    assert!(s.find(None, None, "fault to", vec![(note, note + 5)]));
     find_over(&mut s, &held, &served.bytes);
     let found = s.found(Find, Narrowed::default(), 0..100, None);
     let groups = found["groups"].as_array().unwrap();
@@ -5345,7 +5347,7 @@ fn a_search_says_where_its_rows_start_and_end() {
         let page = s.found(Find, group, 0..100, None);
         assert!(page["total"].as_u64() < found["total"].as_u64());
         if page["rows"][0]["note"] == 0 {
-            assert_eq!(lie, [note as f64, note as f64]);
+            assert_eq!(lie, [note as f64, note as f64 + 5.0]);
             notes += 1;
         } else {
             assert_eq!(lie, spans(&page));

@@ -446,7 +446,7 @@ fn items<'s>(
             });
             let of = lines.len();
             let lines = &lines[part];
-            (Rows::Lines { lane, lines }, of)
+            (Rows::Lines { lane, lines, store }, of)
         }
         None => {
             let shown = index.shown(&narrow.hidden, narrow.marked);
@@ -571,7 +571,7 @@ fn part<'s>(
         Some(kind) => {
             let lines = a.index.lines(kind);
             let lines = &lines[part.start.min(lines.len())..part.end.min(lines.len())];
-            Rows::Lines { lane, lines }
+            Rows::Lines { lane, lines, store }
         }
         None => {
             let shown = a.index.shown(hidden, narrow.marked).part(part);
@@ -671,7 +671,8 @@ fn found<'s>(
         let at = typed_time(&find.typed, scene.timebase, scene.length);
         rows.extend(at.map(Found::Time));
         rows.extend(cited(find, scene));
-        let named = |c: &usize| sought.query.matches(scene.channel(*c));
+        // Which finds it by the short name that shows as well, the end of the whole one.
+        let named = |c: &usize| sought.query.matches(scene.whole(*c));
         let channels = (0..scene.facts.channels.len()).filter(named);
         rows.extend(channels.map(Found::Channel));
     }

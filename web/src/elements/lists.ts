@@ -5,11 +5,13 @@ import { noteText, type Annotation } from "../annotations.ts";
 import { typed } from "../decode/client.ts";
 import type { AnalysisInfo, FoundPage, FoundRow, GroupKey, ItemAt, Listed, ListNear, ListRow, Selected, TextPage, TraceStretch } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
+import type { Name } from "../render/names.ts";
 import { sameKey } from "../render/decoded.ts";
 import { stretchOf } from "../render/small.ts";
 import { lowerBound } from "../search.ts";
-import { el } from "./dom.ts";
+import { el, named } from "./dom.ts";
 import { decoderIcon, type IconName } from "./icons.ts";
+import type { Figured } from "./figured.ts";
 import type { ItemOf } from "./item-menu.ts";
 import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { COLUMNS, Long } from "./long.ts";
@@ -30,8 +32,8 @@ export interface ListsHost {
   /** The annotations read, and a read of the rest where only a part of them is. */
   notes(): readonly Annotation[];
   readNotes(): Promise<void>;
-  /** The recording's channels, by the names they show under. */
-  channels(): readonly string[];
+  /** What the recording's channels are called. */
+  channels(): readonly Name[];
   selected(): Selected | null;
   /** The note shown, by its id. */
   noted(): string | null;
@@ -141,6 +143,12 @@ export abstract class Lists implements ListSource {
     const all = this.host.decode()?.analyses?.analyses ?? [];
     return firstWire(all, all.find((a) => a.inputs.length > 0));
   }
+  summed(rows: () => Float64Array | null): ReturnType<ListSource["summed"]> {
+    if (this.long) return null;
+    const over = this.done === null ? rows() : null;
+    return over === null ? undefined : over.length > 0 ? over : null;
+  }
+  totalled(_of: Figured | null): void {}
   get stand(): HTMLElement | null {
     return null;
   }
@@ -474,7 +482,7 @@ export class FindList extends Search {
     const { host } = this;
     const [a, b] = host.window();
     const first = host.decode()?.foot?.find((f) => f.opens === "decoder" && !f.text);
-    const tries = [first ? "0x" : null, host.channels()[0] ?? null, host.time(Math.round((a + b) / 2))].filter((t) => t !== null);
+    const tries = [first ? "0x" : null, host.channels()[0]?.shown ?? null, host.time(Math.round((a + b) / 2))].filter((t) => t !== null);
     const says = tries.join("\n");
     if (this.#tries.dataset.says === says) return;
     this.#tries.dataset.says = says;
@@ -518,19 +526,20 @@ export class FindList extends Search {
     await host.readNotes();
     const [notes, channels] = [[...host.notes()].sort((a, b) => a.start - b.start), host.channels()];
     const words = notes.map((n) => [noteText(n), n.text ?? "", n.id].join("\n"));
-    const got = await typed(text, [...words, ...channels], host.timebase(), host.length());
+    // Which finds a channel by its short name as well, the end of the whole one.
+    const got = await typed(text, [...words, ...channels.map((c) => c.whole)], host.timebase(), host.length());
     if (seq !== this.#seq) return;
     this.#asked = text;
     this.#notes = got.matched.filter((k) => k < notes.length).map((k) => notes[k]);
     this.#fixed = [
-      ...(got.time === null ? [] : [this.#row("clock", host.time(got.time), "go to this time", got.time, () => host.goToTime(got.time!))]),
+      ...(got.time === null ? [] : [this.#row("clock", host.time(got.time), named("go to this time"), got.time, () => host.goToTime(got.time!))]),
       ...got.matched.filter((k) => k >= notes.length).map((k) => this.#row("wave", "", channels[k - notes.length], 0, () => host.goToChannel(k - notes.length))),
     ];
-    await d?.find(text, this.#notes.map((n) => n.start));
+    await d?.find(text, this.#notes.flatMap((n) => [n.start, n.end ?? n.start]));
   }
 
-  #row(mark: IconName, time: string, words: string, start: number, pick: () => void): Row {
-    return { icon: mark, time, kind: null, words, marked: false, said: `${time} ${words}`.trim(), start, end: start, pick };
+  #row(mark: IconName, time: string, { shown, whole }: Name, start: number, pick: () => void): Row {
+    return { icon: mark, time, kind: null, words: shown, whole, marked: false, said: `${time} ${whole}`.trim(), start, end: start, pick };
   }
 
   override rows(from: number, to: number): ReturnType<ListSource["rows"]> {

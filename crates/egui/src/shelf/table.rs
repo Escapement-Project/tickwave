@@ -27,14 +27,14 @@ use escapement_tickwave_view::readouts::{format_interval, format_rate};
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
 
 use self::ask::{Ask, Given, Of, Part, Whole};
-pub(super) use self::cells::is_wire;
 use self::cells::{
     Cell, PULSE_HEADS, Read, Totals, analog_heads, cells, counted, digital_heads, note,
     widest_analog, widest_wire,
 };
+pub(super) use self::cells::{NONE, WAITS, is_wire, shown, shown_total, widest_total};
 use self::columns::{Columns, Holds};
-pub(super) use self::copy::plain_ms;
 use self::copy::{Ends, Row};
+pub(super) use self::copy::{plain_ms, with_column};
 pub(super) use self::go::{around, light};
 use self::read::{Cursors, stretch};
 use super::act::Act;
@@ -728,7 +728,7 @@ impl Table {
             let notes = [Some(line.note.clone()), clock];
             let notes = notes.into_iter().flatten().filter(|s| !s.is_empty());
             Some(Row {
-                name: on.scene.channel(line.channel),
+                name: on.scene.whole(line.channel),
                 channel: on.info(line),
                 cells: &line.cells,
                 note: notes.collect::<Vec<_>>().join("; "),
@@ -745,7 +745,7 @@ impl Table {
         });
         let timed: Vec<_> = timed.collect();
         let swings = timed.iter().map(|(line, cells, note)| Row {
-            name: on.scene.channel(line.channel),
+            name: on.scene.whole(line.channel),
             channel: on.info(line),
             cells,
             note: note.clone(),

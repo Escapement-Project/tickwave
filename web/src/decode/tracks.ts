@@ -678,7 +678,8 @@ export class ViewDecode {
   }
 
   /** Finds what `typed` spells among every analysis's items, in place of the last find, its rows
-   * holding the notes that start at `notes`: whether it looks for anything; false before the bind. */
+   * holding `notes`, by where each starts and ends: whether it looks for anything; false before the
+   * bind. */
   find(typed: string, notes: readonly number[]): Promise<boolean> {
     return this.#decoding ? this.#decoding.find(typed, notes.map(Math.floor)) : Promise.resolve(false);
   }

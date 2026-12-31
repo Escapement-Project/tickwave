@@ -15,13 +15,13 @@ use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::scale::Rounded;
 
 use super::act::Act;
+use super::figured::{Figures, Of};
 use super::icons::{self, Mark};
-use super::list::{self, Boxed, Columns, ROW, View};
-use super::long::Long;
-use super::rows::Key as RowKey;
+use super::list::{self, Beside, Boxed, Columns, ROW, View};
+use super::rows::{Key as RowKey, Rows};
 use super::source::{self, Body, kind};
 use super::trace::{self, Traces};
-use super::whole::{To, Whole};
+use super::whole::{To, Whole, buttons, puts};
 use super::{
     BOTH, Did, Export, Finding, List, Marks, MarksOf, Narrow, Over, SIDE, Scene, ShelfState,
     Stands, Writes, foot, placed, text, within,
@@ -30,7 +30,7 @@ use crate::controls::{end, joined, menu_item, signed, signed_width};
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS, Press};
 use crate::modal::button_height;
-use crate::palette::in_line;
+use crate::palette::{Palette, in_line};
 use crate::pick::{self, Choice, Pick};
 
 /// The room over and under the head's controls.
@@ -80,6 +80,7 @@ pub(super) fn list(
     state.away = view.reel.away();
     state.writes_whole(ui.ctx(), scene);
     let mut traces = std::mem::take(&mut state.traces);
+    let mut figures = std::mem::take(&mut state.figures);
     let mut find = std::mem::take(&mut state.find);
     let focus = std::mem::take(&mut find.focus);
     // The find's Enter goes into its list; N and P go on from what is selected.
@@ -90,6 +91,7 @@ pub(super) fn list(
     let lane = analysis(open, scene);
     let channel = state.channel.or_else(|| trace::first(scene, lane));
     traces.begin(channel, (body.rows.as_ref(), body.stretch), scene);
+    figures.begin(channel, scene.facts);
     let head = Head {
         state,
         scene,
@@ -120,20 +122,9 @@ pub(super) fn list(
     if draws {
         let ui = &mut within(ui, at, "list");
         view.waits(ui);
-        head.controls(ui, (&mut typed, &mut focused, focus), did);
-        let as_text = lane.zip(head.narrow().filter(|n| n.as_text).and_then(|n| n.lines));
-        let rows = boxed.as_ref().filter(|_| as_text.is_none());
-        head.under(ui, rows.map(|b| b.columns), &traces, did);
-        let from = ui.cursor().top() - at.top();
-        let rows = match (&boxed, as_text) {
-            (Some(b), Some((lane, _))) => text::show(ui, b, lane, &mut view, scene, did),
-            (Some(b), None) => b.show(ui, &mut view, scene, std::slice::from_mut(&mut traces), did),
-            _ => 0.0,
-        };
-        if let Some(says) = body.says.as_ref().filter(|_| body.shows() == 0) {
-            in_place(ui, scene, says);
-        }
-        needs = from + rows.max(body.coming as f32 * ROW).max(2.0 * ROW) + 2.0;
+        head.controls(ui, (&mut typed, &mut focused, focus), &figures, did);
+        let beside = (&mut traces, &mut figures);
+        needs = head.rows(ui, boxed.as_ref(), &mut view, beside, did);
     }
     if *open == List::Find {
         // At once as tall as it gets, or its field would move as the first rows come.
@@ -146,6 +137,7 @@ pub(super) fn list(
     }
     (find.typed, find.focused) = (typed, focused);
     (state.view, state.traces, state.find) = (view, traces, find);
+    state.figures = figures;
     (state.listed, state.left) = place.unwrap_or_default();
     state.marks = marks.unwrap_or_else(|| std::mem::take(&mut state.marks));
     needs
@@ -309,7 +301,13 @@ impl Head<'_> {
         }
     }
 
-    fn controls(&self, ui: &mut Ui, field: (&mut String, &mut bool, bool), did: &mut Did) {
+    fn controls(
+        &self,
+        ui: &mut Ui,
+        field: (&mut String, &mut bool, bool),
+        figures: &Figures,
+        did: &mut Did,
+    ) {
         let tall = button_height(ui);
         ui.add_space(PAD);
         let room = ui.available_rect_before_wrap().shrink2(vec2(SIDE, 0.0));
@@ -318,7 +316,7 @@ impl Head<'_> {
             ui.scope_builder(row, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     self.what(ui, field, did);
-                    self.ends(ui, false, did);
+                    self.ends(ui, false, figures, did);
                 });
             });
         } else {
@@ -327,7 +325,7 @@ impl Head<'_> {
                 .max_rect(row)
                 .layout(Layout::right_to_left(Align::Center));
             ui.scope_builder(left, |ui| {
-                self.ends(ui, true, did);
+                self.ends(ui, true, figures, did);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     self.what(ui, field, did);
                 });
@@ -383,7 +381,7 @@ impl Head<'_> {
     }
 
     /// What there is to do with the list, laid out from the right where `from_right`.
-    fn ends(&self, ui: &mut Ui, from_right: bool, did: &mut Did) {
+    fn ends(&self, ui: &mut Ui, from_right: bool, figures: &Figures, did: &mut Did) {
         let p = self.scene.p;
         let shut = |ui: &mut Ui, did: &mut Did| {
             if icons::button(ui, p, Mark::Shut, "Shut the list").clicked() {
@@ -391,7 +389,7 @@ impl Head<'_> {
             }
         };
         let rest = |ui: &mut Ui, did: &mut Did| {
-            self.output(ui, did);
+            self.output(ui, figures, did);
             if let (List::Decoder(id), Some(_)) = (self.open, self.lane) {
                 let set = ui.add(Button::new("Set up"));
                 if set.clicked() {
@@ -504,59 +502,98 @@ impl Head<'_> {
         }
     }
 
-    /// `output`, of a list that hasn't all its rows: it reads them first, until pressed again.
-    fn whole(&self, ui: &mut Ui, long: &Long, did: &mut Did) {
-        let p = self.scene.p;
-        let Some(narrow) = self.narrow() else { return };
-        let now = self.state.whole.as_ref().map(|w| w.to);
-        let save = (To::Save, Mark::Save, ["Save what it shows…", "Stop saving"]);
-        let copy = (To::Copy, Mark::Copy, ["Copy what it shows", "Stop copying"]);
-        for (to, mark, names) in [save, copy] {
-            if to == To::Save && !self.scene.exports {
-                continue;
-            }
-            let on = now == Some(to);
-            if icons::pressed(ui, p, mark, names[usize::from(on)], on).clicked() {
-                let of = (long, narrow, self.kinds);
-                let whole = (!on).then(|| Whole::new(to, of, self.filename(), self.scene));
-                did.acts.push(Act::Whole(whole.map(Box::new)));
-            }
+    /// Copies the rows, and where the host can, saves them: it reads what the list hasn't of them
+    /// first, until pressed again.
+    fn output(&self, ui: &mut Ui, figures: &Figures, did: &mut Did) {
+        let order = match self.scene.exports {
+            true => &[To::Save, To::Copy][..],
+            false => &[To::Copy],
+        };
+        let whole = self.state.whole.as_ref().map(|w| w.to);
+        let now = whole.or(figures.writes().map(|(to, _)| to));
+        let some = self.body.long.is_some() || self.body.len() > 0;
+        let pressed = ui.add_enabled_ui(some, |ui| buttons(ui, self.scene.p, order, now));
+        let Some(to) = pressed.inner else { return };
+        if now == Some(to) {
+            did.acts.push(Act::WriteNoMore);
+        } else if let Some((long, _)) = &self.body.long {
+            let Some(narrow) = self.narrow() else { return };
+            let of = (*long, narrow, self.kinds);
+            let whole = Whole::new(to, of, (self.filename(), figures.on()), self.scene);
+            did.acts.push(Act::Whole(Box::new(whole)));
+        } else if let Some((file, spans)) = self.written(figures) {
+            puts(ui, (to, file), spans, did);
         }
     }
 
-    /// Copies the rows, and where the host can, saves them.
-    fn output(&self, ui: &mut Ui, did: &mut Did) {
-        if let Some((long, _)) = &self.body.long {
-            return self.whole(ui, long, did);
-        }
-        let some = self.body.len() > 0;
-        let p = self.scene.p;
-        ui.add_enabled_ui(some, |ui| {
-            if self.scene.exports
-                && icons::button(ui, p, Mark::Save, "Save what it shows…").clicked()
-                && let Some((filename, text)) = self.written()
-            {
-                did.acts.push(Act::Export(Export { filename, text }));
-            }
-            if icons::button(ui, p, Mark::Copy, "Copy what it shows").clicked()
-                && let Some((_, text)) = self.written()
-            {
-                ui.ctx().copy_text(text);
-            }
-        });
-    }
-
-    /// The rows as text, and the name of a file of them.
-    fn written(&self) -> Option<(String, String)> {
+    /// The rows as text, to be a file, and where they lie, where each is to have its figure beside it.
+    fn written(&self, figures: &Figures) -> Option<(Export, Option<Vec<Range<i64>>>)> {
         let rows = self.body.rows.as_ref()?;
-        let all: Range<usize> = 0..rows.len();
+        let filename = self.filename();
         if let (Some(_), Some(lane)) = (self.narrow().and_then(|n| n.lines), self.lane) {
-            return Some((self.filename(), text::written(rows, self.scene, lane)));
+            let text = text::written(rows, self.scene, lane);
+            return Some((Export { filename, text }, None));
         }
-        Some((
-            self.filename(),
-            list::text(rows, all, self.scene, (self.kinds, true)),
-        ))
+        let text = list::text(rows, 0..rows.len(), self.scene, (self.kinds, true));
+        let spans = figures.on().then(|| rows.spans(self.scene));
+        Some((Export { filename, text }, spans))
+    }
+
+    /// The line over the rows, and those. How far down the list they need, of their number.
+    fn rows(
+        &self,
+        ui: &mut Ui,
+        boxed: Option<&Boxed<'_>>,
+        view: &mut View,
+        (traces, figures): (&mut Traces, &mut Figures),
+        did: &mut Did,
+    ) -> f32 {
+        let (scene, body) = (self.scene, self.body);
+        let text = self.narrow().filter(|n| n.as_text).and_then(|n| n.lines);
+        let text = self.lane.filter(|_| text.is_some());
+        let columns = boxed.filter(|_| text.is_none()).map(|b| b.columns);
+        if columns.is_some_and(|c| c.trace.is_some()) {
+            self.adds(figures);
+        }
+        self.under(ui, columns, (traces, figures), did);
+        let from = ui.cursor().top() - ui.max_rect().top();
+        let rows = match (boxed, text) {
+            (Some(b), Some(lane)) => text::show(ui, b, lane, view, scene, did),
+            (Some(b), None) => {
+                let traces = std::slice::from_mut(traces);
+                b.show(ui, view, scene, &mut Beside { traces, figures }, did)
+            }
+            _ => 0.0,
+        };
+        if let Some(says) = body.says.as_ref().filter(|_| body.shows() == 0) {
+            in_place(ui, scene, says);
+        }
+        from + rows.max(body.coming as f32 * ROW).max(2.0 * ROW) + 2.0
+    }
+
+    /// Has the rows added up, once all of them are there.
+    fn adds(&self, figures: &mut Figures) {
+        let scene = self.scene;
+        let Some(rows) = self.body.rows.as_ref().filter(|rows| rows.len() > 0) else {
+            return;
+        };
+        if self.body.long.is_some() || figures.total(scene.facts).is_none() {
+            return;
+        }
+        let of = || match (rows, self.narrow()) {
+            (Rows::Items { lane, store, .. } | Rows::Lines { lane, store, .. }, Some(narrow)) => {
+                Of::Items {
+                    lane: *lane,
+                    store: store.revision(),
+                    map: scene.analyses[*lane].map,
+                    narrow: narrow.clone(),
+                    over: self.state.over.span(scene),
+                    len: rows.len(),
+                }
+            }
+            _ => Of::Spans(rows.spans(scene)),
+        };
+        figures.adds(self.body.done.is_none().then(of), || rows.spans(scene));
     }
 
     /// What a decoder's list is of: its lines where it reads as text, and its kinds, those of the
@@ -603,7 +640,13 @@ impl Head<'_> {
 
     /// The groups the rows come in, how many show and how far they have come; and over the traces,
     /// what those are of and what the figure beside each is, where a list has the `columns` for them.
-    fn under(&self, ui: &mut Ui, columns: Option<Columns>, traces: &Traces, did: &mut Did) {
+    fn under(
+        &self,
+        ui: &mut Ui,
+        columns: Option<Columns>,
+        (traces, figures): (&Traces, &Figures),
+        did: &mut Did,
+    ) {
         let p = self.scene.p;
         let (_, row) = ui.allocate_space(vec2(ui.available_width(), UNDER));
         let hair = Stroke::new(1.0, p.hair);
@@ -615,14 +658,15 @@ impl Head<'_> {
             let at = Rect::from_x_y_ranges(row.left() + from..=row.left() + to, left.y_range());
             traced(&mut row_in(ui, at, "traced"), self.scene, traces, did);
             let line = Rect::from_x_y_ranges(row.x_range(), left.y_range());
-            left.max.x = columns.heads(ui, p, line) - SIDE;
+            let of = (self.scene, line);
+            left.max.x = columns.heads(ui, of, (traces, figures), did) - SIDE;
         }
         let groups = !self.body.groups.is_empty();
         if groups {
             // At the right, the chips running on under none of it.
             let layout = Layout::right_to_left(Align::Center);
             let ui = &mut laid_in(ui, left, "counts", layout);
-            self.counts(ui);
+            self.counts(ui, (traces, figures), did);
             left.max.x = ui.min_rect().left().min(left.right()) - PAD;
         }
         let ui = &mut row_in(ui, left, "groups");
@@ -640,7 +684,7 @@ impl Head<'_> {
                 ui.horizontal_centered(|ui| {
                     self.groups(ui, did);
                     if !groups {
-                        self.counts(ui);
+                        self.counts(ui, (traces, figures), did);
                     }
                 });
             });
@@ -769,8 +813,9 @@ impl Head<'_> {
         }
     }
 
-    /// How many show of how many there are, how far that has come, and why some may be missing.
-    fn counts(&self, ui: &mut Ui) {
+    /// How many show of how many there are and what they come to together, how far that has come, and
+    /// why some may be missing.
+    fn counts(&self, ui: &mut Ui, (traces, figures): (&Traces, &Figures), did: &mut Did) {
         let p = self.scene.p;
         if let Some(rows) = self
             .body
@@ -799,15 +844,25 @@ impl Head<'_> {
             true if self.body.groups.is_empty() && of > 0 => figure(of),
             true => String::new(),
         };
-        if !says.is_empty() {
+        let quiet = |says: String| RichText::new(says).font(p.figures.clone()).color(p.ink_2);
+        if let Some(sum) = figures.sum(self.scene) {
+            let room = traces.widest_total(self.scene);
+            summed(ui, p, &says, (sum, room));
+        } else if !says.is_empty() {
             ui.add(Label::new(p.counted(&says, p.ink_2)).extend());
         }
-        let reads = self.state.whole.as_ref().map(|w| w.share);
+        if let Some(share) = figures.part()
+            && foot::meter(ui, p, (share, figures.stopped()))
+        {
+            did.acts.push(Act::Turn);
+        }
+        let whole = self.state.whole.as_ref().map(|w| w.share);
+        let reads = whole.or(figures.writes().map(|(_, share)| share));
         if let Some(done) = self.body.done.or(reads) {
             let (_, at) = ui.allocate_space(vec2(BAR, 6.0));
             foot::growing(ui.painter(), at, done, p, p.ink);
-            let says = RichText::new(format!("{:.0} %", (done * 100.0).floor()));
-            ui.add(Label::new(says.font(p.figures.clone()).color(p.ink_2)).extend());
+            let says = quiet(format!("{:.0} %", (done * 100.0).floor()));
+            ui.add(Label::new(says).extend());
         }
         if let Some(short) = &self.body.short {
             let (_, at) = ui.allocate_space(vec2(icons::ROOM, icons::ROOM));
@@ -815,6 +870,34 @@ impl Head<'_> {
             ui.add(Label::new(RichText::new(short).color(p.ink_2)).extend());
         }
     }
+}
+
+/// How many rows there are, in words, and what they come to together: that keeps `room` for the widest.
+fn summed(
+    ui: &mut Ui,
+    p: &Palette,
+    count: &str,
+    ((sum, tip), room): ((String, String), Option<String>),
+) {
+    let count = (!count.is_empty()).then(|| p.counted(&format!("{count},"), p.ink_2));
+    let count = count.map(|count| ui.painter().layout_job(count));
+    let wide = |says: String| {
+        let says = (ui.painter()).layout_no_wrap(says, p.figures.clone(), p.ink);
+        says.size().x.ceil()
+    };
+    let gap = ui.spacing().item_spacing.x;
+    let first = (count.as_ref()).map_or(0.0, |count| count.size().x.ceil() + gap);
+    let size = vec2(first + room.map_or(0.0, wide), CHIP);
+    // Its two parts read from the left.
+    let row = Layout::left_to_right(Align::Center);
+    ui.allocate_ui_with_layout(size, row, |ui| {
+        ui.set_min_width(size.x);
+        if let Some(count) = count {
+            ui.add(Label::new(count).extend());
+        }
+        let sum = RichText::new(sum).font(p.figures.clone()).color(p.ink);
+        ui.add(Label::new(sum).extend()).on_hover_text(tip);
+    });
 }
 
 /// Keeps a chip that the keyboard is on in sight, also as it goes to another place.
@@ -894,13 +977,12 @@ fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
     let read: Vec<usize> = (0..channels.len())
         .filter(|&c| channels[c].unavailable.is_none())
         .collect();
-    let listed = scene.listed();
-    let choices: Vec<Choice<'_>> = read.iter().map(|&c| Choice::new(listed(c))).collect();
+    let choices: Vec<Choice<'_>> = read.iter().map(|&c| scene.choice(c)).collect();
     let id = ui.scope_id().with("trace");
-    let choose = Pick::new(id, listed(now), "Channel", &choices)
+    let choose = Pick::new(id, scene.channel(now), "Channel", &choices)
         .current(read.iter().position(|&c| c == now));
     let (button, taken) = pick::pick(ui, p, &choose);
-    icons::named(&button, &format!("Channel: {}", scene.channel(now)));
+    icons::named(&button, &format!("Channel: {}", scene.whole(now)));
     button.on_hover_text("The channel of the small traces");
     if let Some(k) = taken {
         did.acts.push(Act::Trace(read[k]));

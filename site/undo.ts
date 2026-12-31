@@ -216,7 +216,7 @@ export class Undo {
   #said(name: PartName, was: string, is: string): Said | null {
     const [a, b] = [JSON.parse(was), JSON.parse(is)];
     if (name === "laid") return laidSaid(a, b);
-    if (name === "setup") return setupSaid(a, b, this.#host.movedBy);
+    if (name === "setup") return setupSaid(a, b, this.#host);
     const of = (this.#host.editor()?.tables() ?? []) as Filed["tables"];
     const decoder = (id: string) => {
       const table = of.find((t) => t.id === id);

@@ -38,14 +38,6 @@ pub struct HeadStand {
     pub met: Option<Met>,
 }
 
-impl RowStand {
-    pub fn called(&self) -> &str {
-        Some(self.name.trim())
-            .filter(|name| !name.is_empty())
-            .unwrap_or(&self.source)
-    }
-}
-
 impl SetupStand {
     /// Has its channels and recordings lie as in `is`, and its channels keep what they do there.
     pub fn takes_times(&mut self, is: &Self) {

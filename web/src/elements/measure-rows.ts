@@ -203,11 +203,13 @@ const PLAIN = { units: null, to: "" } as const;
 
 const isFigure = (says: string): boolean => /\d/.test(says) && !/[a-z]/.test(says);
 
-/** The largest of the units columns `ks` of `rows` show, for all their figures. A value without a
- * unit or a prefix stands alone. */
-function largest(units: readonly Unit[], rows: readonly Copied[], ks: readonly number[]): string {
-  const cells = rows.flatMap((r) => ks.map((k) => r.cells[k]?.says ?? ""));
-  const shown = new Set(cells.map((says) => says.split(NBSP)[1] ?? (isFigure(says) ? "" : null)));
+/** What columns `ks` of `rows` show. */
+const shownIn = (rows: readonly Copied[], ks: readonly number[]): string[] => rows.flatMap((r) => ks.map((k) => r.cells[k]?.says ?? ""));
+
+/** The largest of the units `figures` are shown in, for all of them. A value without a unit or a
+ * prefix stands alone. */
+function largest(units: readonly Unit[], figures: readonly string[]): string {
+  const shown = new Set(figures.map((says) => says.split(NBSP)[1] ?? (isFigure(says) ? "" : null)));
   return (units.find((u) => shown.has(u.name)) ?? units.find((u) => u.exp <= 0) ?? units[0]).name;
 }
 
@@ -222,10 +224,19 @@ function plain(says: string, { units, to }: Pick<Column, "units" | "to">): [figu
   return [units ? plainFigure(figure, units, to) : figure.split(NBSP)[0], words ?? ""];
 }
 
+/** A column of a file, of values in `unit` that are shown as `figures`: its head, with the unit they
+ * are all given in, and one of them there. */
+export function figureColumn(head: string, unit: string, figures: readonly string[]): { readonly head: string; plain(says: string): string } {
+  const units = prefixedUnits(unit);
+  const to = largest(units, figures);
+  return { head: oneLine(headOf({ head, to })), plain: (says) => plain(says, { units, to })[0] };
+}
+
+const headOf = (c: Pick<Column, "head" | "to">): string => (c.to === "" ? c.head : `${c.head} (${c.to})`);
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 
 function block(first: string, columns: readonly Column[], last: string, rows: readonly Copied[]): string[] {
-  const heads = columns.map((c) => (c.to === "" ? c.head : `${c.head} (${c.to})`));
+  const heads = columns.map(headOf);
   const lines = rows.map((r) => {
     const figures: string[] = [];
     const notes: string[] = [];
@@ -259,14 +270,14 @@ export function copiedTable(ends: { readonly a: string; readonly b: string | nul
   for (const [unit, of] of analog) {
     const c = of[0].channel as AnalogChannel;
     const units = prefixedUnits(unit);
-    const value = { units, to: largest(units, of, [0, 1, 2, 3, 4]) };
+    const value = { units, to: largest(units, shownIn(of, [0, 1, 2, 3, 4])) };
     const total = totalled(c) && both ? prefixedUnits(c.statistics!.unit) : null;
     const heads = analogHeads([c], both);
     const columns = heads.slice(0, 5).map((head) => ({ head, ...value }));
-    blocks.push(block("channel", total ? [...columns, { head: heads[5], units: total, to: largest(total, of, [5]) }] : columns, both ? "samples" : "", of));
+    blocks.push(block("channel", total ? [...columns, { head: heads[5], units: total, to: largest(total, shownIn(of, [5])) }] : columns, both ? "samples" : "", of));
     const timed = swings.filter((r) => r.channel.kind === "analog" && r.channel.unit === unit);
     if (timed.length === 0) continue;
-    const level = { units, to: largest(units, timed, [1, 2]) };
+    const level = { units, to: largest(units, shownIn(timed, [1, 2])) };
     const each = [PLAIN, level, level, PLAIN, MS, MS, MS, PLAIN];
     blocks.push(block("channel", SWING_HEADS.map((head, i) => ({ head, ...each[i] })), "", timed));
   }

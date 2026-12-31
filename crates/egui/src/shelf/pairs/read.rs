@@ -11,12 +11,12 @@ use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Error, Recording};
 
 use super::Order;
-use crate::viewer::{Alone, Viewer, insist};
+use crate::viewer::insist;
 
 /// About how many edges are read between two looks at whether to go on.
 const STRETCH: u64 = 1 << 20;
 /// How often pairs still being read are shown.
-const EVERY: Duration = Duration::from_millis(80);
+pub(in crate::shelf) const EVERY: Duration = Duration::from_millis(80);
 /// A channel moved earlier may reach before the recording's start.
 const EVERY_TICK: Range<i64> = i64::MIN..i64::MAX;
 /// The most pairs listed in order of time.
@@ -24,7 +24,7 @@ pub(super) const IN_TIME: usize = 10_000;
 
 /// Which pairs are read: of these edges, of the channels as the host shapes them.
 #[derive(Clone, PartialEq)]
-pub(super) struct Ask {
+pub(in crate::shelf) struct Ask {
     pub ends: [PairEnd; 2],
     pub shape: Option<Arc<[ChannelShape]>>,
     /// How the graph moves them, for where there is no shape, which has the moves in it.
@@ -44,7 +44,7 @@ pub(super) enum Part {
 }
 
 /// A reading that stands somewhere in the recording.
-pub(super) struct Walk {
+pub(in crate::shelf) struct Walk {
     /// What `reader` was made from, which is the only one it reads.
     recording: Recording,
     reader: PairReader,
@@ -52,32 +52,6 @@ pub(super) struct Walk {
     /// How many of the stretches between those are read, and how many of the first pairs given.
     read: usize,
     given: usize,
-}
-
-/// One that goes on, until it is dropped or has ended.
-pub(super) struct Run {
-    pub parts: Alone<Part>,
-    stop: Arc<AtomicBool>,
-}
-
-impl Run {
-    /// Reads what `ask` says, on from `walk` where it stood there.
-    pub fn start(viewer: &Viewer, ask: Ask, walk: Option<Box<Walk>>) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stops = Arc::clone(&stop);
-        let parts = viewer.alone(move |recording, cancel, give| {
-            match ask.read(walk, recording, (&stops, cancel), give) {
-                Ok(()) | Err(Error::Cancelled) => {}
-                Err(why) => give(Part::Failed(why.to_string())),
-            }
-        });
-        Self { parts, stop }
-    }
-
-    /// Has it stop soon, and give where it stands; or go on, where it hasn't yet.
-    pub fn stops(&self, on: bool) {
-        self.stop.store(on, Ordering::Relaxed);
-    }
 }
 
 impl Ask {
@@ -90,7 +64,7 @@ impl Ask {
     }
 
     /// One that stands at the recording's start, where `failed` is told of each read made again.
-    fn walk(
+    pub fn walk(
         &self,
         recording: &Recording,
         cancel: &AtomicBool,
@@ -111,7 +85,21 @@ impl Ask {
         })
     }
 
-    fn read(
+    /// Reads what it says, on from `walk` where it stood there.
+    pub(super) fn read(
+        &self,
+        walk: Option<Box<Walk>>,
+        recording: &Recording,
+        until: (&AtomicBool, &AtomicBool),
+        give: &dyn Fn(Part),
+    ) {
+        match self.parts(walk, recording, until, give) {
+            Ok(()) | Err(Error::Cancelled) => {}
+            Err(why) => give(Part::Failed(why.to_string())),
+        }
+    }
+
+    fn parts(
         &self,
         walk: Option<Box<Walk>>,
         recording: &Recording,
@@ -147,7 +135,7 @@ impl Ask {
     }
 
     /// The pairs that last as many as `ticks`: the first `most` of them by the order `by`.
-    pub fn within(
+    pub(super) fn within(
         &self,
         ticks: &Range<i64>,
         (by, most): (Order, usize),
@@ -227,7 +215,7 @@ impl Ask {
 impl Walk {
     /// Reads the next stretch, and gives `each` its pairs, with how many came before each. Whether
     /// that was the last.
-    fn on(
+    pub fn on(
         &mut self,
         cancel: &AtomicBool,
         failed: &dyn Fn(&Error),

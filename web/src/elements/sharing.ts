@@ -19,8 +19,13 @@ export interface SharingHost {
 export interface Shares {
   readonly icon: IconName;
   readonly label: string;
+  /** `label` with the whole names, where it has shorter ones. */
+  readonly whole: string;
   readonly run: () => void;
 }
+
+/** What takes channel `name` out of the row it shares. */
+export const ownRow = (name: string): string => `Give ${name} a row of its own`;
 
 /** Whether row `r` is of analog channels that others can join. */
 const analog = (r: Row) => r.track.channel.kind === "analog" && r.line?.row.kind === "channel";
@@ -60,9 +65,13 @@ export class Sharing {
     const row = rows[at];
     if (!this.can || !analog(row)) return [];
     const near = [rows.slice(0, at).findLast(analog), rows.slice(at + 1).find(analog)].filter((r) => r !== undefined);
+    const join = (name: string) => `Put it in one row with ${name}`;
     return [
-      ...near.map((r) => ({ icon: "together", label: `Put it in one row with ${plot.rowName(r)}`, run: () => this.share(row.track.index, r.track.index) }) as const),
-      ...(row.overlay?.traces.slice(1) ?? []).map(({ track }) => ({ icon: "apart", label: `Give ${plot.shownName(track.channel)} a row of its own`, run: () => this.share(track.index, null) }) as const),
+      ...near.map((r): Shares => {
+        const { shown, whole } = plot.rowName(r);
+        return { icon: "together", label: join(shown), whole: join(whole), run: () => this.share(row.track.index, r.track.index) };
+      }),
+      ...(row.overlay?.traces.slice(1) ?? []).map(({ track: { channel, index } }): Shares => ({ icon: "apart", label: ownRow(plot.shownName(channel)), whole: ownRow(plot.wholeName(channel)), run: () => this.share(index, null) })),
     ];
   }
 }
