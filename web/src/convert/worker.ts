@@ -4,8 +4,8 @@
 // page keeps for editing a sidecar's hand-written file takes only edits, which read no
 // files.
 
-import init, { alongside, bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked, type MergedFile } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
-import { moduleAt } from "../module.ts";
+import init, { alongside, bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, speak, trim, unzip, worked, type MergedFile } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import { loaderOf } from "../module.ts";
 import { speakAsThePage, tr } from "../tr.ts";
 import { handJson } from "../wasm/hand.ts";
 import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type MergeInput, type MergeSettings, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
@@ -65,11 +65,11 @@ const reader = new FileReaderSync();
 speakAsThePage();
 scope.onmessage = (e) => void answer(e.data);
 
-const module = moduleAt(new URL("./tickwave-convert.wasm", import.meta.url));
+const load = loaderOf(new URL("./tickwave-convert.wasm", import.meta.url), init, speak);
 
 async function answer(m: ToWorker): Promise<void> {
   try {
-    await init({ module_or_path: await module() });
+    await load();
     if (m.op === "edit") {
       const text = m.edit ? editAnnotations(m.text, JSON.stringify(m.edit)) : m.text;
       const { annotation: hand = [], view = {} } = JSON.parse(handJson(text, "the TOML file").json) as { annotation?: HandAnnotation[]; view?: ViewTable };

@@ -1,6 +1,6 @@
 // tickwave's own WASM modules, each fetched and compiled once.
 
-import { tr } from "./tr.ts";
+import { spoken, tr } from "./tr.ts";
 
 /** How often a part of tickwave is asked for before it is said not to load, and how long after one
  * try the next is, ms. */
@@ -38,4 +38,17 @@ export function moduleAt(url: URL): () => Promise<WebAssembly.Module> {
       got = null;
       throw e;
     }));
+}
+
+/** What loads the module at `url` by its own `init`, and has it `speak` as the page does. */
+export function loaderOf(url: URL, init: (from: { module_or_path: WebAssembly.Module }) => Promise<unknown>, speak: (json: string) => void): () => Promise<void> {
+  const module = moduleAt(url);
+  // Told again, the module would keep a second copy of the language.
+  let told = false;
+  return async () => {
+    await init({ module_or_path: await module() });
+    const language = told ? null : spoken();
+    told = true;
+    if (language) speak(JSON.stringify(language));
+  };
 }

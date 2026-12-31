@@ -10,11 +10,11 @@
 
 import init, { DecodeFile, Decoders, DecodeSession, PersistSession, matches, rank, speak, typedTime } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { readFailed } from "../insist.ts";
-import { moduleAt } from "../module.ts";
+import { loaderOf } from "../module.ts";
 import { aborted, named, RETRY_MS } from "../source.ts";
 import "./external.ts";
 import { Posted } from "./posted.ts";
-import { speakAsThePage, spoken, tr } from "../tr.ts";
+import { speakAsThePage, tr } from "../tr.ts";
 import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
@@ -74,14 +74,7 @@ const ROUNDS = 8;
 let panic: string | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own, so self.location is that blob.
-const module = moduleAt(new URL("./tickwave-decode.wasm", import.meta.url));
-let speaks = false;
-const load = async () => {
-  await init({ module_or_path: await module() });
-  const language = speaks ? null : spoken();
-  if (language) speak(JSON.stringify(language));
-  speaks = true;
-};
+const load = loaderOf(new URL("./tickwave-decode.wasm", import.meta.url), init, speak);
 
 interface Counts {
   ahead: { requests: number; bytes: number };
