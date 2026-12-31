@@ -738,34 +738,15 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const colour = selected ? p.ink : wrong && narrow ? p.faultFill : item.condition ? p.attention : p.ink2;
     const width = selected ? 2 : 1;
     let room = x1 - x0 - 2 * PAD;
-    const cut = item.cut !== null && d.xAt(item.end) <= plotRight;
+    const mark = endMark(d, item, dashed);
+    const shape = mark === null ? "whole" : "open";
     if (says.has(item.row) && stretchesOf(a).has(item)) {
       if (wrong) bands.fill(p.faultFill, x0, y1 - width - FOOT, x1 - x0, FOOT);
-      boxes.push(boxOf(k, item, x0, x1, y0, y1, cut || (item.open && !dashed) ? "open" : "whole"));
+      boxes.push(boxOf(k, item, x0, x1, y0, y1, shape));
       continue;
     }
-    if (cut || (item.open && !dashed)) {
-      const inset = Math.min(width, x1 - x0) / 2;
-      const mid = (y0 + y1) / 2;
-      ctx.strokeStyle = colour;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(x1 - inset, mid - PAD);
-      ctx.lineTo(x1 - inset, y0 + inset);
-      ctx.lineTo(x0 + inset, y0 + inset);
-      ctx.lineTo(x0 + inset, y1 - inset);
-      ctx.lineTo(x1 - inset, y1 - inset);
-      ctx.lineTo(x1 - inset, mid + PAD);
-      ctx.stroke();
-      const symbol = cut ? "/" : d.openMark ? "?" : "";
-      const mark = d.measure(symbol, labelFont);
-      if (symbol && mark <= room) {
-        texts.push([labelFont, p.ink, "right", symbol, x1 - PAD, mid + 4]);
-        room -= mark + PAD;
-      }
-    } else {
-      outlines.outline(colour, width, x0, y0, x1, y1);
-    }
+    if (mark === null) outlines.outline(colour, width, x0, y0, x1, y1);
+    else room -= openBox(d, colour, width, [x0, y0, x1, y1], mark, labelFont, texts);
     if (wrong) bands.fill(p.faultFill, x0, narrow ? y0 : y1 - width - FOOT, x1 - x0, narrow ? y1 - y0 : FOOT);
     const fits = y1 - y0 >= TEXT_PX;
     const labels = wrong?.both ? [wrong.both, ...wrong.error, ...item.labels] : item.labels;
@@ -776,7 +757,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
       const text = past >= LEAST_TEXT ? labels.find((text) => d.measure(text, labelFont) <= past) : undefined;
       if (text) texts.push([labelFont, wrong ? p.fault : colour, "left", text, x1 + PAD, (y0 + y1) / 2 + 4]);
     }
-    boxes.push(boxOf(k, item, x0, x1, y0, y1, cut || (item.open && !dashed) ? "open" : "whole"));
+    boxes.push(boxOf(k, item, x0, x1, y0, y1, shape));
   }
   for (const item of own?.over ?? []) {
     const place = places.get(item.row);
@@ -789,6 +770,34 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
   }
   outlines.draw(ctx);
   write(ctx, texts);
+}
+
+/** What stands in `item`'s box in place of its right side, where it was cut short or has no end yet; null
+ * where it has one, or where that is past the plot. */
+function endMark(d: DrawTracks, item: ItemAnswer, provisional: boolean): string | null {
+  if (item.cut !== null && d.xAt(item.end) <= d.plotRight) return "/";
+  return item.open && !provisional ? (d.openMark ? "?" : "") : null;
+}
+
+/** Draws a box open at its right, `mark` there where it has the room: how much of that it takes. */
+function openBox(d: DrawTracks, colour: string, width: number, [x0, y0, x1, y1]: readonly [number, number, number, number], mark: string, font: string, texts: Text[]): number {
+  const { ctx } = d;
+  const inset = Math.min(width, x1 - x0) / 2;
+  const mid = (y0 + y1) / 2;
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(x1 - inset, mid - PAD);
+  ctx.lineTo(x1 - inset, y0 + inset);
+  ctx.lineTo(x0 + inset, y0 + inset);
+  ctx.lineTo(x0 + inset, y1 - inset);
+  ctx.lineTo(x1 - inset, y1 - inset);
+  ctx.lineTo(x1 - inset, mid + PAD);
+  ctx.stroke();
+  const wide = d.measure(mark, font);
+  if (!mark || wide > x1 - x0 - 2 * PAD) return 0;
+  texts.push([font, d.palette.ink, "right", mark, x1 - PAD, mid + 4]);
+  return wide + PAD;
 }
 
 function write(ctx: CanvasRenderingContext2D, texts: readonly Text[]): void {
@@ -852,7 +861,7 @@ interface Line {
   last: ItemAnswer;
   next: number;
   words: string;
-  readonly marks: (readonly [selected: boolean, x0: number, x1: number])[];
+  readonly marks: (readonly [item: ItemAnswer, selected: boolean, x0: number, x1: number])[];
 }
 
 /** What `sight` shows of the stretches of a row's text, in time order. */
@@ -875,7 +884,7 @@ function linesOf(d: DrawTracks, k: number, row: TrackRow, { answer: { lane: a },
     }
     [line.x1, line.last, line.next] = [x1, item, beside ? d.xAt(beside.next) : x1];
     const selected = d.selected?.analysis === k && sameKey(d.selected.key, item.key);
-    if (selected || item.condition) line.marks.push([selected, x0, x1]);
+    if (selected || item.condition) line.marks.push([item, selected, x0, x1]);
   }
   for (const line of lines) {
     const { text, ends } = line.stretch;
@@ -886,10 +895,10 @@ function linesOf(d: DrawTracks, k: number, row: TrackRow, { answer: { lane: a },
 
 const within = ({ first, last }: SaidAnswer, { key }: ItemAnswer): boolean => byKey(first, key) <= 0 && byKey(key, last) <= 0;
 
-/** The text of the rows that say it (`saying`), over what `sights` show: a box a stretch, its words
- * whole in it or beside it, else cut in it. Its top and foot are in the attention ink over an item with
- * a condition, whose sides would cut through the words, and the selected item is outlined over it. A
- * stretch that runs on from one answer's part of the view into another's is one. */
+/** The text of the rows that say it (`saying`), over what `sights` show: a box a stretch, open where its
+ * last item is, its words whole in it or beside it, else cut in it. Its top and foot are in the attention
+ * ink over an item with a condition, whose sides would cut through the words, and the selected item is
+ * outlined over it. A stretch that runs on from one answer's part of the view into another's is one. */
 function lines(d: DrawTracks, k: number, row: TrackRow, sights: readonly Sight[]): void {
   const { ctx, palette: p } = d;
   const font = d.font(d.labelPx);
@@ -911,27 +920,36 @@ function lines(d: DrawTracks, k: number, row: TrackRow, sights: readonly Sight[]
     ctx.save();
     if (pale) ctx.globalAlpha *= PALE;
     const boxes = new Boxes(d, pale);
-    for (const { x0, y0, x1, y1 } of shown) boxes.outline(p.ink2, 1, x0, y0, x1, y1);
+    const texts: Text[] = [];
+    for (const line of shown) {
+      const { x0, y0, x1, y1, last } = line;
+      const mark = endMark(d, last, pale);
+      let taken = 0;
+      if (mark === null) boxes.outline(p.ink2, 1, x0, y0, x1, y1);
+      else taken = openBox(d, p.ink2, 1, [x0, y0, x1, y1], mark, font, texts);
+      texts.push(...wordsOf(d, line, taken, font));
+    }
     boxes.draw(ctx);
     const over = new Bands(d.plotLeft, d.plotRight, d.dpr);
     for (const { y0, y1, marks } of shown) {
-      for (const [selected, x0, x1] of marks) {
-        if (selected) over.outline(p.ink, 2, x0, y0, x1 - x0, y1 - y0);
-        else for (const y of [y0, y1 - 1]) over.fill(p.attention, x0, y, x1 - x0, 1);
+      for (const [item, selected, x0, x1] of marks) {
+        if (!selected) for (const y of [y0, y1 - 1]) over.fill(p.attention, x0, y, x1 - x0, 1);
+        else if (endMark(d, item, pale) === null) over.outline(p.ink, 2, x0, y0, x1 - x0, y1 - y0);
+        else openBox(d, p.ink, 2, [x0, y0, x1, y1], "", font, []);
       }
     }
     over.draw(ctx);
-    write(ctx, shown.flatMap((line) => wordsOf(d, line, font)));
+    write(ctx, texts);
     ctx.restore();
   }
 }
 
-/** The words of `line` as they are drawn; none where its box holds no letter of them and there's no room
- * beside it. */
-function wordsOf(d: DrawTracks, { words, x0, x1, y0, y1, next }: Line, font: string): Text[] {
+/** The words of `line` as they are drawn, in its box less what is `taken` there, or beside it; none where
+ * neither has room. */
+function wordsOf(d: DrawTracks, { words, x0, x1, y0, y1, next }: Line, taken: number, font: string): Text[] {
   if (y1 - y0 < TEXT_PX) return [];
   const measure = (s: string) => d.measure(s, font);
-  const [room, y, wide] = [x1 - x0 - 2 * PAD, (y0 + y1) / 2 + 4, measure(words)];
+  const [room, y, wide] = [x1 - x0 - 2 * PAD - taken, (y0 + y1) / 2 + 4, measure(words)];
   if (wide > room && wide <= Math.min(d.plotRight, next) - x1 - 2 * PAD) return [[font, d.palette.ink2, "left", words, x1 + PAD, y]];
   const said = room < LEAST_TEXT ? null : elide(words, room, measure, 1);
   return said ? [[font, d.palette.ink, "left", said, x0 + PAD, y]] : [];

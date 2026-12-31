@@ -716,10 +716,13 @@ function said(lines: string[], long: number, silences: Record<number, number> = 
   });
   return { ...answer(items), said: [{ row: 1, widest: long, stretches }] };
 }
-/** What a draw of `lane` over `view` says, where it draws a box and which bytes the pointer finds, a
- * tick a pixel; a W takes 12 px, any other character 5. */
+/** What a draw of `lane` over `view` says, where it draws a box and which bytes the pointer finds, and
+ * where the boxes it draws with no right side end; a tick a pixel; a W takes 12 px, any other
+ * character 5. */
 function saidIn(lane: LaneAnswer, view = { start: 0, end: 400 }, selected: number | null = null, kept: DrawTracks["kept"] = null) {
   const { ctx, texts, strips } = recorder();
+  const open = new Set<number>();
+  ctx.moveTo = (x) => void open.add(x);
   const wide = (text: string) => [...text].reduce((w, c) => w + (c === "W" ? 12 : 5), 0);
   const boxes = drawTracks({
     ctx, palette, rows: [{ analysis: 0, spec: UART, places: [{ lane: 1, lanes: 1, bits: null, top: 0, height: 28 }], listed: true }],
@@ -730,7 +733,7 @@ function saidIn(lane: LaneAnswer, view = { start: 0, end: 400 }, selected: numbe
   });
   /** The runs of one colour along row `y` of the picture. */
   const along = (y: number) => painted(strips, 28)[y].split(", ").map((run) => run.replace(/^(\d+) (\d+): .*$/, (_, from, to) => `${from} ${to}`) + run.slice(run.indexOf(":")));
-  return { texts: texts.map((t) => [t.text, t.x] as const), boxes, along };
+  return { texts: texts.map((t) => [t.text, t.x] as const), boxes, along, open: [...open] };
 }
 const [INK2, FAULT] = ["85 85 85", "238 0 34"];
 
@@ -765,12 +768,10 @@ test("a line longer than its box stands beside it where that has room for all of
 
 test("in a line, each byte is found at its own place, and only what is said of it alone marks it", () => {
   const parity = { both: "0x6C 'l': Parity wrong", error: ["Parity wrong", "Parity"], apart: false };
-  const cut = { condition: true, cut: "gap" } as const;
-  const lane = said(["hello"], 10, {}, { 1: { condition: true }, 2: { wrong: parity }, 3: { condition: true }, 4: cut });
+  const lane = said(["hello"], 10, {}, { 1: { condition: true }, 2: { wrong: parity }, 3: { condition: true }, 4: { condition: true } });
   const { texts, boxes, along } = saidIn(lane);
   assert.deepEqual(texts, [["hello", 3]]);
   for (const [i, byte] of lane.items!.entries()) assert.equal(boxAt(boxes, 10 * i + 5, 14)?.key, byte.key);
-  assert.equal(boxes[4].outline, "open", "as a cut one is outlined by itself");
   // The red foot over the third. In the attention ink the box's own top and foot over the second and
   // over the last two, as one, and no side of theirs through the words.
   assert.deepEqual(along(14), [`0 1: ${INK2}`, `49 50: ${INK2}`]);
@@ -779,6 +780,21 @@ test("in a line, each byte is found at its own place, and only what is said of i
   assert.deepEqual([top, foot], Array(2).fill([`0 10: ${INK2}`, "10 20: 170 0 0", `20 30: ${INK2}`, "30 50: 170 0 0"]));
   // The selected one 2 px wide in ink.
   assert.deepEqual(saidIn(lane, undefined, 1).along(14).slice(0, 3), [`0 1: ${INK2}`, "10 12: 17 17 17", "18 20: 17 17 17"]);
+});
+
+test("a line has no end where its last byte has none, and says why", () => {
+  const ends = (more: Partial<ItemAnswer>, view?: { start: number; end: number }, selected: number | null = null, long = 10) =>
+    saidIn(said(["hello"], long, {}, { 4: more }), view, selected);
+  const cut = ends({ condition: true, cut: "gap" });
+  assert.deepEqual([cut.texts, cut.open], [[["/", 47], ["hello", 3]], [49.5]]);
+  assert.deepEqual(cut.along(14), [""], "no side in the way of the gap in it");
+  // With no end yet, in what the pass has decoded, and the selected one's outline over it alike.
+  const open = ends({ open: true }, undefined, 4);
+  assert.deepEqual([open.texts, open.open], [[["?", 47], ["hello", 3]], [49.5, 49]]);
+  // The words have what the mark leaves of the box.
+  assert.deepEqual(ends({ open: true }, { start: 0, end: 35 }, null, 7).texts, [["?", 32], ["hel\u2026", 3]]);
+  // One cut short past the plot shows no end there.
+  assert.deepEqual(ends({ cut: "gap" }, { start: 0, end: 45 }).open, []);
 });
 
 test("a line decoded ahead of the pass is one box, pale and dashed", () => {
