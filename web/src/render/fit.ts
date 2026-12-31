@@ -23,16 +23,6 @@ export function squeezeFor(name: string): number {
  * then begin alike, and its end says which it is. */
 export const isPath = (name: string): boolean => /^[\p{Alphabetic}_\\$]\S*[./][^\s./]+$/u.test(name);
 
-/** `names` as a list to choose from has them: without the scopes that all of them share, where they are
- * paths. */
-export function unscoped(names: readonly string[]): string[] {
-  if (names.length === 0 || !names.every(isPath)) return [...names];
-  // As far as, and with, the last separator before `end`.
-  const scopes = (end: number) => names[0].slice(0, Math.max(names[0].lastIndexOf(".", end), names[0].lastIndexOf("/", end)) + 1);
-  let shared = scopes(names[0].length);
-  while (shared !== "" && !names.every((n) => n.startsWith(shared))) shared = shared.length > 1 ? scopes(shared.length - 2) : "";
-  return names.map((n) => n.slice(shared.length));
-}
 
 /** `n` characters of `text` and an ellipsis for the rest: its first, or its last where it's to keep its
  * `end`. */

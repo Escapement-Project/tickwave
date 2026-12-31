@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use super::super::{Gate, Opens, click, drag_with, gated};
 use super::shelf::TIMING;
 use super::*;
+use crate::viewer::RETRY;
 use crate::{CursorTools, Cursors, Overview};
 
 pub(super) struct Timed {
@@ -340,9 +341,15 @@ fn a_reading_that_fails_says_why_and_goes_on() {
     waits(&mut h, "why once more", |h| {
         why(h).is_some() && tally(h).is_empty()
     });
-    let tries = gate.0.failed();
+    let (tries, since) = (gate.0.failed(), Instant::now());
     steps_for(&mut h, Duration::from_millis(500));
-    assert_eq!(gate.0.failed(), tries, "not one after the other");
+    // A few reads each time it goes again, which can be once while these frames are drawn.
+    let times = 1.0 + since.elapsed().as_secs_f64() / RETRY;
+    let more = gate.0.failed() - tries;
+    assert!(
+        more as f64 <= 8.0 * times,
+        "{more} reads, one after the other"
+    );
     gate.0.fail(false);
     waits(&mut h, "all of them", |h| {
         tally(h) == "the first 10,000 of 1,200,001"

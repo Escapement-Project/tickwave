@@ -331,7 +331,7 @@ impl Figures {
         let of = || {
             format!(
                 "The {word} of {} over each, added up",
-                scene.channel(channel)
+                scene.named(channel).whole
             )
         };
         let Some(sum) = &self.sum else {
@@ -420,7 +420,7 @@ impl Figures {
         } = self.column.take_if(all)?;
         let (figure, channel) = self.on?;
         let unit = scene.facts.unit(channel);
-        let head = format!("{} {}", scene.channel(channel), figure.word(unit));
+        let head = format!("{} {}", scene.named(channel).whole, figure.word(unit));
         let of = match figure {
             Figure::Total => statistics_names(unit).1,
             _ => unit.to_owned(),

@@ -22,6 +22,7 @@ use crate::draw::small_height;
 use crate::icons::{self, Mark};
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS};
+use crate::layout::Name;
 use crate::modal::button_height;
 use crate::palette::Palette;
 use crate::shelf::act::Act;
@@ -348,13 +349,13 @@ impl Table {
         on: &On<'_>,
     ) -> Option<Pressed> {
         let line = &self.lines[k];
-        let name = on.scene.channel(line.channel);
+        let name = on.scene.named(line.channel);
         let y = row.top() + ROW / 2.0;
         let id = ui.unique_id().with(("row", line.channel));
         let whole = ui.interact(row, id, Sense::hover());
         whole.widget_info(|| {
             let of = (self.both(), self.falls);
-            let says = said((name, on.info(line)), (&line.cells, &line.note), of);
+            let says = said((name.whole, on.info(line)), (&line.cells, &line.note), of);
             WidgetInfo::labeled(Role::Row, true, says)
         });
         let mut pressed = None;
@@ -496,7 +497,7 @@ impl<'p> Paint<'p> {
         &self,
         ui: &Ui,
         (row, id): (Rect, Id),
-        (name, note, opens): (&str, &str, Option<bool>),
+        (name, note, opens): (Name<'_>, &str, Option<bool>),
     ) -> bool {
         let ground = Rect::from_x_y_ranges(self.names.start..=self.names.end, row.y_range());
         let ground = ground.with_max_y(row.bottom() - 1.0);
@@ -507,24 +508,28 @@ impl<'p> Paint<'p> {
         let at = Rect::from_x_y_ranges(ground.left() + PAD..=ground.right(), y..=y);
         let pressed = opens.is_some_and(|on| names.opens(ui, (ground, y, id), (name, on)));
         let ink = self.p.ink;
-        let said = cut_name(ui.painter(), name, &self.fonts.names, ink, at.width());
-        if names.put(said, ink, at) {
+        let said = cut_name(ui.painter(), name.shown, &self.fonts.names, ink, at.width());
+        if names.put(said, ink, at) || name.is_short() {
             let at = Rect::from_center_size(at.center(), vec2(at.width(), ROW));
-            (ui.interact(at, id.with("name"), Sense::hover())).on_hover_text(name);
+            (ui.interact(at, id.with("name"), Sense::hover())).on_hover_text(name.whole);
         }
         if !note.is_empty() {
-            let small = FontId::new(self.p.labels.size - 1.0, self.p.labels.family.clone());
             let at = pos2(at.left(), row.bottom() - 3.0);
             let painter = ui.painter();
-            painter.text(at, Align2::LEFT_BOTTOM, note, small, self.p.ink_2);
+            painter.text(at, Align2::LEFT_BOTTOM, note, self.p.small(), self.p.ink_2);
         }
         pressed
     }
 
     /// What stands left of the `name` in `ground`, and answers a press on either: a slope, for the
     /// times of the channel's rises and falls. Whether it was pressed.
-    fn opens(&self, ui: &Ui, (ground, y, id): (Rect, f32, Id), (name, on): (&str, bool)) -> bool {
-        let wide = width(ui.painter(), name, &self.fonts.names).min(ground.width() - PAD);
+    fn opens(
+        &self,
+        ui: &Ui,
+        (ground, y, id): (Rect, f32, Id),
+        (name, on): (Name<'_>, bool),
+    ) -> bool {
+        let wide = width(ui.painter(), name.shown, &self.fonts.names).min(ground.width() - PAD);
         let from = ground.left() + 1.0;
         let rect = Rect::from_x_y_ranges(from..=ground.left() + PAD + wide + AFTER, y..=y);
         let rect = rect.expand2(vec2(0.0, PRESSED / 2.0));
@@ -540,7 +545,7 @@ impl<'p> Paint<'p> {
             pos2(ground.left() + PAD / 2.0 - 0.5, y),
             ink,
         );
-        let says = format!("Rise and fall times of {name}");
+        let says = format!("Rise and fall times of {}", name.whole);
         r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &says));
         let pressed = r.clicked();
         r.on_hover_text(match on {

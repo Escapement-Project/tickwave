@@ -85,13 +85,17 @@ test("the strip's two ends cut every channel, dragged or by a time typed, and Sa
 });
 
 test("a wire named by its path through a simulator's scopes keeps the end of it where there is no room for all", async ({ page }) => {
-  const wires = ["nRST", "scl_io", "sda_io"].map((name, i) => `$var wire 1 ${"!#%"[i]} ${name} $end`);
-  const scopes = ["testbench", "board", "i2c_master_core"];
-  const vcd = ["$timescale 1ns $end", ...scopes.map((s) => `$scope module ${s} $end`), ...wires, ...scopes.map(() => "$upscope $end"), "$enddefinitions $end", "#0", "0!", "0#", "0%", "#5000", "1!", "1#", "#9000", "0!", ""].join("\n");
+  // A scope that all are in would not show.
+  const names = ["nRST", "scl_io", "sda_io"].map((name) => ["testbench", "board", `${name}_synchronizer`, "first_stage", name]);
+  const wires = names.flatMap((path, i) => {
+    const scopes = [`${path[0]}_${i}`, ...path.slice(1, -1)];
+    return [...scopes.map((s) => `$scope module ${s} $end`), `$var wire 1 ${"!#%"[i]} ${path.at(-1)} $end`, ...scopes.map(() => "$upscope $end")];
+  });
+  const vcd = ["$timescale 1ns $end", ...wires, "$enddefinitions $end", "#0", "0!", "0#", "0%", "#5000", "1!", "1#", "#9000", "0!", ""].join("\n");
   await page.goto("/dist/site/open.html");
   await page.locator("#files").setInputFiles({ name: "sim.vcd", mimeType: "text/plain", buffer: Buffer.from(vcd) });
   const own = page.locator(".take-row .own");
-  await expect(own).toHaveText(["nRST", "scl_io", "sda_io"].map((n) => `${scopes.join(".")}.${n}`));
+  await expect(own).toHaveText(names.map(([top, ...rest], i) => [`${top}_${i}`, ...rest].join(".")));
   const cut = await own.evaluateAll((all) => all.map((n) => {
     const [room, name] = [n.getBoundingClientRect(), n.firstElementChild!.getBoundingClientRect()];
     return { start: name.left < room.left, end: Math.abs(name.right - room.right) < 1 };

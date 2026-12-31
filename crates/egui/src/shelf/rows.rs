@@ -67,6 +67,8 @@ pub(super) struct Written {
     pub mark: Mark,
     /// What its kind is: for a list of several kinds, or of several decoders'.
     pub row: Row,
+    /// What is drawn for its label, where that has a channel's whole name and a shorter one shows.
+    pub short: Option<String>,
     /// Where it lies on the axis.
     pub span: Range<i64>,
     /// Its item's span on the item's own timeline, which lights on the tracks.
@@ -77,6 +79,22 @@ pub(super) struct Written {
     pub figure: bool,
     /// What it is under or over, where it lasts as the reader's limit doesn't allow.
     pub past: Option<String>,
+}
+
+impl Written {
+    /// What a screen reader has of it, with the `value` drawn at its end.
+    pub fn said(&self, value: Option<&str>) -> String {
+        let line = self.row.line();
+        let mut said = match (value, self.waits) {
+            (_, true) => format!("{}, not found yet", line.trim_start()),
+            (Some(value), _) => format!("{line}  {value}"),
+            (None, _) => line,
+        };
+        if let Some(over) = &self.past {
+            said += &format!(", {over}");
+        }
+        said
+    }
 }
 
 impl Rows<'_> {
@@ -342,6 +360,7 @@ impl Scene<'_> {
             ),
             span: an.on_axis(item.start, item.end),
             lights: Some((item.start, item.end.unwrap_or(item.start))),
+            short: None,
             waits: false,
             figure: false,
             past: None,
@@ -374,6 +393,7 @@ impl Scene<'_> {
             },
             span,
             lights: Some(lights),
+            short: None,
             waits: false,
             figure: false,
             past: None,
@@ -399,6 +419,7 @@ impl Scene<'_> {
                     },
                     span: an.on_axis(m.start, m.end),
                     lights: Some((m.start, m.end.unwrap_or(m.start))),
+                    short: None,
                     waits: false,
                     figure: false,
                     past: None,
@@ -418,12 +439,16 @@ impl Scene<'_> {
                 )
             }
             Found::Channel(c) => {
+                let name = self.named(*c);
                 let row = Row {
-                    label: self.channel(*c).to_owned(),
+                    label: name.whole.to_owned(),
                     kind: kind("channel"),
                     ..untimed()
                 };
-                self.other(Key::Channel(*c), Mark::Channel, None, row)
+                Written {
+                    short: name.is_short().then(|| name.shown.to_owned()),
+                    ..self.other(Key::Channel(*c), Mark::Channel, None, row)
+                }
             }
             Found::Cited(lane, says) => self.cited_written(*lane, says, kinds),
             Found::Time(at) => {
@@ -452,6 +477,7 @@ impl Scene<'_> {
             key,
             mark,
             row,
+            short: None,
             waits: matches!(key, Key::Note(_)) && at.is_none(),
             figure: false,
             past: None,

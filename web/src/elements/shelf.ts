@@ -4,6 +4,7 @@
 
 import type { AnalysisInfo, GroupKey, ItemAt, MomentAnswer, Selected } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
+import type { Name } from "../render/names.ts";
 import { sameKey } from "../render/decoded.ts";
 import { DRAG_PX } from "./base.ts";
 import type { Beside } from "./beside.ts";
@@ -680,9 +681,8 @@ export class Shelf implements Under {
     ];
   }
 
-  /** The first wire that `a` reads, or what it reads does, as the rows have them, by the name it shows
-   * under. */
-  #wireOf(a: AnalysisInfo | undefined): string | null {
+  /** What the first wire is called that `a` reads, or what it reads does, as the rows have them. */
+  #wireOf(a: AnalysisInfo | undefined): Name | null {
     const all = this.#host.decode()?.analyses;
     const channels = this.#host.beside()?.info.channels ?? [];
     let on = a;

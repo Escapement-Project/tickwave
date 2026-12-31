@@ -266,9 +266,8 @@ pub(super) fn limits(scene: &mut Scene, text: &str) -> Says {
     says_of(scene)
 }
 
-/// Whether what opens them on the edges at the cursors is lit.
 /// Wires named by their paths through a simulator's scopes go by what tells them apart, in the sentence, on
-/// the chips and on the card. What is copied has them whole.
+/// the chips and on the card. A screen reader and what is copied have them whole.
 #[test]
 fn wires_go_without_the_scopes_they_share() {
     let dir = tempfile::tempdir().unwrap();
@@ -285,16 +284,18 @@ fn wires_go_without_the_scopes_they_share() {
     let mut scene = opened(recording(&dir, &named, 5000));
     scene.press(FOOT_ENTRY);
     until(&mut scene, "all 3");
-    // A screen reader has them whole there.
     takes(&mut scene, &format!("To wire: {}", wires[0].0), "sda_io");
     // There were three before too.
-    waits(&mut scene, "sda_io's", |says| {
-        (says.chips.iter()).any(|c| c == "1 scl_io rise in no pair")
-    });
+    let chip = format!("1 {} rise in no pair", wires[0].0);
+    waits(&mut scene, "sda_io's", |says| says.chips.contains(&chip));
+    // A gap, and no space, is between a chip's figure and its words.
+    scene.drawn("1scl_io rise in no pair");
     let row = scene.row_that_says("2.000 ms").rect.center();
     scene.click(row);
     scene.drawn("scl_io to sda_io");
-    assert_eq!(card(&mut scene)[0], "2.000 ms, scl_io ↑");
+    scene.drawn("scl_io ↑");
+    let whole = format!("2.000 ms, {} ↑", wires[0].0);
+    assert_eq!(card(&mut scene)[0], whole);
     let [copied] = &scene.copies("Copy what it shows")[..] else {
         panic!("one text")
     };
@@ -764,6 +765,31 @@ fn a_bar_goes_to_the_first_of_its_pairs() {
     scene.whole(vec![]);
     assert!(card(&mut scene).is_empty());
     assert_eq!(lit(&mut scene), []);
+}
+
+/// In the desktop face, where a chip's words are taller than its figures.
+#[test]
+fn the_counts_past_a_limit_are_as_tall_as_its_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    limits(&mut scene, "10");
+    let palette = Palette::from(&escapement_tickwave_desktop::DAY);
+    let out = scene.whole_in(&palette, vec![]);
+    let nodes = nodes_of(&out);
+    let within = limit_field(&nodes).rect.center();
+    let boxes = (out.shapes.iter()).filter_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == palette.surface => Some(r.rect),
+        _ => None,
+    });
+    let field = boxes
+        .filter(|r| r.contains(within))
+        .min_by(|a, b| a.area().total_cmp(&b.area()));
+    let field = field.expect("the field's box").y_range();
+    out.drop_without_applying_deltas();
+    for chip in ["1 under 10 µs", "2 over 10 µs"] {
+        let chip = nodes.iter().find(|n| n.label == chip).expect(chip);
+        assert_eq!(chip.rect.y_range(), field, "{}", chip.label);
+    }
 }
 
 #[test]

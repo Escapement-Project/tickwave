@@ -7,7 +7,6 @@
 
 use std::ops::Range;
 
-use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Color32, Rangef, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use escapement_tickwave_view::ChannelKind;
 use escapement_tickwave_view::format::annotations::OverlayScale;
@@ -24,7 +23,7 @@ use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_pla
 use super::{Folded, FoldedAnchor, Graph, Memory, Shown, resolution};
 use crate::cursors::{apart, paint_ticks};
 use crate::draw::{self, Pen, Swatch};
-use crate::layout::{AXIS_HEIGHT, KEY_GAP, KEY_PAD, MARKS_GAP, View, shown_name};
+use crate::layout::{AXIS_HEIGHT, KEY_GAP, KEY_PAD, MARKS_GAP, Name, View, shown_name};
 use crate::palette::{KEY_SWATCH, Palette};
 use crate::viewer::{Facts, FoldAsk, FoldState, Folding, Of};
 
@@ -75,6 +74,8 @@ struct TableTrace {
     /// none and has a line of the key after the anchors'.
     row: Option<usize>,
     name: String,
+    /// Its whole name, where `name` is a short one.
+    said: String,
     look: (Color32, Dash),
     /// Its swatch's length in the names column: its dash's period at the line weight, at least
     /// `KEY_SWATCH` (`overlay::swatch_length`).
@@ -295,10 +296,7 @@ impl<'a> Graph<'a> {
         // As the web's `tableLabel`: the table's own, else every trace's name.
         let label = || match &table {
             None => table_id.to_owned(),
-            Some(t) => match t.table.label() {
-                Some(label) => label.to_owned(),
-                None => joined_names(&t.traces),
-            },
+            Some(t) => t.said(0..t.traces.len()),
         };
         self.persist_hint_and_name(ui, &mut view, &response, &areas, &label, time);
         if let Some((r, _, scale)) = &scale
@@ -370,9 +368,11 @@ impl<'a> Graph<'a> {
             .map(|(t, place)| {
                 let look = p.trace_look(t.series(), t.colour(), t.dash(), place, ink);
                 let weight = f64::from(p.line_weight);
+                let name = Name::of(self.names, facts, t.channel());
                 TableTrace {
                     row: None,
-                    name: shown_name(self.names, facts, t.channel()).to_owned(),
+                    name: name.shown.to_owned(),
+                    said: name.whole.to_owned(),
                     swatch: overlay::swatch_length(&look.1, weight, f64::from(KEY_SWATCH)) as f32,
                     look,
                     whole: None,
@@ -410,7 +410,7 @@ impl<'a> Graph<'a> {
         }
         let label = match (table.label(), laid_rows.iter().find(|r| !r.digital)) {
             (Some(l), _) => l.to_owned(),
-            (None, Some(row)) => joined_names(row.traces.iter().map(|&k| &traces[k])),
+            (None, Some(row)) => joined(row.traces.iter().map(|&k| &*traces[k].name)),
             (None, None) => String::new(),
         };
         let measurable = |c: usize| {
@@ -756,13 +756,18 @@ fn range_of(w: Rounded) -> ValueRange {
     ValueRange { lo: w.lo, hi: w.hi }
 }
 
-/// `traces`' names, joined as an overlaid row's.
-fn joined_names<'t>(traces: impl IntoIterator<Item = &'t TableTrace>) -> String {
-    let names: Vec<&str> = traces.into_iter().map(|t| t.name.as_str()).collect();
-    names.join(" / ")
+/// Traces' `names`, joined as an overlaid row's.
+fn joined<'t>(names: impl Iterator<Item = &'t str>) -> String {
+    names.collect::<Vec<_>>().join(" / ")
 }
 
 impl Table<'_> {
+    /// Its label for a screen reader, else the whole names of the traces `of` it.
+    fn said(&self, of: impl IntoIterator<Item = usize>) -> String {
+        let names = || joined(of.into_iter().map(|k| &*self.traces[k].said));
+        self.table.label().map_or_else(names, str::to_owned)
+    }
+
     /// Each trace's range as the view shows it: the reader's, `set`, by trace, else its whole
     /// range.
     fn ranges(&self, set: Option<&[Option<ValueRange>]>) -> Vec<Option<ValueRange>> {
@@ -960,32 +965,6 @@ fn draw_axis(
     }
 }
 
-/// A key line's words in the labels' font, its counts, digits grouped by commas, in the
-/// figures'.
-pub(crate) fn key_job(words: &str, p: &Palette) -> LayoutJob {
-    let format = |font: &egui::FontId| TextFormat {
-        valign: egui::Align::Center,
-        ..TextFormat::simple(font.clone(), p.ink_2)
-    };
-    let mut job = LayoutJob::default();
-    let bytes = words.as_bytes();
-    let figure = |i: usize| {
-        let digit = |j: Option<usize>| j.and_then(|j| bytes.get(j)).is_some_and(u8::is_ascii_digit);
-        digit(Some(i)) || (bytes[i] == b',' && digit(i.checked_sub(1)) && digit(Some(i + 1)))
-    };
-    let mut from = 0;
-    while from < bytes.len() {
-        let kind = figure(from);
-        let to = (from..bytes.len())
-            .find(|&i| figure(i) != kind)
-            .unwrap_or(bytes.len());
-        let font = if kind { &p.figures } else { &p.labels };
-        job.append(&words[from..to], 0.0, format(font));
-        from = to;
-    }
-    job
-}
-
 /// The key under the axis, a line each from the plot's left: where its anchor folded any, a
 /// swatch for each of its traces shading from one occurrence to all of them, cut by its dash,
 /// then its words.
@@ -1007,7 +986,7 @@ fn draw_key(
                 x += KEY_SWATCH + SWATCH_GAP;
             }
         }
-        let job = key_job(&line.words, p);
+        let job = p.counted(&line.words, p.ink_2);
         let galley = painter.layout_job(job);
         painter.galley(pos2(x, middle - galley.size().y / 2.0), galley, p.ink_2);
     }

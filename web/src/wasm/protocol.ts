@@ -57,7 +57,10 @@ export type Request =
   | { id: number; op: "sidecarText"; key: string; hand: string; base: string | null; recordingFile: string | null }
   /** The names a hand-written file includes, in its order: the file at `url`, else `hand`, which
    * `where` names in a syntax error. */
-  | { id: number; op: "includes"; url: string | null; hand: string | null; where: string };
+  | { id: number; op: "includes"; url: string | null; hand: string | null; where: string }
+  /** What the channels called `names` show under as one recording's (`RecordingInfo.shown`), those at
+   * `workedOut` worked out from others. */
+  | { id: number; op: "shownNames"; names: string[]; workedOut: number[] };
 
 export type Reply =
   | { id: number; ok: true; value: unknown }

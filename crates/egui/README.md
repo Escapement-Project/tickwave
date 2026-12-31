@@ -177,6 +177,11 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+A channel shows under the name you give it with `Graph::names`, else under its recorded one without the
+scopes that all of the recording's channels share: `testbench.board.i2c.scl` can be `i2c.scl`. The
+pointer over it, a screen reader and what is copied have the whole name. For words of yours beside the
+graph, `Viewer::names` gives both, and a `ChannelSheet` takes them.
+
 `Graph::kept` keeps the first channels of `Graph::order` at the top, where they stay in sight as the
 others scroll under them. A decoder stays there with all its rows. A row then moves only among those
 kept or among the others. Where the kept ones would take over three fifths of what shows, they scroll
@@ -966,9 +971,9 @@ lanes' levels and edges, 1.5 from `from_visuals`. verge keeps that weight and fi
 fonts from its design tokens.
 
 With the `face` feature, `Palette::from(&Face)` takes a face of escapement-tickwave-desktop, the
-project's day or night: its colours, its figures and code fonts for the figures and labels, and
-`from_visuals`' opacities and line weight. Its fonts are the ones that crate's `install` adds, so
-install them before drawing. The demo and the native viewer draw with it.
+project's day or night: its colours, its figures font for the figures and its text font for the
+labels, and `from_visuals`' opacities and line weight. Its fonts are the ones that crate's `install`
+adds, so install them before drawing. The demo and the native viewer draw with it.
 
 `trace` is the trace's colour and the lanes'. None, as `from_visuals` leaves it, takes the colour
 the recording stores ([ANNOTATIONS.md, "The stored view"](../../ANNOTATIONS.md#the-stored-view)) on

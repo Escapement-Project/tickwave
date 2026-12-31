@@ -127,7 +127,7 @@ export class MergedSource implements Source {
   readonly #names: readonly string[];
   readonly #ratios: readonly Ratio[];
   readonly #timebase: Ratio;
-  readonly #info: RecordingInfo;
+  #info: RecordingInfo;
 
   constructor(inputs: readonly MergeInput[]) {
     if (inputs.length === 0) throw new RangeError("a merge needs an input");
@@ -151,6 +151,11 @@ export class MergedSource implements Source {
 
   get mergedInfo(): RecordingInfo {
     return this.#info;
+  }
+
+  /** The names its channels show under (`RecordingInfo.shown`), which the page has to ask for. */
+  set shown(shown: readonly string[]) {
+    this.#info = { ...this.#info, shown };
   }
 
   #merged(): RecordingInfo {

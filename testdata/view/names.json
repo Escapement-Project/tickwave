@@ -1,14 +1,25 @@
 {
-  "about": "Which of a channel's names are paths through a simulator's scopes. One that has no room keeps its end, where any other keeps its beginning. And what a list to choose from calls some.",
+  "about": "Which of a channel's names are paths through a simulator's scopes: one that has no room keeps its end, where any other keeps its beginning. And the names that the channels of a recording show under, some of them worked out from others.",
   "paths": ["top.i2c.scl", "tb/uut/clk", "_top.clk", "\\esc.d0", "io.3", "Größe.x"],
-  "lists": [
-    [["top.i2c.scl", "top.i2c.sda"], ["scl", "sda"]],
-    [["top.i2c.scl", "top.i2s.scl", "top.clk"], ["i2c.scl", "i2s.scl", "clk"]],
-    [["a/top.x", "a/top.y"], ["x", "y"]],
-    [["top.x", "tap.x"], ["top.x", "tap.x"]],
-    [["top.x"], ["x"]],
-    [["top.i2c.scl", "SDA"], ["top.i2c.scl", "SDA"]],
-    [[], []]
-  ],
-  "names": ["SWCLK", "3.3V", "VDD 3.3", "SWD sessions", "end.", ".hidden", "scopes. of", "a b.c", "", "/"]
+  "names": ["SWCLK", "3.3V", "VDD 3.3", "SWD sessions", "end.", ".hidden", "scopes. of", "a b.c", "", "/"],
+  "shown": [
+    { "channels": ["top.i2c.scl", "top.i2c.sda"], "as": ["scl", "sda"] },
+    { "channels": ["top.i2c.scl", "top.spi.scl", "top.clk"], "as": ["i2c.scl", "spi.scl", "clk"] },
+    { "channels": ["tb/uut/clk", "tb/uut/rst"], "as": ["clk", "rst"] },
+    { "channels": ["a/top.x", "a/top.y"], "as": ["x", "y"] },
+    { "channels": ["top.x", "tap.x"], "as": ["top.x", "tap.x"] },
+    { "channels": ["top.i2c", "top.i2c.scl"], "as": ["i2c", "i2c.scl"] },
+    { "channels": ["top.x"], "as": ["x"] },
+    { "channels": [], "as": [] },
+    { "channels": ["top.i2c.scl", "SDA"], "as": ["top.i2c.scl", "SDA"] },
+    { "channels": ["top.i2c.scl", "3.3V"], "as": ["top.i2c.scl", "3.3V"] },
+    { "channels": ["3.3V", "3.5V"], "as": ["3.3V", "3.5V"] },
+    { "note": "A number is no name.", "channels": ["D0.1", "D0.2"], "as": ["D0.1", "D0.2"] },
+    { "channels": ["top.io.3", "top.io.4"], "as": ["io.3", "io.4"] },
+    { "channels": ["top.io.3", "top.io.en"], "as": ["io.3", "io.en"] },
+    { "note": "One wire by the two names it has.", "channels": ["SWDIO/TMS"], "as": ["SWDIO/TMS"] },
+    { "channels": ["top.v", "top.i", "Power"], "worked_out": ["Power"], "as": ["v", "i", "Power"] },
+    { "note": "A channel that is worked out has the name.", "channels": ["top.adc.v", "top.adc.i", "v"], "worked_out": ["v"], "as": ["adc.v", "adc.i", "v"] },
+    { "channels": ["top.v", "top.i", "v"], "worked_out": ["v"], "as": ["top.v", "top.i", "v"] }
+  ]
 }

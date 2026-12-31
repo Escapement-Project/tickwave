@@ -15,6 +15,16 @@ fn node(scene: &mut Scene, label: &str) -> egui::Rect {
     found.unwrap_or_else(|| panic!("no {label}")).rect
 }
 
+/// Opens `list` on a shelf whose top is at `y`.
+fn shelf_from(scene: &mut Scene, list: List, y: f32) {
+    let tall = 260.0;
+    scene.tall = Some(tall);
+    scene.shelf.open(Some(list));
+    scene.quiet();
+    scene.tall = Some(tall + node(scene, "Height of the shelf").top() - y);
+    scene.quiet();
+}
+
 /// Opening the shelf leaves the rows where they stand and says how many it covers. Pressed, that
 /// brings them over it, and shut, the shelf leaves nothing said.
 #[test]
@@ -28,9 +38,8 @@ fn the_rows_a_shelf_covers_come_over_it_when_asked_for() {
     assert!(covered(&mut scene).is_none());
     let (clock, data) = ("Height of SWCLK", "Height of SWDIO");
     let was = (node(&mut scene, clock), node(&mut scene, data));
-    scene.tall = Some(260.0);
-    scene.shelf.open(Some(List::Notes));
-    scene.quiet();
+    let half = (was.0.bottom() + was.1.bottom()) / 2.0;
+    shelf_from(&mut scene, List::Notes, half);
     assert_eq!((node(&mut scene, clock), node(&mut scene, data)), was);
     let says = covered(&mut scene).expect("a row covered");
     let shelf = node(&mut scene, "Height of the shelf");
@@ -78,9 +87,9 @@ fn an_item_picked_in_the_list_has_its_row_come_over_the_shelf() {
     scene.size.y = 858.0;
     let decoded = &mut scene.decoding.decode.as_mut().unwrap().1;
     decoded.open(Some(vec!["wire".to_owned()]));
-    scene.tall = Some(616.0);
-    scene.shelf.open(Some(List::Decoder("wire".to_owned())));
-    scene.whole(vec![]);
+    scene.quiet();
+    let on = scene.on_track("SWD").y;
+    shelf_from(&mut scene, List::Decoder("wire".to_owned()), on);
     while scene.rows_in_sight().len() < 5 {
         scene.quiet();
     }
@@ -128,17 +137,33 @@ fn an_item_cited_has_its_row_over_the_shelf() {
 fn an_item_clicked_where_the_shelf_opens_has_its_row_over_it() {
     let (dir, _) = super::right_click::decoded();
     let sidecar = dir.path().join("swd.annotations.toml");
-    for (height, moves) in [(374.0, true), (900.0, false)] {
+    let shown = |height: f32| {
         let (recording, size) = (fixture("identify-swd.tickwave"), vec2(1440.0, height));
         let mut scene = Scene::open(recording, Some(sidecar.clone()), size);
         scene.state.window = Window::At(377_100_000..377_135_000);
         scene.catalogued();
         scene.quiet();
         let at = scene.on_track("SWD");
+        (scene, at)
+    };
+    let stands = |scene: &mut Scene, at| {
         scene.click(at);
         scene.until("the item stands", |s| s.item().is_some() && s.shelf.shows());
         scene.quiet();
-        let shelf = node(&mut scene, "Height of the shelf").top();
+        node(scene, "Height of the shelf").top()
+    };
+    let (tall, mut short) = (900.0, 900.0);
+    let (mut scene, at) = shown(tall);
+    let mut shelf = stands(&mut scene, at);
+    while shelf >= at.y {
+        short -= 4.0;
+        scene.size.y = short;
+        scene.quiet();
+        shelf = node(&mut scene, "Height of the shelf").top();
+    }
+    for (height, moves) in [(short, true), (tall, false)] {
+        let (mut scene, at) = shown(height);
+        let shelf = stands(&mut scene, at);
         assert_eq!(at.y > shelf, moves, "{at:?} {shelf}");
         let state = &scene.decoding.decode.as_ref().unwrap().1;
         let row = state.chosen.row.expect("its row").at;
@@ -166,7 +191,7 @@ fn a_hidden_channel_comes_back_from_the_rows_end() {
     assert_eq!(had(&mut scene), [], "both have a row");
     scene.whole(vec![pressed(egui::Key::Escape)]);
     let channel = scene
-        .named()
+        .channels
         .iter()
         .position(|c| c.name == "SWDIO")
         .unwrap();

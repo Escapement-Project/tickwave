@@ -687,11 +687,12 @@ function openPage(): void {
   });
   const oneChannel = new ChannelSheet(byId("channel"), {
     cut: (key) => shapedRows?.cut(key),
+    own: (row) => taking.ownOf(row),
     about: (row) => taking.about(row),
     remove(row) {
       const user = taking.rows.find((r) => r.derive && r !== row && operands(r.derive).includes(row.key));
       if (user) {
-        say(`${taking.nameOf(user.key)} is worked out from ${taking.nameOf(row.key)}: remove it first.`);
+        say(`${taking.called(user.key).shown} is worked out from ${taking.called(row.key).shown}: remove it first.`);
         return;
       }
       clear();
@@ -706,7 +707,7 @@ function openPage(): void {
     const info = merged?.mergedInfo ?? captureInfo;
     if (!v || !info) return;
     storing.hidden = false;
-    shapedRows = (v as unknown as { [CAPTURE](own: CaptureOwn): CaptureView })[CAPTURE](taking.own(new Set(info.channels.map((c) => c.name))));
+    shapedRows = (v as unknown as { [CAPTURE](own: CaptureOwn): CaptureView })[CAPTURE](taking.own(info));
     shapedRows.fold(taking.folded);
     for (const r of taking.rows) if (!r.analog) void shapedRows.edges(r.key).then((n) => n !== null && taking.edges(r.key, n));
     showTaken();
@@ -758,7 +759,7 @@ function openPage(): void {
     if (!v || !tb || !row.times) return;
     const asked = taking.shapeOf(row.times, tb);
     if (!asked) {
-      say(badTime(row.key));
+      say(badTime(row.key === row.own ? taking.ownOf(row).shown : row.key));
       return;
     }
     clear();

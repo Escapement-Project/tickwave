@@ -99,10 +99,13 @@ impl Shaping {
         let opened = self.opened.take()?;
         let r = (self.rows.iter()).position(|r| r.channel == opened.channel)?;
         let (mut open, mut left, mut removes) = (true, false, false);
-        let about = self.about(&self.rows[r]);
+        let mut about = self.about(&self.rows[r]);
+        let own = self.shown_own(&self.rows[r]).to_owned();
         let row = &mut self.rows[r];
+        if own != row.own {
+            about = format!("{}\n{about}", row.own);
+        }
         let escaped = ctx.input(|i| i.key_pressed(Key::Escape));
-        let own = row.own.clone();
         let sheet = Sheet::new(id(), &opened.by, look::titled(&own))
             .stands(opened.at, Stands::Under)
             .keeps(&opened.view.places, &opened.view.but)
@@ -141,7 +144,11 @@ impl Shaping {
     /// What `row`'s channel is: for one worked out here, from what, by the names typed.
     fn about(&self, row: &Row) -> String {
         if let Some(derived) = &row.derived {
-            return derived.renamed("", |c| self.named(c)).about();
+            let shown = |source: &str| {
+                let row = self.rows.iter().find(|r| r.source == source);
+                row.map_or(source, |r| self.shown(r)).to_owned()
+            };
+            return derived.renamed("", shown).about();
         }
         match self.edges.get(row.channel) {
             Some(&Some(edges)) => channel_about(false, Some(edges)),

@@ -154,9 +154,8 @@ impl Listing {
     /// What is as wide as any row says: whichever those are, so that no column moves as more come.
     pub fn widest(&self, of: &Scene<'_>) -> Vec<String> {
         if self.of_edges() {
-            let listed = of.listed();
             let says = |end: &PairEnd| {
-                [true, false].map(|sure| alone(listed(end.channel), end.kind, sure))
+                [true, false].map(|sure| alone(of.channel(end.channel), end.kind, sure))
             };
             return self.ends.iter().flat_map(says).collect();
         }
@@ -211,11 +210,13 @@ impl Listing {
             One::Edge { end, .. } => *end,
         };
         let past = matches!(one, One::Pair(p) if self.is_past(p, of.timebase));
-        let label = match one {
-            One::Pair(p) => self.unit.format(p.ticks, of.timebase),
+        let (label, short) = match one {
+            One::Pair(p) => (self.unit.format(p.ticks, of.timebase), None),
             One::Edge { end, sure, .. } => {
                 let end = self.ends[*end];
-                alone(of.listed()(end.channel), end.kind, *sure)
+                let says = |name: &str| alone(name, end.kind, *sure);
+                let name = of.named(end.channel);
+                (says(name.whole), name.is_short().then(|| says(name.shown)))
             }
         };
         Written {
@@ -228,6 +229,7 @@ impl Listing {
                 label,
                 marked: false,
             },
+            short,
             span: at,
             lights: None,
             waits: false,
@@ -241,7 +243,7 @@ impl Listing {
     pub fn text(&self, of: &Scene<'_>) -> String {
         let named = |k: usize| {
             let end = self.ends[k];
-            format!("{} {}", of.channel(end.channel), end.kind.word())
+            format!("{} {}", of.whole(end.channel), end.kind.word())
         };
         let past = (self.limit.as_ref())
             .map(|l| format!("{} {}", self.side.word(), l.says.replace('\u{a0}', " ")));
@@ -269,7 +271,7 @@ impl Listing {
                 }
                 One::Edge { at, end: k, sure } => {
                     let end = self.ends[*k];
-                    let says = alone(of.channel(end.channel), end.kind, *sure);
+                    let says = alone(of.whole(end.channel), end.kind, *sure);
                     format!("{}\t{says}", self.ms(*at, *k, of))
                 }
             });

@@ -94,6 +94,7 @@ pub use graph::{
     Overview, Place, Placing, Rooms, RowAt, RowsMoved, ShapeChange, Share, Shown, Taking,
     TraceState, Wheel, typed_tick,
 };
+pub use layout::{Name, Names};
 #[cfg(feature = "decode")]
 pub use lays::{LaySaid, Lays};
 #[cfg(feature = "decode")]

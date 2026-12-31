@@ -76,7 +76,7 @@ impl Shaping {
         for room in &rooms.heads {
             let g = room.group;
             let met = self.shape.met(g).map(|&met| {
-                let called = |c| self.names_of(c).1.to_owned();
+                let called = |c| self.called_of(c).map(str::to_owned);
                 (met, [met.moved, met.onto].map(|e| called(e.channel)))
             });
             let line = room.rect.with_max_y(room.rect.top() + met::LINE);
@@ -91,8 +91,8 @@ impl Shaping {
             who(&mut ui, p, head, line.with_max_x(names), &mut did);
             let line = line.with_min_x(names);
             let pill = by(&mut ui, p, head, (line, room.grip, clock), &mut did);
-            if let Some((met, called)) = &met {
-                let called = called.each_ref().map(String::as_str);
+            if let Some((met, [moved, onto])) = &met {
+                let called = [0, 1].map(|by| [&*moved[by], &*onto[by]]);
                 let band = room.rect.with_min_x(names);
                 met::show(&mut ui, p, (*met, called), (band, pill));
             }

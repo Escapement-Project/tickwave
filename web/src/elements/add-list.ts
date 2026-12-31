@@ -4,6 +4,7 @@
 
 import type { Analysis } from "../annotations.ts";
 import type { Analyses, AnalysisInfo, Ranked, SettingInfo } from "../decode/protocol.ts";
+import type { Names } from "../render/names.ts";
 import { el, keep } from "./dom.ts";
 import { decoderIcon, icon, type IconName } from "./icons.ts";
 import { putEntries, type Entry } from "./sheet.ts";
@@ -17,8 +18,8 @@ export interface AddListHost {
   /** Loads the decoders of a WASM module for the page's recordings: their names, once this one's
    * analyses have them, or a rejection with why it gives none. */
   load(module: File): Promise<readonly string[]>;
-  /** The name each channel shows under, by its recorded name, where the view's `names` gives one. */
-  names(): ReadonlyMap<string, string>;
+  /** What each channel is called, by its recorded name. */
+  readonly names: Names;
   /** The channels that have no row now, by their recorded names, and giving one its row back. */
   hidden(): readonly string[];
   show(...channels: readonly string[]): void;
@@ -35,6 +36,8 @@ export interface Addable {
   readonly id: string;
   readonly icon: IconName;
   readonly label: string;
+  /** The whole of a channel's name that `label` shortens: it finds the choice too. */
+  readonly whole?: string;
   readonly hint?: string;
   readonly tables: readonly Analysis[];
   readonly settings: readonly (readonly SettingInfo[])[];
@@ -121,10 +124,12 @@ export class AddList {
   }
 
   #addable(): Addable[] {
-    const names = this.#host.names();
     const none = { tables: [], settings: [] };
     const channels = this.#host.hidden();
-    const hidden = channels.map((c): Addable => ({ id: `channel ${c}`, icon: "wave", label: names.get(c) ?? c, hint: "hidden now", back: () => this.#host.show(c), ...none }));
+    const hidden = channels.map((c): Addable => {
+      const { shown, whole } = this.#host.names.of(c);
+      return { id: `channel ${c}`, icon: "wave", label: shown, whole, hint: "hidden now", back: () => this.#host.show(c), ...none };
+    });
     if (channels.length > 1) hidden.unshift({ id: "channels", icon: "wave", label: `All ${channels.length} hidden channels`, back: () => this.#host.show(...channels), ...none });
     hidden.push(...this.#host.hiddenDecoders().map((a): Addable => ({ id: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), label: a.label, hint: "hidden now", back: () => this.#host.showDecoder(a.id), ...none })));
     const offers = (this.#offered?.add ?? []).map((o): Addable => {
@@ -149,9 +154,15 @@ export class AddList {
     let shown: Shown[] = all.map((add) => ({ add, matched: [] }));
     const typed = this.field.value;
     if (typed.trim() !== "") {
-      const ranked = await this.#host.rank(typed, [...all, ...ways].map((x) => x.label));
+      const [ranked, whole] = await Promise.all([
+        this.#host.rank(typed, [...all, ...ways].map((x) => x.label)),
+        this.#host.rank(typed, all.map((x) => x.whole ?? x.label)),
+      ]);
       if (asked !== this.#asked) return;
       shown = ranked.order.flatMap((k, i) => (k < all.length ? [{ add: all[k], matched: ranked.matched[i] }] : []));
+      // Those that their whole name alone finds come after.
+      const found = new Set(ranked.order);
+      shown.push(...whole.order.flatMap((k) => (found.has(k) ? [] : [{ add: all[k], matched: [] }])));
       if (shown.length === 0) way = ways[ranked.order[0] - all.length];
     }
     [this.#shown, this.#way] = [shown, way ?? null];
@@ -172,6 +183,7 @@ export class AddList {
       [...add.label].forEach((ch, k) => label.append(hit.has(k) ? el("span", "matched", ch) : ch));
       o.append(icon(add.icon), label);
       if (add.hint) o.append(el("span", "aside", add.hint));
+      if (add.whole && add.whole !== add.label) [o.title, o.ariaLabel] = [add.whole, `${add.whole}, ${add.hint}`];
       // The field keeps the focus.
       o.addEventListener("pointerdown", (e) => e.preventDefault());
       o.addEventListener("click", () => this.#take(i));
@@ -181,7 +193,7 @@ export class AddList {
     const some = this.#shown.length > 0;
     const none = cannot !== null ? `Decoders: ${cannot}` : some || this.#way ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
     this.#options.classList.toggle("waiting", this.#offered === null && cannot === null);
-    const choices = this.#shown.map(({ add: { icon, label, hint }, matched }) => [icon, label, hint, matched]);
+    const choices = this.#shown.map(({ add: { icon, label, whole, hint }, matched }) => [icon, label, whole, hint, matched]);
     // The decoders can come while one of them is held down.
     keep(this.#options, none === null ? choices : [...choices, none], (i) => (i < choices.length ? row(i) : el("div", "none", none!)));
     this.#light(this.#lit);

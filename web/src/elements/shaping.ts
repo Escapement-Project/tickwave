@@ -775,7 +775,7 @@ export class ShapingEditor {
       g.style.top = `${r.top}px`;
       g.style.height = `${r.height}px`;
       const info = this.#host.loaded()!.info;
-      const name = this.#host.plot.shownName(r.track.channel);
+      const name = this.#host.plot.wholeName(r.track.channel);
       pair?.[0].setAttribute("aria-label", `Start of what is kept of ${name}`);
       pair?.[1].setAttribute("aria-label", `End of what is kept of ${name}`);
       g.setAttribute("aria-label", gripLabel(name, this.#own(i), info.timebase, readingStep(info, [i]), false));

@@ -65,6 +65,8 @@ export interface Row {
   /** Its kind's name, where the list names each row's. */
   readonly kind: string | null;
   readonly words: string | (() => Node);
+  /** Its words with a channel's whole name, where they have a shorter one. */
+  readonly whole?: string;
   /** Not decoded yet: it says about when it is. */
   readonly waits?: boolean;
   /** Marked on its track. */
@@ -1466,7 +1468,7 @@ export class List {
       mark.title = "Marked on its track";
       words.append(mark);
     }
-    if (typeof row.words === "string") words.title = row.words;
+    if (typeof row.words === "string") words.title = row.whole ?? row.words;
     e.append(row.icon ? icon(row.icon) : el("span", null), el("span", "time figures", row.time), words);
     if (row.waits) return e;
     e.addEventListener("click", () => {

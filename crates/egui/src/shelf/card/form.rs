@@ -14,6 +14,7 @@ use super::{Beam, How, View};
 use crate::draw::{Pen, swatch};
 use crate::graph::Shown;
 use crate::keys::{self, KEYS, Press};
+use crate::layout::Name;
 use crate::modal;
 use crate::pick::{self, Choice, Pick};
 use crate::shelf::icons::{self, Mark};
@@ -194,16 +195,11 @@ impl Parts for One<'_, '_> {
 }
 
 impl One<'_, '_> {
-    fn sized(&self, by: f32) -> FontId {
-        let labels = &self.sheet.inks.p.labels;
-        FontId::new(labels.size * by / 13.0, labels.family.clone())
-    }
-
     fn heading(&self, ui: &mut Ui) {
         let p = self.sheet.inks.p;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
-            let font = self.sized(14.0);
+            let font = p.labels.clone();
             let tall = ui.fonts_mut(|f| f.row_height(&font)).max(icons::ROOM);
             let (_, at) = ui.allocate_space(vec2(icons::ROOM, tall));
             let mark = match self.form.fresh() {
@@ -301,7 +297,8 @@ impl One<'_, '_> {
             };
             ui.memory_mut(|m| m.request_focus(to));
         }
-        let (label, text) = (self.sized(16.0), self.sized(14.0));
+        let text = self.sheet.inks.p.labels.clone();
+        let label = FontId::new(text.size + 2.0, text.family.clone());
         let named = self.form.named().map(|n| (n.label.clone(), n.text.clone()));
         let (its, more) = named.unwrap_or_default();
         let or = |its: String, says: &str| match its.is_empty() {
@@ -361,14 +358,15 @@ impl One<'_, '_> {
                 self.form.press_channel(None);
             }
             for (c, channel) in scene.facts.channels.iter().enumerate() {
-                let says = scene.channel(c);
+                let name = scene.named(c);
                 let chip = Chip {
                     can,
                     ticks: true,
-                    ..Chip::new(says, self.form.is_on(c))
+                    ..Chip::new(name.shown, self.form.is_on(c))
                 };
                 let mut r = self.chip(ui, chip);
-                if says != channel.name {
+                icons::named(&r, name.whole);
+                if name.shown != channel.name {
                     r = r.on_hover_text(&channel.name);
                 }
                 if r.clicked() {
@@ -531,12 +529,23 @@ impl One<'_, '_> {
             return;
         }
         let on = (0..scene.facts.channels.len()).filter(|&c| self.form.is_on(c));
-        let on: Vec<&str> = on.map(|c| scene.channel(c)).collect();
-        let says = match on.is_empty() {
+        let on: Vec<Name<'_>> = on.map(|c| scene.named(c)).collect();
+        let says = |name: fn(&Name<'_>) -> String| match on.is_empty() {
             true => "who drives the wires".to_owned(),
-            false => format!("who drives {}", on.join(", ")),
+            false => format!(
+                "who drives {}",
+                on.iter().map(name).collect::<Vec<_>>().join(", ")
+            ),
         };
-        ui.add(Label::new(self.sheet.text(says, &inks.name, inks.p.ink_2)).wrap());
+        let whole = says(|name| name.whole.to_owned());
+        let says = says(|name| name.shown.to_owned());
+        let short = says != whole;
+        let label = Label::new(self.sheet.text(says, &inks.p.labels, inks.p.ink_2));
+        let label = ui.add(label.wrap());
+        if short {
+            label.widget_info(|| WidgetInfo::labeled(Is::Label, true, &whole));
+            label.on_hover_text(whole);
+        }
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
@@ -558,19 +567,17 @@ impl One<'_, '_> {
     /// Of which wire, and each measure with its figure over the note as its ends stand.
     fn measures(&mut self, ui: &mut Ui) {
         let (scene, p) = (self.sheet.scene, self.sheet.inks.p);
-        let shown = |name: &str| {
-            let place = scene.facts.channels.iter().position(|c| c.name == *name);
-            place.map_or(name, |c| scene.channel(c)).to_owned()
-        };
         let wires: Vec<String> = self.form.wires().map(str::to_owned).collect();
-        let names: Vec<String> = wires.iter().map(|w| shown(w)).collect();
+        let place = |name: &String| scene.facts.channels.iter().position(|c| c.name == *name);
+        let choice = |name| place(name).map_or(Choice::new(name), |c| scene.choice(c));
+        let choices: Vec<Choice<'_>> = wires.iter().map(choice).collect();
+        let names: Vec<String> = choices.iter().map(|c| c.label.to_owned()).collect();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-            let choices: Vec<Choice<'_>> = names.iter().map(|n| Choice::new(n)).collect();
             let wide = pick::width(ui, &names);
             let id = self.id.with("wire");
-            let of = shown(self.form.wire());
             let now = wires.iter().position(|w| w == self.form.wire());
+            let of = now.map_or(self.form.wire(), |k| choices[k].label);
             let choose = Pick::new(id, of, "Of which wire", &choices).width(wide);
             let choose = choose.current(now);
             let (button, taken) = pick::pick(ui, p, &choose);

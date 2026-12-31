@@ -208,7 +208,7 @@ fn a_row_moved_takes_those_that_share_it_along() {
     let (_dir, recording) = copy("");
     let mut scene = open(&recording);
     put(&mut scene, "V3", "V5");
-    let v3 = scene.named().iter().position(|c| c.name == "V3").unwrap();
+    let v3 = scene.channels.iter().position(|c| c.name == "V3").unwrap();
     for hidden in [false, true] {
         scene.rows.set(v3, !hidden);
         for _ in 0..2 {

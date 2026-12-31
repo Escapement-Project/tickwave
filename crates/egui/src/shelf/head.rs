@@ -30,7 +30,7 @@ use crate::controls::{end, joined, menu_item, signed, signed_width};
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS, Press};
 use crate::modal::button_height;
-use crate::palette::Palette;
+use crate::palette::{Palette, in_line};
 use crate::pick::{self, Choice, Pick};
 
 /// The room over and under the head's controls.
@@ -44,7 +44,7 @@ const BAR: f32 = 120.0;
 const ROOMY: f32 = 600.0;
 
 /// How tall a chip is, its corners at its ends, and how wide the mark at its end is.
-const CHIP: f32 = 22.0;
+const CHIP: f32 = 24.0;
 const LEFT: CornerRadius = CornerRadius {
     nw: 12,
     sw: 12,
@@ -670,6 +670,8 @@ impl Head<'_> {
             left.max.x = ui.min_rect().left().min(left.right()) - PAD;
         }
         let ui = &mut row_in(ui, left, "groups");
+        let spacing = ui.spacing_mut();
+        (spacing.interact_size.y, spacing.button_padding.y) = (CHIP, 2.0);
         if groups {
             // The way back is there however many groups come and however far they scroll.
             let all = ("all", self.body.of);
@@ -702,10 +704,9 @@ impl Head<'_> {
         let mut job = egui::text::LayoutJob::default();
         let ink = if on { ui.visuals().panel_fill } else { p.ink };
         let quiet = if on { ink } else { p.ink_2 };
-        let format = |font: &egui::FontId, ink| egui::TextFormat::simple(font.clone(), ink);
         let named = if to.is_some() { ink } else { quiet };
-        job.append(words, 0.0, format(&p.labels, named));
-        job.append(&grouped(count as u64), 6.0, format(&p.figures, quiet));
+        job.append(words, 0.0, in_line(&p.labels, named));
+        job.append(&grouped(count as u64), 6.0, in_line(&p.figures, quiet));
         let mut button = Button::selectable(on, job)
             .corner_radius(corners)
             .min_size(vec2(0.0, CHIP));
@@ -766,9 +767,8 @@ impl Head<'_> {
     fn quiet(&self, ui: &mut Ui, says: &str, count: usize) -> f32 {
         let p = self.scene.p;
         let mut job = egui::text::LayoutJob::default();
-        let format = |font: &egui::FontId| egui::TextFormat::simple(font.clone(), p.ink_2);
-        job.append(says, 0.0, format(&p.labels));
-        job.append(&grouped(count as u64), 6.0, format(&p.figures));
+        job.append(says, 0.0, in_line(&p.labels, p.ink_2));
+        job.append(&grouped(count as u64), 6.0, in_line(&p.figures, p.ink_2));
         let said = job.text.clone();
         let galley = ui.painter().layout_job(job);
         let pad = ui.spacing().button_padding;
@@ -849,7 +849,7 @@ impl Head<'_> {
             let room = traces.widest_total(self.scene);
             summed(ui, p, &says, (sum, room));
         } else if !says.is_empty() {
-            ui.add(Label::new(quiet(says)).extend());
+            ui.add(Label::new(p.counted(&says, p.ink_2)).extend());
         }
         if let Some(share) = figures.part()
             && foot::meter(ui, p, (share, figures.stopped()))
@@ -879,21 +879,21 @@ fn summed(
     count: &str,
     ((sum, tip), room): ((String, String), Option<String>),
 ) {
-    let count = (!count.is_empty()).then(|| format!("{count},"));
-    let wide = |says: &str| {
-        let says = (ui.painter()).layout_no_wrap(says.to_owned(), p.figures.clone(), p.ink);
+    let count = (!count.is_empty()).then(|| p.counted(&format!("{count},"), p.ink_2));
+    let count = count.map(|count| ui.painter().layout_job(count));
+    let wide = |says: String| {
+        let says = (ui.painter()).layout_no_wrap(says, p.figures.clone(), p.ink);
         says.size().x.ceil()
     };
     let gap = ui.spacing().item_spacing.x;
-    let first = count.as_ref().map_or(0.0, |says| wide(says) + gap);
-    let size = vec2(first + room.map_or(0.0, |room| wide(&room)), CHIP);
+    let first = (count.as_ref()).map_or(0.0, |count| count.size().x.ceil() + gap);
+    let size = vec2(first + room.map_or(0.0, wide), CHIP);
     // Its two parts read from the left.
     let row = Layout::left_to_right(Align::Center);
     ui.allocate_ui_with_layout(size, row, |ui| {
         ui.set_min_width(size.x);
         if let Some(count) = count {
-            let count = RichText::new(count).font(p.figures.clone());
-            ui.add(Label::new(count.color(p.ink_2)).extend());
+            ui.add(Label::new(count).extend());
         }
         let sum = RichText::new(sum).font(p.figures.clone()).color(p.ink);
         ui.add(Label::new(sum).extend()).on_hover_text(tip);
@@ -977,13 +977,12 @@ fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
     let read: Vec<usize> = (0..channels.len())
         .filter(|&c| channels[c].unavailable.is_none())
         .collect();
-    let listed = scene.listed();
-    let choices: Vec<Choice<'_>> = read.iter().map(|&c| Choice::new(listed(c))).collect();
+    let choices: Vec<Choice<'_>> = read.iter().map(|&c| scene.choice(c)).collect();
     let id = ui.scope_id().with("trace");
-    let choose = Pick::new(id, listed(now), "Channel", &choices)
+    let choose = Pick::new(id, scene.channel(now), "Channel", &choices)
         .current(read.iter().position(|&c| c == now));
     let (button, taken) = pick::pick(ui, p, &choose);
-    icons::named(&button, &format!("Channel: {}", scene.channel(now)));
+    icons::named(&button, &format!("Channel: {}", scene.whole(now)));
     button.on_hover_text("The channel of the small traces");
     if let Some(k) = taken {
         did.acts.push(Act::Trace(read[k]));

@@ -442,6 +442,7 @@ impl<'a> Sheet<'a> {
 pub struct Entry<'a> {
     mark: Mark,
     words: &'a str,
+    whole: Option<&'a str>,
     key: Option<Press>,
     says: Option<&'a str>,
     off: Option<&'a str>,
@@ -456,6 +457,7 @@ impl<'a> Entry<'a> {
         Self {
             mark,
             words,
+            whole: None,
             key: None,
             says: None,
             off: None,
@@ -464,6 +466,12 @@ impl<'a> Entry<'a> {
             stays: false,
             lit: false,
         }
+    }
+
+    /// Its words with a channel's whole name, where they have a shorter one: a screen reader has these.
+    pub fn whole(mut self, whole: Option<&'a str>) -> Self {
+        self.whole = whole;
+        self
     }
 
     /// Its words, where it can be pressed.
@@ -520,7 +528,7 @@ impl<'a> Entry<'a> {
     /// Lays it out, and whether it was pressed, which shuts the sheet unless it `stays`.
     pub fn show(self, ui: &mut Ui, p: &Palette) -> bool {
         let font = words_font(ui);
-        let quiet = FontId::new(p.labels.size, font.family.clone());
+        let quiet = FontId::new(p.small().size, font.family.clone());
         let wide = ui.available_width();
         let key = self.key.filter(|_| self.off.is_none());
         let key = key.map(|k| laid(ui, &k.text(ui.ctx()), p.figures.clone(), wide));
@@ -538,7 +546,8 @@ impl<'a> Entry<'a> {
         };
         let r = ui.interact(row, id, Sense::click());
         let enabled = self.off.is_none() && !self.waits && ui.is_enabled();
-        r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, self.words));
+        let said = self.whole.unwrap_or(self.words);
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, said));
         ui.ctx().accesskit_node_builder(id, |n| {
             if let Some(on) = self.on {
                 n.set_expanded(on);
@@ -570,7 +579,7 @@ impl<'a> Entry<'a> {
             ui.painter().galley(at, why, p.ink_2);
         }
         let pressed = enabled && r.clicked();
-        if let Some(says) = self.says {
+        if let Some(says) = self.says.or(self.whole) {
             r.on_hover_text(says);
         }
         if pressed {

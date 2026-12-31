@@ -129,6 +129,8 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
     case "includes":
       if (m.url) return handJson(await fetchText(m.url, signal), unescaped(new URL(m.url).pathname)).include;
       return handJson(m.hand ?? "", m.where).include;
+    case "shownNames":
+      return (await loadModule())().shownNames(m.names, Uint32Array.from(m.workedOut));
     case "tail":
       return (await recording(m.key)).tail();
     case "read":

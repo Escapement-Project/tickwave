@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use egui::TextureHandle;
 use escapement_tickwave_present::persistence::{
-    Anchor, Channel, Decoder, Holds, Noted, USUAL_OF, Usual, View, Views,
+    Anchor, By, Channel, Decoder, Holds, Noted, USUAL_OF, Usual, View, Views,
 };
 use escapement_tickwave_view::format::annotations::persistence::{
     Edge, Persistence as Table, SpanOf,
@@ -22,7 +22,7 @@ use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairReader};
 use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 
-use crate::layout::shown_name;
+use crate::layout::Name;
 use crate::viewer::{Alone, Facts, Folding, Viewer, insist};
 use crate::{Cursors, ViewState, Window};
 use marks::Marks;
@@ -250,13 +250,13 @@ impl Lays {
     }
 
     /// What a view taken at `at` is at: "every rise of SCL".
-    pub fn every(&self, at: &Anchor) -> String {
-        self.holds.every(at)
+    pub fn every(&self, at: &Anchor, by: By) -> String {
+        self.holds.every(at, by)
     }
 
     /// What a picture of the view that shows says it is: "At every rise of SCL".
-    pub fn said(&self) -> Option<String> {
-        Some(self.holds.said(self.table()?))
+    pub fn said(&self, by: By) -> Option<String> {
+        Some(self.holds.said(self.table()?, by))
     }
 
     /// The id of the view that shows, None for the timeline.
@@ -289,7 +289,7 @@ impl Lays {
 
     /// What the view that shows, or that a press goes to, is called, and how many it took, None where
     /// the recording has come to hold others since.
-    pub fn named(&self) -> Option<(String, Option<u64>)> {
+    pub fn named(&self, by: By) -> Option<(String, Option<u64>)> {
         let table = &self.views.latest()?.table;
         let counted = self.counted.get(&table.id);
         let stands = |c: &&Counted| {
@@ -298,8 +298,8 @@ impl Lays {
         };
         let count = counted.filter(stands).map(|c| c.n);
         let name = match (&table.label, count) {
-            (None, Some(n)) => self.holds.many(&table.anchor, n),
-            _ => self.holds.named(table),
+            (None, Some(n)) => self.holds.many(&table.anchor, n, by),
+            _ => self.holds.named(table, by),
         };
         Some((name, count))
     }
@@ -333,7 +333,7 @@ impl Lays {
     /// Takes the view that shows away, for the timeline.
     pub fn take_away(&mut self) {
         if let Some(gone) = self.views.take_away() {
-            let name = self.holds.named(&gone.table);
+            let name = self.holds.named(&gone.table, By::Shown);
             self.said = Some(LaySaid::TakenAway(name));
         }
     }
@@ -677,9 +677,11 @@ fn channels(viewer: &Viewer, facts: &Facts, names: &[(usize, &str)]) -> Vec<Chan
     let all = facts.channels.iter().enumerate();
     let channel = |(c, info): (usize, &ChannelInfo)| {
         let digital = matches!(info.kind, ChannelKind::Digital);
+        let name = Name::of(names, facts, c);
         Channel {
             name: info.name.clone(),
-            shown: shown_name(names, facts, c).to_owned(),
+            shown: name.shown.to_owned(),
+            whole: name.is_short().then(|| name.whole.to_owned()),
             digital,
             unit: (!digital).then(|| info.unit.clone()),
             edges: edges(c),

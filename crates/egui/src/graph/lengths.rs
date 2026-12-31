@@ -97,10 +97,10 @@ pub(super) fn show(
         let Some(of) = lengths.of(channel) else {
             continue;
         };
-        name(&r, f.name(channel), of);
+        name(&r, f.named(channel).whole, of);
         let cell = Rect::from_x_y_ranges(f.layout.gutter.x_range(), rect.y_range());
         draw(ui.painter(), f, (rect, cell), of);
-        if cross(ui, f, cell, (id, f.name(channel))) {
+        if cross(ui, f, cell, (id, f.named(channel).whole)) {
             shut = Some(channel);
         }
         let pointed = (lengths.pointed.as_ref()).filter(|p| p.channel == channel && r.hovered());
@@ -139,7 +139,7 @@ fn draw(
 ) {
     let (l, p) = (f.layout, f.palette);
     let smaller = |font: &egui::FontId| egui::FontId {
-        size: font.size - draw::SMALLER,
+        size: font.size - crate::palette::SMALLER,
         ..font.clone()
     };
     let said = match of.drawn.is_none() && of.waits() {
