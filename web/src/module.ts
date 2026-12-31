@@ -47,8 +47,18 @@ export function loaderOf(url: URL, init: (from: { module_or_path: WebAssembly.Mo
   let told = false;
   return async () => {
     await init({ module_or_path: await module() });
-    const language = told ? null : spoken();
+    if (!told) tell(speak);
     told = true;
-    if (language) speak(JSON.stringify(language));
   };
+}
+
+/** Has a module `speak` as the page does, or English where there is something wrong with the language: a
+ * recording opens all the same. */
+export function tell(speak: (json: string) => void): void {
+  const language = spoken();
+  try {
+    if (language) speak(JSON.stringify(language));
+  } catch (e) {
+    console.error(`tickwave: the page's language doesn't read: ${e instanceof Error ? e.message : e}`);
+  }
 }
