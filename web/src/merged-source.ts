@@ -6,7 +6,8 @@
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
-import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, product, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
+import type { Grid } from "./render/columns.ts";
+import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, placedTrace, product, tickOf, type Channel, type Crossing, type CrossingTrace, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -284,6 +285,30 @@ export class MergedSource implements Source {
   level(channel: number, text: string, shown: string): Promise<string | null> {
     const { input, channel: c } = this.#origins[channel];
     return this.#inputs[input].source.level!(c, text, shown);
+  }
+
+  rests(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null> {
+    const { source, c } = this.#sampled(channel, 0, 0);
+    return source.rests!(c, apart, signal);
+  }
+
+  /** To within one of the input's ticks. */
+  async crossingTrace(channel: number, at: Thresholds, grid: Grid, signal?: AbortSignal): Promise<CrossingTrace> {
+    const { source, c, q } = this.#sampled(channel, 0, 0);
+    const times = q.num / q.den;
+    const got = await source.crossingTrace!(c, at, { ...grid, x0: grid.x0 / times, per: grid.per / times }, signal);
+    return placedTrace(got, times, (t) => scaled(t, q));
+  }
+
+  async crossingNear(channel: number, at: Thresholds, tick: number, within: number, signal?: AbortSignal): Promise<Crossing | null> {
+    const { source, c, s, q } = this.#sampled(channel, tick, tick);
+    const got = await source.crossingNear!(c, at, s, (within * q.den) / q.num, signal);
+    return got && { ...got, tick: scaled(got.tick, q) };
+  }
+
+  crossingCount(channel: number, at: Thresholds, signal?: AbortSignal): Promise<number> {
+    const { source, c } = this.#sampled(channel, 0, 0);
+    return source.crossingCount!(c, at, signal);
   }
 
   #sampled(channel: number, start: number, end: number): { source: Source; c: number; s: number; e: number; q: Ratio } {

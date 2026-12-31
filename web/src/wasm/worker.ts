@@ -103,6 +103,14 @@ async function handle(m: Request, signal: AbortSignal): Promise<unknown> {
       return (await recording(m.key)).swings(m.channel, m.levels, m.start, m.end, m.atMost, signal);
     case "level":
       return (await recording(m.key)).level(m.channel, m.text, m.shown);
+    case "rests":
+      return (await recording(m.key)).rests(m.channel, m.apart, signal);
+    case "crossingTrace":
+      return (await recording(m.key)).crossingTrace(m.channel, m.at, m.grid, signal);
+    case "crossingNear":
+      return (await recording(m.key)).crossingNear(m.channel, m.at, m.tick, m.within, signal);
+    case "crossingCount":
+      return (await recording(m.key)).crossingCount(m.channel, m.at, signal);
     case "overview":
       return (await recording(m.key)).overview(m.channel, m.start, m.end, m.maxBucket, signal);
     case "sidecar": {

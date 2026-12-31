@@ -2,6 +2,7 @@
 //! asks for a span of a channel at a time (`reads`), or for the annotations the file bundles; where
 //! a call lacks bytes, it says which, and JavaScript fetches those, hands them in and asks again.
 
+mod crossings;
 mod lengths;
 mod pairs;
 mod reads;
@@ -23,6 +24,7 @@ use escapement_tickwave_format::header::{
 };
 #[cfg(feature = "annotations")]
 use escapement_tickwave_format::record::MAX_BUNDLE;
+use escapement_tickwave_look::Tails;
 #[cfg(feature = "annotations")]
 use escapement_tickwave_present::persistence::{Anchor, Channel, Holds};
 use escapement_tickwave_view as view;
@@ -92,6 +94,7 @@ pub struct Recording {
     /// The recording as a page reads it a span at a time (`reads`), over the bytes handed in.
     view: view::Recording,
     held: Arc<view::Held>,
+    tails: Tails,
     footer: Footer,
     header: String,
     /// The bytes the last call that read lacked.
@@ -123,6 +126,7 @@ impl Recording {
             header: String::from_utf8_lossy(stored).into_owned(),
             view,
             held,
+            tails: Tails::default(),
             footer,
             missing: RefCell::default(),
             files: OnceCell::new(),

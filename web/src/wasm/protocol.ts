@@ -2,7 +2,9 @@
 
 import type { PairsAsk } from "../pairs.ts";
 import type { CyclesAsk } from "../readouts.ts";
+import type { Grid } from "../render/columns.ts";
 import type { DotsAsk, PulseAsk } from "../render/lengths.ts";
+import type { Thresholds } from "../source.ts";
 
 /** The first read of a recording's head, unless the page configures another (FORMAT.md). */
 export const FIRST_READ = 32 * 1024;
@@ -30,6 +32,10 @@ export type Request =
   | { id: number; op: "swings"; key: string; channel: number; levels: readonly [string, string]; start: number; end: number; atMost: number }
   /** How a level typed for a channel reads, or null where it is none. */
   | { id: number; op: "level"; key: string; channel: number; text: string; shown: string }
+  | { id: number; op: "rests"; key: string; channel: number; apart: number }
+  | { id: number; op: "crossingTrace"; key: string; channel: number; at: Thresholds; grid: Grid }
+  | { id: number; op: "crossingNear"; key: string; channel: number; at: Thresholds; tick: number; within: number }
+  | { id: number; op: "crossingCount"; key: string; channel: number; at: Thresholds }
   | { id: number; op: "overview"; key: string; channel: number; start: number; end: number; maxBucket: number }
   | { id: number; op: "sidecar"; key: string; url: string; recordingFile: string | null }
   /** The bundled annotations the parts meeting ticks `span` hold, with every part read before; all
