@@ -18,6 +18,7 @@ __all__ = [
     "Recording",
     "Samples",
     "convert",
+    "merge",
     "open",
 ]
 
@@ -32,6 +33,11 @@ def convert(
     source: str | PathLike[str],
     path: str | PathLike[str],
     channels: Mapping[str, str] | None = None,
+) -> Recording: ...
+def merge(
+    recordings: Sequence[Recording],
+    path: str | PathLike[str],
+    align: Sequence[str | _Tick] | None = None,
 ) -> Recording: ...
 def _convert_one_capture(
     source: str | PathLike[str], path: str | PathLike[str], channels: Mapping[str, str], rate: Any
@@ -88,6 +94,12 @@ class Recording:
         stop: _Tick | str | None = None,
         recipe: str | PathLike[str] | Sequence[str] | None = None,
     ) -> Items: ...
+    def trim(
+        self,
+        path: str | PathLike[str],
+        start: _Tick | str | None = None,
+        stop: _Tick | str | None = None,
+    ) -> Recording: ...
 
 @final
 class Channel:

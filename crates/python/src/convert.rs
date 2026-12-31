@@ -2,16 +2,11 @@
 
 use std::fmt::Display;
 use std::fs::File;
-use std::io;
-use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use escapement_tickwave_files::Staged;
 use escapement_tickwave_import::capture::{Capture, Described, NotCapture};
-use escapement_tickwave_import::convert::{Error, Pass, Progress, Settings, Step};
-use escapement_tickwave_import::input::Input;
+use escapement_tickwave_import::convert::{Error, Settings};
 use escapement_tickwave_import::saleae::{self, SampleRate};
 use escapement_tickwave_view::Bytes;
 use escapement_tickwave_view::format::encode::EncodeError;
@@ -22,72 +17,13 @@ use pyo3::prelude::*;
 use pyo3::types::PyMapping;
 
 use crate::error::{Failed, no_memory, raise, tell, warn};
-use crate::held::{look, look_now, released};
+use crate::held::{Reading, Stop, look_now, released};
 use crate::recording::Recording;
-
-/// How much of a capture is read between two looks for a Ctrl-C.
-const PIECE: usize = 1 << 20;
-
-/// A capture's file. It is read and not mapped, since one cut short while it is mapped ends the
-/// interpreter.
-struct Reading {
-    file: File,
-    path: PathBuf,
-    size: u64,
-}
-
-impl Reading {
-    fn open(path: &Path) -> io::Result<Arc<dyn Input>> {
-        let file = File::open(path)?;
-        Ok(Arc::new(Self {
-            size: Bytes::size(&file)?,
-            file,
-            path: path.to_owned(),
-        }))
-    }
-}
-
-impl Input for Reading {
-    fn size(&self) -> u64 {
-        self.size
-    }
-
-    /// Ends the conversion by unwinding where the read fails or a signal stops it: `released` gives
-    /// back why.
-    fn read_at(&self, mut offset: u64, buf: &mut [u8]) {
-        for piece in buf.chunks_mut(PIECE) {
-            let read = look().and_then(|()| Bytes::read_at(&self.file, offset, piece));
-            if let Err(e) = read {
-                resume_unwind(Box::new(Failed::File(self.path.clone(), e)));
-            }
-            offset += piece.len() as u64;
-        }
-    }
-}
-
-/// Stops a conversion at a signal. What it reads of a file may be in memory long before it is
-/// done.
-struct Stop(Arc<AtomicBool>);
-
-impl Progress for Stop {
-    fn start(&self, _: Pass<'_>, _: u64) -> Step {
-        let stop = Arc::clone(&self.0);
-        Arc::new(move |_| {
-            if look().is_err() {
-                stop.store(true, Ordering::Relaxed);
-            }
-        })
-    }
-
-    fn stop(&self) -> Option<Arc<AtomicBool>> {
-        Some(Arc::clone(&self.0))
-    }
-}
 
 /// The capture at `path`.
 fn capture(path: &Path) -> Result<Capture, Failed> {
     let said = |why: String| Failed::Said(format!("{}: {why}", path.display()));
-    let capture = Capture::at_by(path, &Reading::open).map_err(|e| match e {
+    let capture = Capture::at_by(path, &Reading::file).map_err(|e| match e {
         NotCapture::Io(e) => Failed::File(path.to_owned(), e),
         NotCapture::Unknown if is_recording(path) => {
             said("this is a recording already: open it".into())
@@ -166,7 +102,7 @@ fn convert_to(
     let capture = capture(from)?;
     let described: Described = capture.describe().map_err(|e| refused(e, from, to))?;
     let channels = channels.unwrap_or_else(|| described.as_named());
-    let stop = Stop(Arc::new(AtomicBool::new(false)));
+    let stop = Stop::default();
     let settings = Settings::default();
     let mut convert = |rate| capture.convert(&channels, rate, &settings, &stop, staged.file());
     // An export that records its rate knows better.

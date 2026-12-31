@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Python
+
+- `rec.trim` writes part of a recording to a new one, and `tickwave.merge` puts several on one time axis.
+  Notes and decoders come along.
+
 ## v0.5.0
 
 ### Both viewers
