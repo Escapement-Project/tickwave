@@ -16,6 +16,7 @@
 ### On the web
 
 - N and P pass over an error you've just said to expect.
+- Dragging and zooming a recording with a hundred channels or more goes smoother.
 
 ### The native viewer
 
