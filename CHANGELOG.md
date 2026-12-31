@@ -93,7 +93,8 @@
   analog channel rests at, for the levels to lie between. `names` says what the channels of a recording
   show under.
 - **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
-- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved.
+- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved. With
+  `Recording::with_annotations_moved` you say it yourself.
 
 ## v0.4.0
 
