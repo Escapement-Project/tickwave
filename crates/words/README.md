@@ -31,15 +31,20 @@ A language is one JSON file for both viewers. It has its words under each text's
 - The parts in braces are filled in as the program runs. Put them in any order.
 - A text that counts has a form for each of the language's plurals, by [CLDR's names](https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html).
 - A text before a `|` says in which sense its English is meant.
-- A text that isn't there shows in English.
+- A text that is blank or isn't there shows in English.
+- Words that lack one of the text's parts, or name one that it doesn't have, are an error: the viewer says which and stays
+  in English. A form of a text that counts can leave a part out.
 
-`.github/scripts/words.py list` writes such a file with every text and no words. To see it in the app, start it with
+`.github/scripts/words.py list` writes such a file with every text blank. To see it in the app, start it with
 `TICKWAVE_LANGUAGE=ru.json tickwave-viewer`.
 
 ## Adding a text
 
 - Say a whole sentence, not pieces that the code joins: another language orders them otherwise.
 - Give the same text the same names of its parts in both viewers. `words.py list` says where they differ.
+- A constant or a table holds its texts as `tr_mark!("Take it out")`, and `of` says one where it's shown. `tr_mark!` gives no
+  string, so a text that nothing says doesn't build. On the page they are `trMark` and `of`, and `trKey` is for English that
+  is a key too.
 - Where one English word has two senses, such as "Open" on a button and "open" for a file that is, use `tr_in!("a file's state",
   "open")`.
 - A figure in a sentence may have a look of its own, such as bold. `either_side(tr_parts!("the first {n} of {all}"), "n", …)`
