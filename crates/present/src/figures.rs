@@ -14,6 +14,9 @@ pub const STARTS: &str = "as it starts";
 /// The most rows listed by what they come to.
 pub const LISTED: usize = 10_000;
 
+/// The most samples read one by one for a row's figure: the page's `SAMPLES_AT_MOST`.
+pub const SAMPLES_AT_MOST: u64 = 4_000_000;
+
 /// A figure of a channel over a stretch of time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Figure {

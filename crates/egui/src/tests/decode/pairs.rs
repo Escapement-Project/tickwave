@@ -16,16 +16,16 @@ use super::shelf::TIMING;
 use super::*;
 use crate::{CursorTools, Cursors, Overview};
 
-struct Timed {
+pub(super) struct Timed {
     viewer: Viewer,
     state: ViewState,
     decode: Decode,
     decoded: DecodeState,
-    shelf: ShelfState,
+    pub shelf: ShelfState,
     cursors: Cursors,
 }
 
-type H = Harness<'static, Timed>;
+pub(super) type H = Harness<'static, Timed>;
 
 /// CLK, whose rises from 100 µs on are so many µs apart, as `encode` writes it: high for 5 µs.
 fn clock(periods: impl Iterator<Item = i64>) -> Vec<u8> {
@@ -74,7 +74,7 @@ fn long() -> Vec<u8> {
 }
 
 /// The list open on the periods of `file`'s clock, its reads through the gate.
-fn timed(file: Vec<u8>) -> (H, Opens) {
+pub(super) fn timed(file: Vec<u8>) -> (H, Opens) {
     timed_in(file, palette())
 }
 
@@ -116,7 +116,7 @@ fn timed_in(file: Vec<u8>, palette: crate::Palette) -> (H, Opens) {
 
 /// Steps until `done`.
 #[track_caller]
-fn waits(h: &mut H, what: &str, mut done: impl FnMut(&H) -> bool) {
+pub(super) fn waits(h: &mut H, what: &str, mut done: impl FnMut(&H) -> bool) {
     let t = Instant::now();
     while !done(h) {
         assert!(
@@ -129,7 +129,7 @@ fn waits(h: &mut H, what: &str, mut done: impl FnMut(&H) -> bool) {
     }
 }
 
-fn steps_for(h: &mut H, time: Duration) {
+pub(super) fn steps_for(h: &mut H, time: Duration) {
     let t = Instant::now();
     while t.elapsed() < time {
         h.step();
@@ -138,7 +138,7 @@ fn steps_for(h: &mut H, time: Duration) {
 }
 
 /// What the nodes over the list's rows say, and those in sight.
-fn heard(h: &H) -> Vec<String> {
+pub(super) fn heard(h: &H) -> Vec<String> {
     let nodes = h.query_all(egui_kittest::kittest::by().recursive(true));
     let says = |n: egui_kittest::Node<'_>| {
         let node = n.accesskit_node();
@@ -157,7 +157,7 @@ fn some(h: &mut H, gate: &Gate) {
 }
 
 /// How many there are, as it says.
-fn tally(h: &H) -> String {
+pub(super) fn tally(h: &H) -> String {
     let tallies = ["all ", "the first ", "the longest ", "the shortest "];
     let of = |says: &String| {
         let known = tallies.iter().any(|t| says.starts_with(t));
@@ -167,7 +167,7 @@ fn tally(h: &H) -> String {
     heard(h).into_iter().find(of).unwrap_or_default()
 }
 
-fn rows(h: &H) -> Vec<String> {
+pub(super) fn rows(h: &H) -> Vec<String> {
     let rows = h.query_all_by_role(Role::ListBoxOption);
     let says = rows.filter_map(|n| n.accesskit_node().label());
     says.map(|l| l.replace('\u{a0}', " ")).collect()

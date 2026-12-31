@@ -136,19 +136,21 @@ fn named<'u>(units: &'u [Unit], name: &str) -> &'u Unit {
 
 /// The largest of `units` that columns `of` of `rows` show, for all their figures.
 fn largest<'u>(units: &'u [Unit], rows: &[&Row<'_>], of: std::ops::Range<usize>) -> &'u Unit {
-    let mut shown = Vec::new();
-    for row in rows {
-        let cells = row.cells.iter().enumerate();
-        for (_, cell) in cells.filter(|(n, cell)| of.contains(n) && cell.wide == 1) {
-            // Without a unit a figure stands alone.
-            shown.extend(match cell.says.split_once(NBSP) {
-                Some((_, unit)) => Some(unit),
-                None => figure(&cell.says).then_some(""),
-            });
-        }
-    }
+    let cells = rows.iter().flat_map(|row| row.cells.iter().enumerate());
+    let there = cells.filter(|(n, cell)| of.contains(n) && cell.wide == 1);
+    largest_in(units, there.map(|(_, cell)| &*cell.says))
+}
+
+/// The largest of `units` among `figures`.
+fn largest_in<'u, 's>(units: &'u [Unit], figures: impl Iterator<Item = &'s str>) -> &'u Unit {
+    // Without a unit a figure stands alone.
+    let unit = |says: &'s str| match says.split_once(NBSP) {
+        Some((_, unit)) => Some(unit),
+        None => figure(says).then_some(""),
+    };
+    let shown: std::collections::BTreeSet<&str> = figures.filter_map(unit).collect();
     let whole = |u: &&Unit| u.exp <= 0;
-    (units.iter().find(|u| shown.contains(&&*u.name)))
+    (units.iter().find(|u| shown.contains(&*u.name)))
         .or_else(|| units.iter().find(whole))
         .unwrap_or(&units[0])
 }
@@ -169,6 +171,32 @@ fn plain(says: &str, units: Option<(&[Unit], &Unit)>) -> (String, String) {
         (None, None) if figure(says) => (says.replace(',', ""), String::new()),
         _ if says == NONE => Default::default(),
         _ => (String::new(), says.to_owned()),
+    }
+}
+
+/// `text`, whose first line heads those of its rows, with a column after its last: `figures` of values
+/// in `unit`, one of each row, all in the largest unit among them, which the heading names after `head`.
+pub(in crate::shelf) fn with_column(
+    text: &str,
+    (head, unit): (&str, &str),
+    figures: &[String],
+) -> String {
+    let units = prefixed_units(unit);
+    let to = largest_in(&units, figures.iter().map(String::as_str));
+    let head = headed(head, to);
+    let words: Vec<&str> = head.split_whitespace().collect();
+    let cells = figures.iter().map(|says| plain(says, Some((&units, to))).0);
+    let cells = std::iter::once(words.join(" ")).chain(cells);
+    let lines = text.lines().zip(cells);
+    lines
+        .map(|(line, cell)| format!("{line}\t{cell}\n"))
+        .collect()
+}
+
+fn headed(head: &str, unit: &Unit) -> String {
+    match &*unit.name {
+        "" => head.to_owned(),
+        unit => format!("{head} ({unit})"),
     }
 }
 
@@ -200,8 +228,8 @@ fn moved(digits: &str, from: &str, (units, to): (&[Unit], &Unit)) -> String {
 
 fn block(columns: &[Column<'_>], last: Option<&str>, rows: &[&Row<'_>]) -> Vec<String> {
     let head = |c: &Column<'_>| match c.units {
-        Some((_, to)) if !to.name.is_empty() => format!("{} ({})", c.head, to.name),
-        _ => c.head.clone(),
+        Some((_, to)) => headed(&c.head, to),
+        None => c.head.clone(),
     };
     let mut heads = vec!["channel".to_owned()];
     heads.extend(columns.iter().map(head));

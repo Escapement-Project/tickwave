@@ -21,6 +21,7 @@ mod act;
 #[cfg(feature = "article")]
 pub(crate) mod alone;
 mod card;
+mod figured;
 mod foot;
 mod head;
 mod list;
@@ -263,6 +264,7 @@ pub struct ShelfState {
     /// as many as there can be.
     unsearched: bool,
     traces: trace::Traces,
+    figures: figured::Figures,
     marks: Marks,
     /// How many notes there are of each kind, for the rows of this generation.
     kinds: (u64, Vec<Group>),
@@ -395,6 +397,7 @@ impl ShelfState {
         // The find's own field has it.
         self.view = View::opening(self.open != Some(List::Find));
         self.traces = trace::Traces::default();
+        self.figures = self.figures.opening();
         self.table = Table::opening(&self.table);
     }
 
@@ -435,6 +438,7 @@ impl ShelfState {
             group: was.group.clone(),
             over: was.over.clone(),
             channel: was.channel.and_then(&now),
+            figures: was.figures.opening(),
             find: Finding {
                 typed: was.find.typed.clone(),
                 focused: was.find.focused,
@@ -1352,6 +1356,7 @@ impl<'a> Shelf<'a> {
             .is_some_and(|(_, state)| state.chosen.selected.is_some() || state.chosen.gone);
         if !self.state.shows() && !selected {
             self.state.traces.let_go();
+            self.state.figures.let_go();
             return None;
         }
         let r = held.map(|(r, _)| r);
@@ -1423,10 +1428,12 @@ impl<'a> Shelf<'a> {
         let stops = (anywhere && decoded.as_mut().is_some_and(|state| state.stop_look()))
             || match open {
                 Some(List::Cursors) => escaped && self.state.table.stop(),
-                Some(List::Pairs) => anywhere && self.state.pairs.stop(),
-                _ => false,
+                Some(List::Pairs) if anywhere && self.state.pairs.stop() => true,
+                Some(_) => anywhere && self.state.figures.stop(),
+                None => false,
             };
         let reads = self.state.open == Some(List::Pairs) && self.state.pairs.reads();
+        let reads = reads || self.state.figures.reads();
         let looks = decoded.is_some_and(|state| state.looks());
         hold_escape(ui.ctx(), self.plot, reads || looks);
         if stops {
@@ -1585,6 +1592,7 @@ impl Standing<'_> {
             ends(ui, scene.p, at, list.is_some(), did);
         }
         state.traces.ask(self.viewer);
+        state.figures.ask(ui, self.viewer);
         let [card, kept] = &mut state.cards;
         // One waits at a time: another ask would take its place.
         if !card.moment.ask(ui.ctx(), self.viewer) {
@@ -1611,6 +1619,10 @@ impl Standing<'_> {
         if matches!(open, None | Some(List::Cursors | List::Pairs)) {
             state.traces.let_go();
         }
+        state.figures.follow(viewer, ui.input(|i| i.time));
+        if let Some(file) = state.figures.written(scene) {
+            state.puts(ui.ctx(), file);
+        }
         match open {
             None => 0.0,
             Some(List::Cursors) => {
@@ -1632,7 +1644,8 @@ impl Standing<'_> {
                 };
                 let from = &from;
                 let on = pairs::On { scene, from, wide };
-                (state.pairs).show(ui, list, &on, (&mut state.view, step), did);
+                let how = (&mut state.view, step);
+                (state.pairs).show(ui, list, &on, how, &mut state.figures, did);
                 // At once as tall as it gets, or what is over its rows would move as they come.
                 f32::MAX
             }

@@ -51,10 +51,11 @@ pub(super) enum Rows<'s> {
         shown: Shown<'s>,
         store: &'s Store,
     },
-    /// Lines of the text of the analysis at place `lane`.
+    /// Lines of the text of the analysis at place `lane`, whose items `store` holds.
     Lines {
         lane: usize,
         lines: &'s [Line],
+        store: &'s Store,
     },
     Found(Vec<Found<'s>>),
     Pairs(&'s Listing),
@@ -95,7 +96,7 @@ impl Rows<'_> {
                 Some(Key::Item(*lane, id))
             }
             // A line is selected by the item its first character came from.
-            Self::Lines { lane, lines } => Some(Key::Item(*lane, lines.get(k)?.at.0)),
+            Self::Lines { lane, lines, .. } => Some(Key::Item(*lane, lines.get(k)?.at.0)),
             Self::Found(found) => Some(match found.get(k)? {
                 Found::Time(at) => Key::Time(*at),
                 Found::Cited(..) => Key::Cited,
@@ -111,7 +112,7 @@ impl Rows<'_> {
     pub fn place(&self, key: Key) -> Option<usize> {
         match (self, key) {
             (Self::Items { lane, shown, .. }, Key::Item(l, id)) if l == *lane => shown.row(id),
-            (Self::Lines { lane, lines }, Key::Item(l, id)) if l == *lane => {
+            (Self::Lines { lane, lines, .. }, Key::Item(l, id)) if l == *lane => {
                 // The line that holds the item's text, which may start after another's.
                 let past = lines.partition_point(|line| line.at.0 <= id);
                 let k = past.checked_sub(1)?;
@@ -161,7 +162,7 @@ impl Rows<'_> {
                 let id = *shown.rows(k..k + 1).first()?;
                 Some(on(*lane, store.items().get(&id)?.start))
             }
-            Self::Lines { lane, lines } => Some(on(*lane, lines.get(k)?.start)),
+            Self::Lines { lane, lines, .. } => Some(on(*lane, lines.get(k)?.start)),
             Self::Found(found) => match found.get(k)? {
                 Found::Time(_) | Found::Cited(..) | Found::Channel(_) => None,
                 Found::Item(lane, m) => Some(on(*lane, m.start)),
@@ -182,6 +183,29 @@ impl Rows<'_> {
                     .collect()
             }
             _ => range.filter_map(|k| self.start(k, of)).collect(),
+        }
+    }
+
+    /// Where each lies on the axis, one that has no place at its start.
+    pub fn spans(&self, of: &Scene<'_>) -> Vec<Range<i64>> {
+        match self {
+            Self::Items { lane, shown, store } => {
+                let (an, items) = (&of.analyses[*lane], store.items());
+                (shown.rows(0..shown.len()).iter())
+                    .filter_map(|id| Some(items.get(id)?).map(|i| an.on_axis(i.start, i.end)))
+                    .collect()
+            }
+            Self::Lines { lane, lines, store } => (lines.iter())
+                .map(|line| of.line_at((*lane, store), line).0)
+                .collect(),
+            Self::Found(found) => (found.iter())
+                .map(|found| match found {
+                    Found::Item(lane, m) => of.analyses[*lane].on_axis(m.start, m.end),
+                    Found::Note(n) => of.notes.rows[*n].at.clone().unwrap_or_default(),
+                    Found::Time(_) | Found::Cited(..) | Found::Channel(_) => 0..0,
+                })
+                .collect(),
+            Self::Pairs(of) => of.rows.iter().map(|one| one.span()).collect(),
         }
     }
 
@@ -212,8 +236,8 @@ impl Rows<'_> {
                 })
                 .collect()
             }
-            Self::Lines { lane, lines } => (range.clone().zip(&lines[range]))
-                .map(|(k, line)| (k, of.line_written(*lane, line)))
+            Self::Lines { lane, lines, store } => (range.clone().zip(&lines[range]))
+                .map(|(k, line)| (k, of.line_written((*lane, store), line)))
                 .collect(),
             Self::Found(found) => (range.clone().zip(&found[range]))
                 .map(|(k, f)| (k, of.found_written(f, kinds)))
@@ -240,7 +264,7 @@ impl Rows<'_> {
                     faults: of.faults(*lane, items, i),
                 })
             }
-            Self::Lines { lane, lines } => {
+            Self::Lines { lane, lines, .. } => {
                 let (line, items) = (lines.get(k)?, of.analyses[*lane].store.items());
                 let first = items.get(&line.at.0);
                 Some(Told {
@@ -324,10 +348,21 @@ impl Scene<'_> {
         }
     }
 
-    fn line_written(&self, lane: usize, line: &Line) -> Written {
+    /// Where a line lies on the axis, and on its items' own timeline.
+    fn line_at(&self, (lane, store): (usize, &Store), line: &Line) -> (Range<i64>, (Tick, Tick)) {
+        let last = line.from.last().map_or(line.start, |id| {
+            let end = store.items().get(id).and_then(|item| item.end);
+            // Else it started no later than this.
+            end.unwrap_or(id.anchor)
+        });
+        let end = last.max(line.start);
+        let span = self.analyses[lane].on_axis(line.start, Some(end));
+        (span, (line.start, end))
+    }
+
+    fn line_written(&self, (lane, store): (usize, &Store), line: &Line) -> Written {
         let an = &self.analyses[lane];
-        // Its last character's item starts it no later than this.
-        let last = line.from.last().map_or(line.start, |id| id.anchor);
+        let (span, lights) = self.line_at((lane, store), line);
         let at = an.map.axis_saturating(line.start);
         Written {
             key: Key::Item(lane, line.at.0),
@@ -337,8 +372,8 @@ impl Scene<'_> {
                 marked: !line.doubted.is_empty(),
                 ..self.timed(at, an.map.m())
             },
-            span: an.on_axis(line.start, Some(last.max(line.start))),
-            lights: Some((line.start, last.max(line.start))),
+            span,
+            lights: Some(lights),
             waits: false,
             figure: false,
             past: None,
