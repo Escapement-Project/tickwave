@@ -390,6 +390,7 @@ export class Taking {
       if (r.times) for (const [i, el] of timesOf(r.times).entries()) el.value = f.times[i] ?? "";
     }
     for (const h of this.#heads) aligned(h.align, saved.aligns.get(h.name) ?? "");
+    this.#sayNames();
     this.#sayMets();
     this.#count();
   }

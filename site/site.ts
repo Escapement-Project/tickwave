@@ -780,6 +780,7 @@ function openPage(): void {
       showTaken();
       showNames();
     }
+    oneChannel.again();
     editor?.shaped();
     showUnsaved();
   }
@@ -1396,6 +1397,8 @@ function openPage(): void {
     await steps.as(said("names and decoders taken"), async () => {
       takeUp(taken);
       if (taken.decoders.length === 0) return;
+      // Undo hides again what the reader had hidden.
+      steps.changes("rows");
       corner.hideDecoders(taken.hidden);
       await editor?.decode(taken.decoders);
     });
