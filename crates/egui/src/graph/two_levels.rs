@@ -191,20 +191,24 @@ pub(super) fn trace_of(made: Rect) -> Rect {
 struct On<'a> {
     f: &'a draw::Frame<'a>,
     of: &'a draw::TraceRow<'a>,
+    /// The first trace of the row it's in.
+    first: usize,
     steps: Steps,
     unit: &'a str,
     id: Id,
 }
 
 impl<'a> On<'a> {
-    /// Trace `i` of `f`; none where its scale can't be stepped along.
-    fn new(id: Id, f: &'a draw::Frame<'a>, i: usize) -> Option<Self> {
+    /// `form`'s trace in `f`; none where it has none, or its scale can't be stepped along.
+    fn new(id: Id, f: &'a draw::Frame<'a>, form: &TwoLevels) -> Option<Self> {
+        let i = (f.traces.iter()).position(|t| t.channel == form.channel())?;
         let of = &f.traces[i];
         let unit = f.facts.unit(of.channel);
         let steps = Steps::new(of.y, of.rect.height(), unit)?;
         Some(Self {
             f,
             of,
+            first: f.layout.overlaid_of(i).map_or(i, |o| o.traces[0].0),
             steps,
             unit,
             id,
@@ -212,18 +216,12 @@ impl<'a> On<'a> {
     }
 }
 
-/// The first trace of the row that `form`'s trace `i` is drawn in.
-fn first_of(layout: &Layout, i: usize) -> usize {
-    layout.overlaid_of(i).map_or(i, |o| o.traces[0].0)
-}
-
 /// The row the levels' flags stand at the scale of, and the left of the wider one.
 fn flags(ui: &Ui, id: Id, form: &TwoLevels, f: &draw::Frame<'_>) -> Option<(usize, f32)> {
     form.values()?;
-    let i = f.traces.iter().position(|t| t.channel == form.channel())?;
-    let on = On::new(id, f, i)?;
+    let on = On::new(id, f, form)?;
     let left = ENDS.map(|end| on.grabs(ui, form, end)[0].left());
-    Some((first_of(f.layout, i), left[0].min(left[1])))
+    Some((on.first, left[0].min(left[1])))
 }
 
 /// Draws the form and takes what is done to it, in the graph whose plot is `plot`.
@@ -234,23 +232,16 @@ pub(super) fn show(
     viewer: &Viewer,
     f: &draw::Frame<'_>,
 ) {
-    let Some(i) = f.traces.iter().position(|t| t.channel == form.channel()) else {
-        return;
-    };
     if !f.layout.made.is_positive() {
         return;
     }
-    let Some(on) = On::new(id, f, i) else {
+    let Some(on) = On::new(id, f, form) else {
         return;
     };
     form.read(ui.ctx(), viewer, f.held.map(|h| h.answer.grid), &on.steps);
     let whole = ui.clip_rect();
-    let (over, under) = (
-        f.layout
-            .seen_of(Row::Trace(first_of(f.layout, i)))
-            .intersect(whole),
-        f.layout.seen_of(made_row(f.layout)).intersect(whole),
-    );
+    let seen = |row| f.layout.seen_of(row).intersect(whole);
+    let (over, under) = (seen(Row::Trace(on.first)), seen(made_row(f.layout)));
     if form.values().is_some() {
         clipped(ui, over, |ui| on.levels(ui, form));
     }
@@ -314,12 +305,14 @@ impl On<'_> {
     /// drawn where they are.
     fn levels(&self, ui: &Ui, form: &mut TwoLevels) {
         let mut held = [false; 2];
+        let mut drags = false;
         let mut moves: Option<End> = None;
         for (i, end) in ENDS.into_iter().enumerate() {
             let id = flag_id(self.id, end);
             let parts = [id, id.with("line")];
             // One that is hidden under the other goes on taking the drag that brought it there.
             let dragged = parts.iter().any(|&id| ui.ctx().is_being_dragged(id));
+            drags |= dragged;
             if end == End::Low && form.is_one() && !dragged {
                 continue;
             }
@@ -354,10 +347,7 @@ impl On<'_> {
             }
             held[i] = both.hovered() || both.dragged();
         }
-        if !ENDS.iter().any(|&end| {
-            let id = flag_id(self.id, end);
-            ui.ctx().is_being_dragged(id) || ui.ctx().is_being_dragged(id.with("line"))
-        }) {
+        if !drags {
             form.grab = None;
         }
         if let Some(end) = moves {

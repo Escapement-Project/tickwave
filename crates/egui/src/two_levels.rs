@@ -48,7 +48,7 @@ pub struct TwoLevels {
     /// What was decoded for one pair of levels, for the next.
     tails: Arc<Tails>,
     drawn: Option<Drawn>,
-    drawing: Option<(Of, Grid, Reading<Trace>)>,
+    drawing: Option<((Of, Grid), Reading<Trace>)>,
     undrawn: Option<(Of, Grid, String)>,
     /// What the levels were as they last changed, and when that was.
     since: Option<(Of, f64)>,
@@ -69,6 +69,15 @@ pub enum LevelsAsked {
 }
 
 type Reading<T> = Alone<Result<T, String>>;
+
+/// What `reading` gave of what it is of, once it has.
+fn given<K, T>(reading: &mut Option<(K, Reading<T>)>) -> Option<(K, Result<T, String>)> {
+    let Poll::Ready(given) = reading.as_ref()?.1.answer() else {
+        return None;
+    };
+    let (of, _) = reading.take()?;
+    Some((of, given.unwrap_or_else(|| Err(STOPPED.to_owned()))))
+}
 
 /// What was read as what, and the two levels.
 #[derive(Clone, Debug, PartialEq)]
@@ -511,31 +520,18 @@ impl TwoLevels {
     }
 
     fn draw(&mut self, viewer: &Viewer, of: &Of, grid: Grid) {
-        if let Some((read, over, reading)) = self.drawing.take_if(|d| d.0.read_as == of.read_as) {
-            match reading.answer() {
-                Poll::Pending => {
-                    self.drawing = Some((read, over, reading));
-                    return;
-                }
-                Poll::Ready(Some(Ok(trace))) => {
-                    self.drawn = Some(Drawn {
-                        of: read,
-                        grid: over,
-                        trace,
-                    });
-                }
-                Poll::Ready(why) => {
-                    let why = why.and_then(Result::err);
-                    let why = why.unwrap_or_else(|| STOPPED.to_owned());
-                    self.undrawn = Some((read, over, why));
-                }
-            }
+        self.drawing.take_if(|d| d.0.0.read_as != of.read_as);
+        match given(&mut self.drawing) {
+            Some(((of, grid), Ok(trace))) => self.drawn = Some(Drawn { of, grid, trace }),
+            Some(((of, grid), Err(why))) => self.undrawn = Some((of, grid, why)),
+            None if self.drawing.is_some() => return,
+            None => {}
         }
         let drawn = (self.drawn.as_ref()).is_some_and(|d| d.of == *of && d.grid == grid);
         let tried = (self.undrawn.as_ref()).is_some_and(|u| u.0 == *of && u.1 == grid);
         if !drawn && !tried {
             let trace = self.ask(viewer, of, move |crossings| crossings.trace(&grid));
-            self.drawing = Some((of.clone(), grid, trace));
+            self.drawing = Some(((of.clone(), grid), trace));
         }
     }
 
@@ -546,16 +542,8 @@ impl TwoLevels {
         }
         // One of other levels is no longer wanted, and stops as it's dropped.
         self.counting.take_if(|counting| counting.0 != of);
-        if let Some((_, counting)) = &self.counting {
-            let Poll::Ready(count) = counting.answer() else {
-                return;
-            };
-            let count = count.unwrap_or_else(|| Err(STOPPED.to_owned()));
-            self.counting = None;
-            self.count = Some((of, count));
-            return;
-        }
-        if self.count.as_ref().is_some_and(|count| count.0 == of) {
+        self.count = given(&mut self.counting).or(self.count.take());
+        if self.counting.is_some() || self.count.as_ref().is_some_and(|count| count.0 == of) {
             return;
         }
         let held = self.since.as_ref().map_or(0.0, |since| now - since.1);
@@ -582,12 +570,11 @@ impl TwoLevels {
 
     /// Why there's no channel to make, or none to show.
     pub(crate) fn problem(&self) -> Option<&str> {
-        let count = self.count.as_ref().and_then(|c| c.1.as_ref().err());
-        let undrawn = self.undrawn.as_ref().map(|u| &u.2);
         let now = |of: &Of| Some(of.levels) == self.values();
-        let count = count.filter(|_| self.count.as_ref().is_some_and(|c| now(&c.0)));
-        let undrawn = undrawn.filter(|_| self.undrawn.as_ref().is_some_and(|u| now(&u.0)));
-        let why = self.failed.as_ref().or(undrawn).or(count);
+        let count = self.count.as_ref().filter(|c| now(&c.0));
+        let count = count.and_then(|c| c.1.as_ref().err());
+        let undrawn = self.undrawn.as_ref().filter(|u| now(&u.0));
+        let why = self.failed.as_ref().or(undrawn.map(|u| &u.2)).or(count);
         why.map(String::as_str)
     }
 
@@ -597,14 +584,9 @@ impl TwoLevels {
         let of = self.drawn.as_ref()?.of.clone();
         let near = &mut self.near;
         // One of other levels is no longer wanted, and stops as it's dropped.
-        if let Some((read, reading)) = near.reading.take().filter(|r| r.0 == of) {
-            match reading.answer() {
-                Poll::Pending => near.reading = Some((read, reading)),
-                Poll::Ready(edge) => {
-                    let edge = edge.and_then(Result::ok).flatten();
-                    near.found = edge.map(|edge| (read, edge));
-                }
-            }
+        near.reading.take_if(|reading| reading.0 != of);
+        if let Some((read, edge)) = given(&mut near.reading) {
+            near.found = edge.ok().flatten().map(|edge| (read, edge));
         }
         let asks = (of, tick, within);
         if self.near.reading.is_none() && self.near.asked.as_ref() != Some(&asks) {
