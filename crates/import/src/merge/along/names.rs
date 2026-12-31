@@ -9,8 +9,8 @@ use escapement_tickwave_format::annotations::roles::{NAME_BYTES, Role};
 use serde_json::Value;
 use toml_edit::{Item, Table, TableLike};
 
-use super::super::Note;
 use super::super::trim::{put, tables, text};
+use super::super::{Held, Note};
 use super::cut::{named, rows};
 use super::{DECODER, Map, Part, VIEW, WRITTEN};
 
@@ -61,11 +61,11 @@ impl Names {
         let (programs, decoders): (New, New) =
             (new.sources.clone().into_iter()).partition(|(own, _)| generators.contains(own));
         for (what, names) in [
-            ("generator", programs),
+            (Held::Generator, programs),
             (DECODER, decoders),
             (WRITTEN, new.annotations.clone()),
             (VIEW, new.views.clone()),
-            ("role", new.roles.clone()),
+            (Held::Role, new.roles.clone()),
         ] {
             if !names.is_empty() {
                 notes.push(Note::Renamed {

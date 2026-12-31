@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use escapement_tickwave_format::annotations::overlays::LABEL_BYTES;
 use escapement_tickwave_format::annotations::persistence::Anchor;
 use escapement_tickwave_format::annotations::{self, Analysis};
+use escapement_tickwave_words::tr_mark;
 use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value, value};
 
-use super::super::Note;
 use super::super::trim::{Hand, put, tables, text};
+use super::super::{Held, Note};
 use super::own::Own;
 use super::{DECODER, FULL, LISTS, Left, NO_CHANNEL, OVERLAY, Room, UNNAMED, VIEW, WRITTEN};
 
@@ -59,8 +60,7 @@ impl Cut<'_> {
             doc.remove("view");
             count += 1;
         }
-        self.own
-            .broken("hand-written table", count, read.problems.clone())
+        self.own.broken(Held::Table, count, read.problems.clone())
     }
 
     /// Leaves `doc` the decoders whose channels are all taken, and that read none that's left out.
@@ -78,7 +78,7 @@ impl Cut<'_> {
             if !is_of(&ids) {
                 let why = match is_of(&all) {
                     true => FULL,
-                    false => "what they read isn't all taken",
+                    false => tr_mark!("what they read isn't all taken"),
                 };
                 left.add(DECODER, why);
                 return false;
@@ -110,7 +110,7 @@ impl Cut<'_> {
                 stays
             });
             let comes = match (traces, room.overlays) {
-                (..2, _) => Err("fewer than two channels are left for them"),
+                (..2, _) => Err(tr_mark!("fewer than two channels are left for them")),
                 (_, 0) => Err(FULL),
                 _ => {
                     room.overlays -= 1;
@@ -146,13 +146,13 @@ impl Cut<'_> {
 
     fn persistence(&self, table: &mut Table) -> Result<(), &'static str> {
         if !self.hand.span(table) {
-            return Err("their span is outside the merged recording");
+            return Err(tr_mark!("their span is outside the merged recording"));
         }
         let paint = table.get_mut("paint").and_then(Item::as_table_like_mut);
         if paint.is_some_and(|paint| !self.own.channel(paint, "channel"))
             || !self.anchor(table, "anchor")
         {
-            return Err("what they're taken around doesn't come along");
+            return Err(tr_mark!("what they're taken around doesn't come along"));
         }
         let mut traces = 0;
         rows(table, "traces", |trace| {

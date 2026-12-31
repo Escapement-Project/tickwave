@@ -384,9 +384,9 @@ impl MergePlan {
             return true;
         };
         let (decoders, views) = (self.decoders.is_some(), self.opens.laid.is_some());
-        counts.retain(|(_, what)| match *what {
-            "decoder" => !decoders,
-            "persistence view" => !views,
+        counts.retain(|(_, what)| match what {
+            merge::Held::Decoder => !decoders,
+            merge::Held::View => !views,
             _ => true,
         });
         !counts.is_empty()
