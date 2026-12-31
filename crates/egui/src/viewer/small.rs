@@ -1,11 +1,14 @@
 //! The small traces beside a list's rows, which the query thread reads between a frame's queries.
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_present::figures::kept;
 use escapement_tickwave_view::columns::State;
 use escapement_tickwave_view::probe::value_at;
 use escapement_tickwave_view::readouts::format_value;
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Answer, ChannelInfo, Drawn, Error, Query, Recording, Resolution};
 
 use super::Slot;
@@ -23,6 +26,8 @@ pub(crate) struct Ask {
     pub whole: bool,
     pub rows: Vec<(i64, Range<i64>)>,
     pub columns: u32,
+    /// How the host moves and trims the channels: where that keeps nothing of `channel` it has no value.
+    pub shape: Arc<[ChannelShape]>,
 }
 
 /// One row's trace, and what the channel was at its tick: None where it isn't known there, or the
@@ -60,10 +65,16 @@ impl aside::Ask for Ask {
             });
         }
         let mut rows = Vec::with_capacity(self.rows.len());
+        let Ok(kept) = tries.part(|| kept(recording, &self.shape, self.channel))? else {
+            return Some(Smalls { whole, rows });
+        };
+        let kept = kept.unwrap_or_default();
         for (at, span) in &self.rows {
             let row = || self.row(recording, *at, span.clone(), tries.cancel);
             if let Ok(small) = tries.part(row)? {
-                rows.push((*at, small.unwrap_or_default()));
+                let mut small = small.unwrap_or_default();
+                small.value = small.value.filter(|_| kept.contains(at));
+                rows.push((*at, small));
             }
         }
         Some(Smalls { whole, rows })

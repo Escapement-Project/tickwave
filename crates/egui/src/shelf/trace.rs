@@ -7,10 +7,12 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use egui::{Rect, Stroke, StrokeKind, Ui};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_view::scale::{Rounded, ValueRange, rounded};
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Resolution};
 
 use super::Scene;
@@ -38,8 +40,9 @@ type Of = (u64, u64, Vec<(usize, i64)>);
 pub(super) struct Traces {
     /// The channel they are of.
     channel: Option<usize>,
-    /// The recording they were read of, and the moves it was read with.
+    /// The recording they were read of, the moves it was read with, and how the host shapes it.
     of: Option<Of>,
+    shape: Arc<[ChannelShape]>,
     stretch: Option<Stretch>,
     /// The least and greatest value the channel takes, once read; None in it where it takes none.
     whole: Option<Option<(f64, f64)>>,
@@ -179,10 +182,11 @@ impl Traces {
 
     /// Takes in what `viewer` read, and asks it for the rows in sight that have none. Whether it
     /// waits for some.
-    pub fn ask(&mut self, viewer: &Viewer) -> bool {
+    pub fn ask(&mut self, viewer: &Viewer, shape: &[ChannelShape]) -> bool {
         let of = viewer.read_as();
-        if self.of.as_ref() != Some(&of) {
+        if self.of.as_ref() != Some(&of) || *self.shape != *shape {
             (self.of, self.whole, self.pending) = (Some(of), None, None);
+            self.shape = shape.into();
             self.read.clear();
         }
         if let Some(read) = self.pending.as_ref().and_then(Pending::poll) {
@@ -213,6 +217,7 @@ impl Traces {
             whole: self.whole.is_none(),
             rows,
             columns: self.columns,
+            shape: Arc::clone(&self.shape),
         }));
         true
     }

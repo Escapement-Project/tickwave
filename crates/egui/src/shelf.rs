@@ -1606,7 +1606,9 @@ impl Standing<'_> {
             needs = f32::MAX;
             ends(ui, scene.p, at, list.is_some(), did);
         }
-        state.traces.ask(self.viewer);
+        state
+            .traces
+            .ask(self.viewer, self.shape.unwrap_or_default());
         state.figures.ask(ui, self.viewer);
         let [card, kept] = &mut state.cards;
         // One waits at a time: another ask would take its place.
@@ -1634,7 +1636,8 @@ impl Standing<'_> {
         if matches!(open, None | Some(List::Cursors | List::Pairs)) {
             state.traces.let_go();
         }
-        state.figures.follow(viewer, ui.input(|i| i.time));
+        let shape = self.shape.unwrap_or_default();
+        state.figures.follow(viewer, shape, ui.input(|i| i.time));
         if let Some(file) = state.figures.written(scene) {
             state.puts(ui.ctx(), file);
         }
