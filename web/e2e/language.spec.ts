@@ -67,6 +67,15 @@ test("the figure beside a list is the one chosen where two have one word, and a 
   expect(heads.map((h) => h.split("\t").at(-1))).toEqual(["V least (V)", "V most (V)"]);
 });
 
+test("the foot counts notes in the language's own form, and keeps the room of its widest", async ({ page }) => {
+  const forms = { one: "заметка", few: "заметки", many: "заметок" };
+  await speak(page, { language: "ru", texts: { notes: forms } });
+  await page.goto(`${PAGE}?src=/fixtures/decoding.record.tickwave`);
+  const notes = page.locator("tickwave-view").locator('[part~="foot-button"][data-key="notes"]');
+  await expect(notes).toHaveText("696заметок");
+  await expect(notes.locator("xpath=..").locator(".room .name")).toHaveText(Object.values(forms).reverse());
+});
+
 test("a decoder's flag goes back to the recording's in any language", async ({ page }) => {
   await speak(page);
   await page.goto(PAGE);

@@ -102,6 +102,13 @@ export function trN(n: number, one: string, second: string | Readonly<Record<str
   return filled(words[rules[1].select(n)] || words.other || english, given);
 }
 
+/** Each word that `trN` may give for `one` and `other`, for a view that keeps the widest's room. */
+export function countForms(one: string, other: string): readonly string[] {
+  const words = wordsFor(other);
+  if (words === undefined) return [one, other];
+  return typeof words === "string" ? [words] : Object.values(words).filter((word) => word);
+}
+
 /** As `of`, for a text whose parts are looked for by their names: in English where the language's words
  * lack one. */
 function withAll(english: string): string {

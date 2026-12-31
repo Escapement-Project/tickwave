@@ -24,7 +24,7 @@ import { MEASURE_CSS, type MeasureList } from "./measure-list.ts";
 import { PairsList, PAIRS_CSS, type PairsHost, type PairShown } from "./pair-list.ts";
 import { SPREAD_CSS } from "./pair-spread.ts";
 import { halted } from "./pass-line.ts";
-import { tr, trN } from "../tr.ts";
+import { countForms, tr, trN } from "../tr.ts";
 
 /** The view's width from which the list and what is selected stand side by side, CSS pixels. */
 const WIDE = 900;
@@ -655,7 +655,7 @@ export class Shelf implements Under {
     this.#parted ||= partial;
     const own = { fault: false, done: null };
     const find: Entry = { key: "find", icon: "find", name: tr("find"), count: null, ...own };
-    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: tr("notes"), one: tr("note"), count: { says: this.notesSaid, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
+    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: trN(notes, "note", "notes"), forms: countForms("note", "notes"), count: { says: this.notesSaid, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
     const digital = h.pairs.loaded()?.info.channels.some((c) => c.kind === "digital") === true;
     // It stands after the notes, whose count would move it.
     const pairs: Entry[] = digital && !h.awaitsNotes() ? [{ key: "pairs", icon: "pairs", name: tr("time between two wires"), short: tr("timing"), count: null, ...own }] : [];
@@ -672,7 +672,7 @@ export class Shelf implements Under {
         if (f.opens === "errors") {
           const done = errors && !errors.over ? Math.min(1, errors.at / h.length()) : null;
           const more = errors?.expected ? trN(errors.expected, "{n} more that you expect", { n: errors.expected.toLocaleString("en-US") }) : null;
-          return [{ key: "errors", icon: "errors", name: f.name, one: f.one, count: f.count, fault: (errors?.found ?? 0) > 0, done, more }];
+          return [{ key: "errors", icon: "errors", name: f.name, forms: f.forms, count: f.count, fault: (errors?.found ?? 0) > 0, done, more }];
         }
         const a = analyses[f.analysis ?? -1];
         // One that reads text says what it holds in its lines, not how many bytes: but for none.

@@ -122,12 +122,12 @@ impl Laid {
                 None if most > 0.0 => Some((lay("", &p.figures), most)),
                 None => None,
             },
-            name: (lay(e.named(), &p.labels), {
-                let words = e.forms.iter().copied().chain([e.name.as_str()]);
-                words.fold(0.0, |wide: f32, word| {
-                    wide.max(lay(word, &p.labels).size().x)
-                })
-            }),
+            name: {
+                let name = lay(&e.name, &p.labels);
+                let forms = e.forms.iter().map(|word| lay(word, &p.labels).size().x);
+                let room = forms.fold(name.size().x, f32::max);
+                (name, room)
+            },
             wire: wire.map(|wire| {
                 let ink = Color32::PLACEHOLDER;
                 let (words, cut) = cut_name(ui.painter(), wire.shown, &p.small(), ink, WIRE);
@@ -443,7 +443,7 @@ fn entry(
 /// more the reader expects.
 fn says((e, wire): (&Entry, Option<Name>), r: Option<&Running>) -> (String, Option<String>) {
     let mut said = match counted(e) {
-        Some(c) => format!("{} {}", c.says, e.named()),
+        Some(c) => format!("{} {}", c.says, e.name),
         None => e.name.clone(),
     };
     if let Some(wire) = wire {

@@ -14,8 +14,8 @@ export interface Entry {
   readonly name: string;
   /** Its name where it stands under the count. */
   readonly short?: string;
-  /** What a single one is called, where that is another word. */
-  readonly one?: string | null;
+  /** Each word that `name` is beside one count or another, where the count changes it. */
+  readonly forms?: readonly string[];
   /** The first wire of a decoder, where another has its name. */
   readonly wire?: Name | null;
   /** How many there are, and the widest that may come to say. */
@@ -161,7 +161,6 @@ export class Foot {
     const says = [e.icon, e.name, e.wire?.shown, e.wire?.whole, e.count?.says, e.stopped, e.more, room].join("\n");
     if (b.dataset.says === says) return;
     b.dataset.says = says;
-    const name = e.count?.says === "1" ? (e.one ?? e.name) : e.name;
     const parts = (count: string | undefined, name: string): Node[] => {
       const mark = icon(e.icon);
       const counted = count === undefined ? null : el("b", null, count);
@@ -182,15 +181,15 @@ export class Foot {
       }
       return all;
     };
-    b.replaceChildren(...parts(e.count?.says, name));
-    b.nextSibling?.remove();
-    if (room !== null) {
+    b.replaceChildren(...parts(e.count?.says, e.name));
+    while (b.nextSibling) b.nextSibling.remove();
+    for (const name of room === null ? [] : e.forms?.length ? e.forms : [e.name]) {
       const held = el("span", "room");
       held.setAttribute("aria-hidden", "true");
-      held.append(...parts(room, e.name));
+      held.append(...parts(room!, name));
       b.after(held);
     }
-    const named = `${e.count ? `${e.count.says} ` : ""}${name}${e.wire ? ` ${e.wire.whole}` : ""}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
+    const named = `${e.count ? `${e.count.says} ` : ""}${e.name}${e.wire ? ` ${e.wire.whole}` : ""}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
     b.setAttribute("aria-label", named);
     b.title = e.key === "find" ? tr("Find in the recording (/)") : named;
   }

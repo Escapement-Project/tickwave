@@ -27,24 +27,14 @@ pub enum Opens {
 pub struct Entry {
     pub opens: Opens,
     pub name: String,
-    /// What a single one is called, where that is another word. A view keeps the room of `name`
-    /// for it, so that nothing beside it moves.
-    pub one: Option<&'static str>,
-    /// The words its count may take, where that changes the word: a view keeps the widest's room.
+    /// Each word that `name` is beside one count or another, where the count changes it: a view keeps
+    /// the widest's room, so that nothing beside it moves.
     pub forms: Vec<&'static str>,
     /// None where nobody counts them: the find's, and the errors' until a host asks for them
     /// (`Running::find_errors`).
     pub count: Option<Count>,
     /// Whether its list is of lines of text, as a UART's.
     pub text: bool,
-}
-
-impl Entry {
-    /// Its name beside its count: "1 error", "2 errors".
-    pub fn named(&self) -> &str {
-        let one = self.count.as_ref().is_some_and(|c| c.says == "1");
-        self.one.filter(|_| one).unwrap_or(&self.name)
-    }
 }
 
 /// How many there are of something, as an entry says it.
@@ -76,11 +66,6 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
     let entry = |opens, name: &str, count| Entry {
         opens,
         name: name.to_owned(),
-        one: match opens {
-            Opens::Errors => Some(tr_n!(1, "error", "errors")),
-            Opens::Notes => Some(tr_n!(1, "note", "notes")),
-            Opens::Find | Opens::Decoder(_) => None,
-        },
         forms: match opens {
             Opens::Errors => count_forms("error", "errors"),
             Opens::Notes => count_forms("note", "notes"),
@@ -89,8 +74,6 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
         count,
         text: false,
     };
-    // `name` is what stands beside any count but 1, and what room is kept for.
-    let beside = |n: usize| if n == 1 { 2 } else { n };
     let mut entries = vec![entry(Opens::Find, tr!("find"), None)];
     if let Some(r) = r {
         // A host may ask between a step and `after_step`, once the pass is past what it closed.
@@ -98,7 +81,7 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
         let r = &*r;
         if (r.lanes.iter()).any(|l| l.schema.kinds.iter().any(|k| k.error)) {
             let found = r.search(SearchFor::Errors).map_or(0, |s| s.count());
-            let name = tr_n!(beside(found), "error", "errors");
+            let name = tr_n!(found, "error", "errors");
             entries.push(entry(Opens::Errors, name, r.count_of_errors()));
         }
         entries.extend(r.in_table_order().into_iter().map(|k| Entry {
@@ -112,7 +95,7 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
     }
     if notes > 0 || may_write {
         let count = Count::of(notes as u64, 0, false);
-        let name = tr_n!(beside(notes), "note", "notes");
+        let name = tr_n!(notes, "note", "notes");
         entries.push(entry(Opens::Notes, name, Some(count)));
     }
     entries
@@ -317,22 +300,11 @@ inputs = { accesses = { analysis = "adi" } }
         assert_eq!(names(Some(spi), 0, false), ["find", "SPI"]);
     }
 
-    /// A single error or note is called one, and a decoder by its name whatever it holds.
+    /// A single note is called one.
     #[test]
     fn one_of_a_kind_is_said_as_one() {
-        let said = |notes| foot(None, notes, true)[1].named().to_owned();
+        let said = |notes| foot(None, notes, true).remove(1).name;
         assert_eq!([0, 1, 2, 11].map(said), ["notes", "note", "notes", "notes"]);
-        let smbus = &mut bound(&opened(sample("smbus"), None), SMBUS);
-        let mut entries = foot(Some(smbus), 0, false);
-        let said = |e: &mut Entry, n| {
-            e.count = Some(Count::of(n, 0, true));
-            e.named().to_owned()
-        };
-        assert_eq!(
-            [0, 1, 2].map(|n| said(&mut entries[1], n)),
-            ["errors", "error", "errors"]
-        );
-        assert_eq!([1, 2].map(|n| said(&mut entries[2], n)), ["I2C", "I2C"]);
     }
 
     /// A UART's list is of lines. Decoders of transfers may give the text in some of them.

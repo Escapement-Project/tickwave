@@ -1302,7 +1302,7 @@ impl Session {
             let count = e.count.map(
                 |c| json!({"says": c.says, "widest": c.widest, "grows": c.grows}),
             );
-            json!({"opens": opens, "analysis": analysis, "name": e.name, "one": e.one, "count": count, "text": e.text})
+            json!({"opens": opens, "analysis": analysis, "name": e.name, "forms": e.forms, "count": count, "text": e.text})
         });
         Json::Array(entries.collect())
     }

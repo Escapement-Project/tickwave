@@ -950,8 +950,8 @@ export interface FootEntry {
   readonly opens: "find" | "errors" | "decoder" | "notes";
   readonly analysis: number | null;
   readonly name: string;
-  /** What a single one is called, where that is another word. */
-  readonly one: string | null;
+  /** Each word that `name` is beside one count or another, where the count changes it. */
+  readonly forms: readonly string[];
   readonly count: { readonly says: string; readonly widest: string; readonly grows: boolean } | null;
   /** Whether its list is of lines of text. */
   readonly text: boolean;
