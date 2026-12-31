@@ -69,10 +69,11 @@ it was. If the article links to something in the recording, the link opens its c
 
 If a decoder found errors, the axis has how many at its left. Press that to go to the first one.
 
-For everything else, press **Open in tickwave**, beside the recording's name. The same stretch opens
-in a new tab on the Open page, with A and B where you put them and the same item selected, and there
-you have the lists, the find, Measure, notes and the rest of this page. If the link isn't there, the
-recording is somewhere the Open page can't read it from. Look for Download instead, and open the file.
+For everything else, press **Open in tickwave**, beside the recording's name. It's there before you
+open the view, too. The same stretch opens in a new tab on the Open page, with A and B where you put
+them and the same item selected, and there you have the lists, the find, Measure, notes and the rest of
+this page. If the link isn't there, the recording is somewhere the Open page can't read it from. Look
+for Download instead, and open the file.
 
 ## Moving and zooming
 

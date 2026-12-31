@@ -16,6 +16,7 @@
 ### On the web
 
 - N and P pass over an error you've just said to expect.
+- A view in an article has Open in tickwave before it's opened, too, beside Open.
 
 ### The native viewer
 

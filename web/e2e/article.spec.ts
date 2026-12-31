@@ -751,15 +751,16 @@ test("a citation of a note opens its card, as an item's does", async ({ page }) 
 test.describe("Open in tickwave", () => {
   const link = (view: Locator) => view.getByRole("link", { name: / in tickwave$/ });
   const PAGE = "https://escapement-project.github.io/tickwave/open.html";
-  /** The view of a recording that others can read, which this page's own is served for. */
-  async function published(page: Page, query: string): Promise<Locator> {
+  /** Has this page's own recordings served as ones that others can read. */
+  async function publish(page: Page): Promise<string> {
     await page.route("https://example.org/**", async (route) => {
       const { pathname } = new URL(route.request().url());
       const from = await route.fetch({ url: `${new URL(page.url()).origin}${pathname}` });
       await route.fulfill({ response: from, headers: { ...from.headers(), "access-control-allow-origin": "*", "access-control-expose-headers": "*" } });
     });
-    return open(page, `site=https://example.org&src=${RECORD}&${query}`);
+    return `site=https://example.org&src=${RECORD}`;
   }
+  const published = async (page: Page, query: string) => open(page, `${await publish(page)}&${query}`);
   const names = async (view: Locator) => {
     const url = new URL((await link(view).getAttribute("href"))!);
     return { page: `${url.origin}${url.pathname}`, ...Object.fromEntries(url.searchParams) };
@@ -786,15 +787,31 @@ test.describe("Open in tickwave", () => {
     }
   });
 
-  test("isn't there for a recording of the reader's own machine, nor on a view that is shut or has the full tools", async ({ page }) => {
+  test("is there on a view that is shut, and names what it opens with, or what it showed as it was shut", async ({ page }) => {
+    await page.goto(`${VIEW}?${await publish(page)}&${READ}`);
+    const view = page.locator("#v");
+    const toggle = view.locator(".toggle");
+    await expect(view.locator(".facts")).toContainText("KiB");
+    const was = await link(view).boundingBox();
+    await link(view).focus();
+    expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}`, window: new URLSearchParams(READ).get("window") });
+    await toggle.click();
+    await settled(view);
+    expect(await link(view).boundingBox()).toEqual(was);
+    await setWindow(view, 377_090_000, 377_150_000);
+    await settled(view);
+    await toggle.click();
+    await link(view).dispatchEvent("pointerdown");
+    expect(await names(view)).toEqual({ page: PAGE, src: `https://example.org/${RECORD}`, window: "377090000 377150000" });
+  });
+
+  test("isn't there for a recording of the reader's own machine, nor on a view that has the full tools", async ({ page }) => {
     const local = await open(page, `src=${RECORD}`);
     await expect(link(local)).toBeHidden();
     // Its own site's Open page reads what that site serves.
     await local.evaluate((v) => void ((v as unknown as Viewer).openPage = "/open.html"));
     await expect(link(local)).toBeVisible();
     expect((await names(local)).page).toBe(`${new URL(page.url()).origin}/open.html`);
-    await local.getByRole("button", { name: /^Close / }).click();
-    await expect(link(local)).toBeHidden();
     await expect(link(await published(page, "editor"))).toBeHidden();
   });
 });
