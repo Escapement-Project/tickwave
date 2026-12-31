@@ -15,7 +15,6 @@ import { tickwaveCommand } from "../test/cli.ts";
 import { v0Copy } from "../test/saleae-v0.ts";
 import { timeText } from "../../site/editor-fields.ts";
 import { SIDECAR_ALONE } from "../../site/files.ts";
-import { englishOf } from "../src/tr.ts";
 import { openMeasure, saidOf } from "./measures.ts";
 import { details } from "./shelf.ts";
 
@@ -310,7 +309,7 @@ test("a sidecar chosen alone over a converted capture is refused in words, and t
   const moved = await move.inputValue();
   await noteAtA(page, "Kept");
   await page.locator("#files").setInputFiles({ name: "notes.annotations.toml", mimeType: "text/plain", buffer: Buffer.from('format = "tickwave-annotations/1"\n') });
-  await expect(refused(page)).toHaveText(englishOf(SIDECAR_ALONE));
+  await expect(refused(page)).toHaveText(String(SIDECAR_ALONE));
   await page.keyboard.press("Escape");
   expect(asked).toEqual([]);
   await expect(page.locator("#stage tickwave-view")).toBeVisible();
