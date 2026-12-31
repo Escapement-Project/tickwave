@@ -19,13 +19,21 @@ import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { Lists, type ListsHost } from "./lists.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import { SpreadView, type LimitShown } from "./pair-spread.ts";
+import { eitherSide, inEnglish, of as saidOf, tr, trN, trParts } from "../tr.ts";
 
 /** Which edges, as the sentence and the card say them. */
-const KINDS: Readonly<Record<EdgeKind, { readonly mark: string; readonly one: string; readonly many: string }>> = {
-  rise: { mark: "\u2191", one: "rise", many: "rises" },
-  fall: { mark: "\u2193", one: "fall", many: "falls" },
-  edge: { mark: "\u2195", one: "edge", many: "edges" },
+/** Each kind of edge: its mark, and what one is in a table, which is in English. */
+const KINDS: Readonly<Record<EdgeKind, { readonly mark: string; readonly one: string }>> = {
+  rise: { mark: "\u2191", one: "rise" },
+  fall: { mark: "\u2193", one: "fall" },
+  edge: { mark: "\u2195", one: "edge" },
 };
+
+/** `n` edges of `kind` in words, but for the figure. */
+const edgeWords = (kind: EdgeKind, n: number): string =>
+  kind === "rise" ? trN(n, "rise", "rises") : kind === "fall" ? trN(n, "fall", "falls") : trN(n, "edge", "edges");
+
+const pairsSaid = (n: number): string => trN(n, "{n} pair", "{n} pairs", { n: formatCount(n) });
 
 export const PAIRS_CSS = `
 .list .pairing { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; }
@@ -139,7 +147,7 @@ const NONE = new Float64Array(0);
 
 export class PairsList extends Lists {
   readonly icon = "pairs";
-  readonly name = "time between two wires";
+  readonly name = tr("time between two wires");
   readonly #pairs: PairsHost;
   readonly #shelf: PairsShelf;
   readonly #ask = el("div", "pairing");
@@ -201,16 +209,16 @@ export class PairsList extends Lists {
       s.addEventListener("change", () => take(s.value));
       return s;
     };
-    const wire = (end: 0 | 1) => select("wire", `wire ${end}`, end === 0 ? "From wire" : "To wire", (v) => this.#change(end, { channel: Number(v) }));
+    const wire = (end: 0 | 1) => select("wire", `wire ${end}`, end === 0 ? tr("From wire") : tr("To wire"), (v) => this.#change(end, { channel: Number(v) }));
     const kind = (end: 0 | 1) => {
-      const s = select("kind", `kind ${end}`, end === 0 ? "From which of its edges" : "To which of its edges", (v) => this.#change(end, { kind: v as EdgeKind }));
-      s.append(...EDGE_KINDS.map((k) => new Option(`${KINDS[k].mark} ${KINDS[k].many}`, k)));
+      const s = select("kind", `kind ${end}`, end === 0 ? tr("From which of its edges") : tr("To which of its edges"), (v) => this.#change(end, { kind: v as EdgeKind }));
+      s.append(...EDGE_KINDS.map((k) => new Option(`${KINDS[k].mark} ${edgeWords(k, 2)}`, k)));
       return s;
     };
     [this.#wires, this.#kinds] = [[wire(0), wire(1)], [kind(0), kind(1)]];
     this.#ask.setAttribute("role", "group");
-    this.#ask.setAttribute("aria-label", "Between which edges");
-    this.#ask.append(el("span", null, "From"), this.#wires[0], this.#kinds[0], el("span", null, "to the next"), this.#wires[1], this.#kinds[1]);
+    this.#ask.setAttribute("aria-label", tr("Between which edges"));
+    this.#ask.append(el("span", null, tr("From")), this.#wires[0], this.#kinds[0], el("span", null, tr("to the next")), this.#wires[1], this.#kinds[1]);
     this.#spread = new SpreadView({
       press: (i) => this.#goToBar(i),
       says: (i) => this.#barSays(i),
@@ -225,7 +233,7 @@ export class PairsList extends Lists {
       sized: () => void this.#count(),
     });
     this.#apart.setAttribute("role", "group");
-    this.#apart.setAttribute("aria-label", "Edges in no pair");
+    this.#apart.setAttribute("aria-label", tr("Edges in no pair"));
   }
 
   // What it is asked ------------------------------------------------------------------------------
@@ -442,7 +450,9 @@ export class PairsList extends Lists {
     const cut = this.#cut;
     if (!cut) return null;
     const [least, end] = ticksPast(this.#wrong, cut);
-    return ticks >= least && ticks < end ? `${this.#wrong} ${this.#limit!.says}` : null;
+    if (ticks < least || ticks >= end) return null;
+    const value = this.#limit!.says;
+    return this.#wrong === "under" ? tr("under {limit}", { limit: value }) : tr("over {limit}", { limit: value });
   }
 
   /** Counts the pairs under each bar's start and past the limit, again after the last change. */
@@ -486,12 +496,11 @@ export class PairsList extends Lists {
   get #limitShown(): LimitShown | null {
     const [cut, limit, past] = [this.#cut, this.#limit, this.#past];
     if (!limit) return null;
-    const pairs = (n: number) => `${formatCount(n)} ${n === 1 ? "pair" : "pairs"}`;
     return {
       at: cut ? (cut[0] + cut[1]) / 2 : 0,
       says: limit.says,
       past,
-      title: past ? `${pairs(past.over)} over ${limit.says}, ${formatCount(past.under)} under it` : `The limit, ${limit.says}`,
+      title: past ? tr("{over} over {limit}, {under} under it", { over: pairsSaid(past.over), limit: limit.says, under: formatCount(past.under) }) : tr("The limit, {limit}", { limit: limit.says }),
       wrong: this.#wrong,
       alone: lone(this.#alone) ? null : this.#alone,
     };
@@ -536,7 +545,7 @@ export class PairsList extends Lists {
     const read = this.#read;
     const shown = read && read.count > 0 ? this.#time(read.shortest[2]) : "";
     const time = typedTime(text, this.#limit?.says ?? shown);
-    if (!time || ("seconds" in time && time.seconds.mantissa < 0n)) return 'Write a time as "10 us"';
+    if (!time || ("seconds" in time && time.seconds.mantissa < 0n)) return tr('Write a time as "10 us"');
     const unit = /[a-z\u00b5\u03bc]+$/i.exec(text)?.[0] ?? /[a-z\u00b5]+$/i.exec(this.#limit?.says ?? shown)?.[0] ?? "ticks";
     this.#limitTo({ time, says: `${/^[\d.]+/.exec(text)?.[0] ?? text}\u00a0${unit.replace("us", "\u00b5s")}` });
     return null;
@@ -607,9 +616,12 @@ export class PairsList extends Lists {
   }
 
   override get order(): ListSource["order"] {
-    const [most, least] = (this.#total?.orders ?? []).map((of) => `${of[0].toUpperCase()}${of.slice(1)} first`);
+    const [most, least] = (this.#total?.orders ?? []).map((english) => {
+      const order = saidOf(english);
+      return tr("{order} first", { order: `${order[0].toUpperCase()}${order.slice(1)}` });
+    });
     return {
-      options: [["time", "In order of time"], ["longest", "Longest first"], ["shortest", "Shortest first"], ...(this.#total ? [["most", most], ["least", least]] as const : [])],
+      options: [["time", tr("In order of time")], ["longest", tr("Longest first")], ["shortest", tr("Shortest first")], ...(this.#total ? [["most", most], ["least", least]] as const : [])],
       value: this.#order,
       usual: "time",
       take: (v) => {
@@ -649,10 +661,15 @@ export class PairsList extends Lists {
     const a = this.#alone;
     const count = a === null ? r.count : a === "unsure" ? r.unsure.count : lone(a) ? r.alone[a].count : (this.#past?.[a] ?? held);
     const narrowed = a === null ? null : () => this.#narrow(a);
-    const lead = this.inTime || byTotal(this.#order) ? "the first " : `the ${this.#order} `;
-    if (held > 0 && held < count && r.done) return { lead, n: held, tail: ` of ${formatCount(count)}`, narrowed, partly: true };
-    if (a !== null && !lone(a)) return { lead: "", n: count, tail: ` of ${formatCount(r.count)}`, narrowed };
-    return { lead: a === null && r.done ? "all " : "", n: count, tail: r.done ? "" : " so far", narrowed };
+    if (held > 0 && held < count && r.done) {
+      const by = this.inTime ? "time" : this.#order;
+      const parts = by === "longest" ? trParts("the longest {n} of {all}") : by === "shortest" ? trParts("the shortest {n} of {all}") : trParts("the first {n} of {all}");
+      const [lead, tail] = eitherSide(parts, "n", { all: formatCount(count) });
+      return { lead, n: held, tail, narrowed, partly: true };
+    }
+    const past = a !== null && !lone(a);
+    const [lead, tail] = past ? eitherSide(trParts("{n} of {all}"), "n", { all: formatCount(r.count) }) : !r.done ? eitherSide(trParts("{n} so far"), "n") : a === null ? eitherSide(trParts("all {n}"), "n") : ["", ""];
+    return { lead, n: count, tail, narrowed };
   }
 
   override get done(): number | null {
@@ -661,18 +678,22 @@ export class PairsList extends Lists {
 
   override get empty(): string {
     const l = this.#pairs.loaded();
-    if (l && !l.source.pairs) return isMergePreview(l.src) ? "Save the merge first, then pair its edges." : "This recording's edges can't be paired here.";
+    if (l && !l.source.pairs) return isMergePreview(l.src) ? tr("Save the merge first, then pair its edges.") : tr("This recording's edges can't be paired here.");
     const a = this.#alone;
     // While the limit is dragged, those past it may be none of the pairs held.
-    if (a !== null && !lone(a)) return this.#past?.[a] ? "\u2026" : `None ${a} ${this.#limit?.says}.`;
-    return this.#read?.done === false ? "None so far." : "No pairs of these edges.";
+    if (a !== null && !lone(a)) {
+      if (this.#past?.[a]) return "\u2026";
+      const limit = this.#limit?.says ?? "";
+      return a === "under" ? tr("None under {limit}.", { limit }) : tr("None over {limit}.", { limit });
+    }
+    return this.#read?.done === false ? tr("None so far.") : tr("No pairs of these edges.");
   }
 
   override get chips(): readonly Chip[] {
     const r = this.#read;
     if (!this.#any) return [];
     const figure = (says: "shortest" | "median" | "longest", ticks: number | null, find: () => Promise<PairShown | null>): Chip => ({
-      says,
+      says: { shortest: tr("shortest"), median: tr("median"), longest: tr("longest") }[says],
       figure: ticks === null || r?.count === 0 ? "\u2013" : this.#time(ticks),
       holds: !r?.done,
       count: 0,
@@ -838,12 +859,13 @@ export class PairsList extends Lists {
     for (let i = from; i < to; i++) {
       const [a, b, t] = triple(this.#rows, i);
       if (edges) {
-        const { on, whole } = await this.#lone(a);
-        lines.push(`${this.host.ms(a, on[0])}\t${whole}`);
+        const of = await this.#loneEnd(a);
+        const whole = inEnglish(() => this.#loneHeading(of, this.#pairs.name(of.channel).whole, this.#alone));
+        lines.push(`${this.host.ms(a, of.channel)}\t${whole}`);
       } else lines.push([this.host.ms(a, this.#ends[0].channel), this.host.ms(b, this.#ends[1].channel), plainFigure(this.#time(t), TIME_UNITS, "ms"), ...(past ? [this.#pastBy(t) ? "yes" : ""] : [])].join("\t"));
     }
     const n = lines.length - 1;
-    return { text: lines.join("\n") + "\n", says: `Copied ${formatCount(n)} ${n === 1 ? "row" : "rows"}` };
+    return { text: lines.join("\n") + "\n", says: trN(n, "Copied {n} row", "Copied {n} rows", { n: formatCount(n) }) };
   }
 
   // One pair --------------------------------------------------------------------------------------
@@ -854,7 +876,10 @@ export class PairsList extends Lists {
     const long = this.#time(ticks);
     const past = this.#pastBy(ticks);
     const [of, onto] = [this.#pairs.name(a.channel), this.#pairs.name(b.channel)];
-    const heading = (is: keyof Name) => (a.channel !== b.channel ? `${of[is]} to ${onto[is]}` : `${of[is]} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`);
+    const heading = (is: keyof Name) => {
+      if (a.channel !== b.channel) return tr("{first} to {second}", { first: of[is], second: onto[is] });
+      return a.kind === b.kind && a.kind !== "edge" ? tr("{first} period", { first: of[is] }) : tr("{first} pulse", { first: of[is] });
+    };
     const [from, to] = [this.host.time(start, a.channel), this.host.time(end, b.channel)];
     return {
       start,
@@ -866,7 +891,7 @@ export class PairsList extends Lists {
       when: [from, long],
       cells: [
         this.#edgeCell(from, a, start),
-        cell(past ?? "to the next", long, start, end, past !== null),
+        cell(past ?? tr("to the next"), long, start, end, past !== null),
         this.#edgeCell(to, b, end),
       ],
       span: { start, end, channels: this.#named([a, b]) },
@@ -879,21 +904,33 @@ export class PairsList extends Lists {
     return p.ticks === null ? p : this.#shown(p.start, p.end, p.ticks);
   }
 
-  /** An edge at `tick` that is in no pair. */
-  async #lone(tick: number): Promise<PairShown> {
+  /** The end that the edge at `tick`, which is in no pair, is of. */
+  async #loneEnd(tick: number): Promise<PairEnd> {
     const [ends, a] = [this.#ends!, this.#alone];
     const of = a === 0 || a === 1 ? ends[a] : ((await this.#endAt(tick)) ?? ends[0]);
     // Other edges may be asked for by now.
     if (!this.#read) throw aborted();
+    return of;
+  }
+
+  #loneHeading(of: PairEnd, name: string, a: Alone | null): string {
+    const edge = edgeWords(of.kind, 1);
+    return a === "unsure" ? `${name} ${edge}` : tr("{name} {edge}, in no pair", { name, edge });
+  }
+
+  /** An edge at `tick` that is in no pair. */
+  async #lone(tick: number): Promise<PairShown> {
+    const a = this.#alone;
+    const of = await this.#loneEnd(tick);
     const time = this.host.time(tick, of.channel);
     const { num, den } = this.#timebase;
     const name = this.#pairs.name(of.channel);
-    const heading = (is: keyof Name) => `${name[is]} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`;
+    const heading = (is: keyof Name) => this.#loneHeading(of, name[is], a);
     return {
       start: tick,
       end: tick,
       ticks: null,
-      room: ((this.#read.median ?? 0) * num) / den / this.#rate,
+      room: ((this.#read!.median ?? 0) * num) / den / this.#rate,
       heading: heading("shown"),
       whole: heading("whole"),
       when: [time, null],
@@ -978,8 +1015,9 @@ export class PairsList extends Lists {
 
   #barSays(i: number): string {
     const [least, end, n] = [this.#bounds[i], this.#bounds[i + 1], this.#under![i + 1] - this.#under![i]];
-    const span = end - least > 1 ? `from ${this.#time(least)} to ${this.#time(end - 1)}` : `of ${this.#time(least)}`;
-    return `${formatCount(n)} ${n === 1 ? "pair" : "pairs"} ${span}`;
+    return end - least > 1
+      ? tr("{pairs} from {from} to {to}", { pairs: pairsSaid(n), from: this.#time(least), to: this.#time(end - 1) })
+      : trN(n, "{n} pair of {time}", "{n} pairs of {time}", { n: formatCount(n), time: this.#time(least) });
   }
 
   // Edges in no pair ------------------------------------------------------------------------------
@@ -1001,22 +1039,33 @@ export class PairsList extends Lists {
       };
       const unpaired = (end: 0 | 1) => {
         const { count } = r.alone[end];
-        const k = KINDS[ends[end].kind];
+        const { kind } = ends[end];
+        const alone = (name: string) =>
+          kind === "rise"
+            ? trN(count, "{name} rise in no pair", "{name} rises in no pair", { name })
+            : kind === "fall"
+              ? trN(count, "{name} fall in no pair", "{name} falls in no pair", { name })
+              : trN(count, "{name} edge in no pair", "{name} edges in no pair", { name });
         // On one wire each edge has its next: none is left out but at a gap or an end.
-        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: of(end, (name) => `${name} ${count === 1 ? k.one : k.many} in no pair`), on: this.#alone === end, press: () => this.#narrow(end) });
+        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: of(end, alone), on: this.#alone === end, press: () => this.#narrow(end) });
       };
       unpaired(0);
       unpaired(1);
       const n = r.unsure.count;
-      if (n > 0) chips.push({ key: "unsure", n, says: named(`${n === 1 ? "edge" : "edges"} whose partner may not be recorded`), on: this.#alone === "unsure", press: () => this.#narrow("unsure") });
+      if (n > 0) chips.push({ key: "unsure", n, says: named(trN(n, "edge whose partner may not be recorded", "edges whose partner may not be recorded")), on: this.#alone === "unsure", press: () => this.#narrow("unsure") });
       const [w, was] = [r.wider, this.#widened];
-      if (was) chips.push({ key: "wider", n: r.count, says: of(was.end, (name) => `with both edges of ${name}`), on: true, press: () => this.#change(was.end, { kind: was.from }) });
+      if (was) chips.push({ key: "wider", n: r.count, says: of(was.end, (name) => tr("with both edges of {name}", { name })), on: true, press: () => this.#change(was.end, { kind: was.from }) });
       else if (w) {
         const under = this.#past?.wider;
         chips.push({
           key: "wider",
           n: w.count,
-          says: of(w.end, (name) => `with both edges of ${name}, the shortest ${this.#time(w.shortest[2])}${under ? `, ${formatCount(under)} under ${this.#limit!.says}` : ""}`),
+          says: of(w.end, (name) => {
+            const said = { name, shortest: this.#time(w.shortest[2]) };
+            return under
+              ? tr("with both edges of {name}, the shortest {shortest}, {n} under {limit}", { ...said, n: formatCount(under), limit: this.#limit!.says })
+              : tr("with both edges of {name}, the shortest {shortest}", said);
+          }),
           on: false,
           press: () => this.#widen(w.end),
         });

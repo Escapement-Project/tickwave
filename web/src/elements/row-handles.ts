@@ -5,6 +5,7 @@ import { browserKey } from "../keys.ts";
 import { LENGTHS_LIMITS } from "../render/lengths.ts";
 import type { Plot } from "../render/plot.ts";
 import type { KeptHead } from "./kept-head.ts";
+import { tr } from "../tr.ts";
 
 /** The heights a reader can give a row, in CSS pixels. */
 const LIMITS = { digital: [24, 400], analog: [40, 600], unavailable: [24, 400] } as const;
@@ -73,7 +74,7 @@ export class RowHandles {
     const band = plot.list?.band ?? 0;
     const lengths = (l?.lines ?? []).flatMap(({ row, top, height, of }): Sizable[] => {
       if (row.kind !== "lengths") return [];
-      const name = `the pulse lengths of ${plot.wholeName(plot.info!.channels[row.of])}`;
+      const name = tr("the pulse lengths of {name}", { name: plot.wholeName(plot.info!.channels[row.of]) });
       return [{ top: top + band, height: height - band, name, of, limits: LENGTHS_LIMITS, kept: [plot.lengthHeights, row.of] }];
     });
     return [...rows, ...lengths];
@@ -97,7 +98,7 @@ export class RowHandles {
       h.style.top = `${r.top + r.height}px`;
       h.classList.toggle("last", r.top + r.height > l.height - 2);
       h.style.width = `${Math.max(LEAST_PX, l.plotLeft)}px`;
-      h.setAttribute("aria-label", `Height of ${r.name}`);
+      h.setAttribute("aria-label", tr("Height of {name}", { name: r.name }));
       h.setAttribute("aria-valuenow", String(Math.round(r.height)));
       h.setAttribute("aria-valuemin", String(min));
       h.setAttribute("aria-valuemax", String(max));

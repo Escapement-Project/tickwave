@@ -9,31 +9,32 @@ import type { DeclaredPersistence, PersistenceAnchor } from "./annotations.ts";
 import { percent } from "./probe.ts";
 import { formatCount, formatInterval } from "./readouts.ts";
 import type { Ratio } from "./source.ts";
+import { tr, trN } from "./tr.ts";
 
 /** `n` occurrences, grouped in threes, one in the singular. */
-const occurrences = (n: number) => (n === 1 ? "1 occurrence" : `${formatCount(n)} occurrences`);
+const occurrences = (n: number) => trN(n, "{n} occurrence", "{n} occurrences", { n: formatCount(n) });
 
 /**
  * The key's words: `folded` occurrences folded of `total` where it is known, whether the fold is
  * `complete`, and whether the table gives a span, which the words for none name.
  */
 export function keyWords(folded: number, total: number | null, complete: boolean, spanned: boolean): string {
-  if (folded === 0 && (complete || total === 0)) return spanned ? "no occurrence in its span" : "no occurrence in the recording";
-  if (complete) return `share of ${occurrences(folded)}`;
-  if (total !== null) return `share of ${formatCount(folded)} so far, of ${formatCount(total)}`;
-  return `share of ${formatCount(folded)} so far`;
+  if (folded === 0 && (complete || total === 0)) return spanned ? tr("no occurrence in its span") : tr("no occurrence in the recording");
+  if (complete) return tr("share of {occurrences}", { occurrences: occurrences(folded) });
+  if (total !== null) return trN(folded, "share of {n} so far, of {total}", { n: formatCount(folded), total: formatCount(total) });
+  return trN(folded, "share of {n} so far", { n: formatCount(folded) });
 }
 
 /** The key's words for an anchor on a channel this version can't read, `name` as the view shows
  * it: it can have no occurrence. */
 export function unreadableWords(name: string): string {
-  return `no occurrence: ${name} is unavailable to this version`;
+  return tr("no occurrence: {name} is unavailable to this version", { name });
 }
 
 /** The key's line for a trace on a channel this version can't read, `name` as the view shows it,
  * which draws nothing. */
 export function unavailableWords(name: string): string {
-  return `${name} unavailable to this version`;
+  return tr("{name} unavailable to this version", { name });
 }
 
 /**
@@ -43,14 +44,14 @@ export function unavailableWords(name: string): string {
  */
 export function readingWords(fromAnchor: number, timebase: Ratio, step: Ratio, count: number, folded: number): string {
   const at = fromTheAnchor(fromAnchor, timebase, step);
-  const of = `${formatCount(count)} of ${occurrences(folded)}`;
+  const of = tr("{n} of {all}", { n: formatCount(count), all: occurrences(folded) });
   return folded === 0 ? `${at} · ${of}` : `${at} · ${of}, ${percent(count / folded)}`;
 }
 
 /** `ticks` from the anchor at the source's resolution, as `readingWords` takes them: a plus sign
  * after the anchor, and the minus sign `formatInterval` gives a time before it. */
 function fromTheAnchor(ticks: number, timebase: Ratio, step: Ratio): string {
-  return `${ticks > 0 ? "+" : ""}${formatInterval(ticks, timebase, step)} from the anchor`;
+  return tr("{time} from the anchor", { time: `${ticks > 0 ? "+" : ""}${formatInterval(ticks, timebase, step)}` });
 }
 
 /** The most pixels a fold counts, over all its traces' rows: the view core's

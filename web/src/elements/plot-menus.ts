@@ -9,6 +9,7 @@ import type { Plot } from "../render/plot.ts";
 import { isAbort } from "../source.ts";
 import { forPage, itemOf, ItemMenu, type ItemMenuHost } from "./item-menu.ts";
 import { ContextMenu, placeAt, type MenuItem, type Point } from "./menu.ts";
+import { tr } from "../tr.ts";
 
 export interface PlotMenusHost extends ItemMenuHost {
   plot(): Plot;
@@ -50,7 +51,7 @@ export class PlotMenus {
   constructor(host: PlotMenusHost) {
     this.#host = host;
     this.item = new ItemMenu(host);
-    this.#menu = new ContextMenu("What is here", () => host.boundary());
+    this.#menu = new ContextMenu(tr("What is here"), () => host.boundary());
     this.item.onShut = this.#menu.onShut = () => host.shut();
     host.root.append(this.item.list, this.#menu.list);
   }
@@ -72,7 +73,7 @@ export class PlotMenus {
     else if (picked) {
       const drawn = at ? null : plot.boxOf(picked);
       void this.ofItem(picked, at ?? (drawn ? { x: from.left + Math.max(0, drawn.x0), y: from.top + drawn.y1 } : placeAt(plotBox)), back);
-    } else if (stretch) this.#menu.openAt(at ?? placeAt(plotBox), `A to B, ${stretch.lasts}`, [...stretch.items(), ...row], back);
+    } else if (stretch) this.#menu.openAt(at ?? placeAt(plotBox), tr("A to B, {length}", { length: stretch.lasts }), [...stretch.items(), ...row], back);
     else this.#ofRow(row, at!, back);
     return true;
   }
@@ -110,12 +111,12 @@ export class PlotMenus {
     this.#menu.openAt(at, heading, [
       ...(edit ? [edit] : []),
       ...(lay ? [lay] : []),
-      { label: "Copy its id", run: () => h.copy(id) },
+      { label: tr("Copy its id"), run: () => h.copy(id) },
       {
-        label: "Copy for a page",
-        title: "As a phrase that shows the note beside a page's text",
+        label: tr("Copy for a page"),
+        title: tr("As a phrase that shows the note beside a page's text"),
         disabled: h.added(id),
-        why: "Save the notes first",
+        why: tr("Save the notes first"),
         run: () => h.copy(forPage(h.files(), id, heading)),
       },
     ], back);

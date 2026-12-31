@@ -39,7 +39,7 @@ async function rows(path: string, start: number, end: number): Promise<{ both: R
       const read = await between(l, i, { start, end }, "rise");
       const [edges, , ...rest] = digitalCells(c, read, "rise", r.info.timebase);
       both[c.name] = [says([edges, ...rest]), noteOf(c, read?.gaps ?? 0)].filter((s) => s !== "").join(", ");
-      one[c.name] = says(pulseCells(await pulseAt(l, i, start)));
+      one[c.name] = says(pulseCells((await pulseAt(l, i, start))?.() ?? null));
     }
   }
   return { both, one };

@@ -4,6 +4,8 @@
 // defines it. A page changes the summary's metrics through these properties, which reach both;
 // ::part() reaches only the defined element.
 
+import { trMark } from "../tr.ts";
+
 /** Each property a page may set, with the value the view uses without it. */
 export const SUMMARY_PROPERTIES = {
   "--tickwave-summary-padding": "8px 10px 8px 14px",
@@ -20,7 +22,7 @@ export const SUMMARY_PROPERTIES = {
 } as const;
 
 /** The words of a view's link to the Open page. */
-export const OPEN_LINK = "Open in tickwave";
+export const OPEN_LINK = trMark("Open in tickwave");
 
 type Property = keyof typeof SUMMARY_PROPERTIES;
 
@@ -57,8 +59,8 @@ export const SUMMARY_CSS = `
   border: 1px solid var(--rule, GrayText); border-radius: 6px; white-space: nowrap; }
 @media (max-width: 340px) { .summary .download, .summary .elsewhere { padding-inline: 7px; } }
 .summary .download:hover, .summary .elsewhere:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-.summary .toggle::before { content: "${WORDS[0]}"; }
-.summary .toggle::after { content: "${WORDS[1]}"; }
+.summary .toggle::before { content: attr(data-open); }
+.summary .toggle::after { content: attr(data-close); }
 .summary .toggle::before, .summary .toggle::after { display: block; height: 0; overflow: hidden; visibility: hidden; }
 ${PHONE} { .summary .title, .summary .facts { ${WHOLE} } .summary .actions { ${UNDER} } }
 `;

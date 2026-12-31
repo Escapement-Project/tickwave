@@ -7,9 +7,10 @@ import { cutChosen, el, named, optionOf, titleChosen } from "./dom.ts";
 import { icon } from "./icons.ts";
 import type { Lays } from "./lays.ts";
 import { anchorKey } from "./laying.ts";
+import { of as saidOf, tr, trMark } from "../tr.ts";
 
 /** At which of a wire's edges. */
-const EDGES = [["rise", "every rise"], ["fall", "every fall"], ["either", "every change"]] as const;
+const EDGES = [["rise", trMark("every rise")], ["fall", trMark("every fall")], ["either", trMark("every change")]] as const;
 
 export const LAYS_LINE_CSS = `
 .folds > .lays { gap: 7px; pointer-events: auto; }
@@ -37,30 +38,30 @@ export class LaysLine {
   readonly el = el("div", "lays");
   readonly #lays: Lays;
   readonly #nameOf: (channel: string) => Name;
-  readonly #which = this.#select("lays-which", "Which persistence view", (id) => this.#lays.show(id));
-  readonly #edge = this.#select("edge", "At what", () => {
+  readonly #which = this.#select("lays-which", tr("Which persistence view"), (id) => this.#lays.show(id));
+  readonly #edge = this.#select("edge", tr("At what"), () => {
     const { at } = this.#lays;
     if (at?.by === "edge") this.#lays.takeAt({ ...at, edge: this.#edgeChosen });
   });
   /** A wire with the edges chosen, or a kind. */
-  readonly #what = this.#select("what", "Of what", (i) => {
+  readonly #what = this.#select("what", tr("Of what"), (i) => {
     const at = this.#choices[Number(i)];
     this.#lays.takeAt(at.by === "edge" ? { ...at, edge: this.#edgeChosen } : at);
   });
   #choices: readonly PersistenceAnchor[] = [];
-  readonly #of = el("span", "quiet", "of");
+  readonly #of = el("span", "quiet", tr("of"));
   readonly #besides = el("span", "quiet besides");
   readonly #bin = el("button", "tool");
   #said = "";
 
   constructor(lays: Lays, nameOf: (channel: string) => Name) {
     [this.#lays, this.#nameOf] = [lays, nameOf];
-    this.#edge.append(...EDGES.map(([edge, says]) => new Option(says, edge)));
+    this.#edge.append(...EDGES.map(([edge, says]) => new Option(saidOf(says), edge)));
     this.#bin.type = "button";
-    this.#bin.ariaLabel = this.#bin.title = "Take this view away";
+    this.#bin.ariaLabel = this.#bin.title = tr("Take this view away");
     this.#bin.append(icon("bin"));
     this.#bin.addEventListener("click", () => lays.takeAway());
-    this.el.append(this.#which, el("span", "quiet", "At"), this.#edge, this.#of, this.#what, this.#besides, this.#bin);
+    this.el.append(this.#which, el("span", "quiet", tr("At")), this.#edge, this.#of, this.#what, this.#besides, this.#bin);
     ownGestures(this.el);
     ownGestures(this.#which);
   }
@@ -102,7 +103,7 @@ export class LaysLine {
         g.append(...of);
         return of.length > 0 ? [g] : [];
       };
-      this.#what.replaceChildren(...group("Wires", options.slice(0, wires.length)), ...group("What was decoded or noted", options.slice(wires.length)));
+      this.#what.replaceChildren(...group(tr("Wires"), options.slice(0, wires.length)), ...group(tr("What was decoded or noted"), options.slice(wires.length)));
       this.#which.replaceChildren(...names.map((t) => new Option(t.label, t.id)));
       this.#which.hidden = names.length < 2;
       this.#besides.textContent = this.#besides.title = besides;

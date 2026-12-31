@@ -12,11 +12,12 @@ import type { Loaded } from "./base.ts";
 import { el, sayName } from "./dom.ts";
 import { fade } from "./fades.ts";
 import { icon } from "./icons.ts";
-import { analogCells, analogHeads, COLUMNS, copiedTable, digitalCells, digitalHeads, mayNote, noteOf, PULSE_HEADS, pulseCells, widestAnalog, widestDigital, widestPulse, type Cell, type Goes } from "./measure-rows.ts";
+import { analogCells, analogHeads, COLUMNS, copiedTable, digitalCells, digitalHeads, mayNote, noteOf, PULSE_HEADS, pulseCells, saidHead, widestAnalog, widestDigital, widestPulse, type Cell, type Goes } from "./measure-rows.ts";
 import { between, periodPlace, pulseAt, samplePlace, SAMPLES_AT_MOST, valueAt, type Between, type Measured, type Span } from "./measured.ts";
 import { Selecting, type SelectingHost } from "./selecting.ts";
-import { swingWords, widestSwing } from "./swing-rows.ts";
+import { widestSwing } from "./swing-rows.ts";
 import { Asked, SwingsUnder, UNDER_CSS, UNDER_ROWS, underWidths } from "./swings-under.ts";
+import { inEnglish, of as saidOf, tr, trMark, trN } from "../tr.ts";
 
 /** A row's height, CSS pixels, and on a phone; and what a line under its name adds. */
 const ROW = 26;
@@ -107,18 +108,28 @@ interface Line {
   at: Of<readonly (number | null)[]> | null;
   statistics: Of<SpanStatistics> | null;
   between: Of<Between | null> | null;
-  pulse: Of<PulseFigures | null> | null;
+  pulse: Of<(() => PulseFigures) | null> | null;
 }
 
-/** What a press on a figure goes to, in words. */
-function wordsOf(goes: Goes): string {
-  if (goes === "least" || goes === "greatest") return `${goes} value`;
-  return goes === "shortest" || goes === "longest" ? `${goes} period` : swingWords(goes);
-}
+/** What the button of a figure that goes somewhere is titled. */
+const SHOWS: Record<Goes, string> = {
+  least: trMark("Show the least value"),
+  greatest: trMark("Show the greatest value"),
+  shortest: trMark("Show the shortest period"),
+  longest: trMark("Show the longest period"),
+  "rise-shortest": trMark("Show the shortest rise"),
+  "rise-median": trMark("Show the median rise"),
+  "rise-longest": trMark("Show the longest rise"),
+  "rise-turned": trMark("Show the rise that turned back the farthest"),
+  "fall-shortest": trMark("Show the shortest fall"),
+  "fall-median": trMark("Show the median fall"),
+  "fall-longest": trMark("Show the longest fall"),
+  "fall-turned": trMark("Show the fall that turned back the farthest"),
+};
 
 function sayOpens(b: HTMLButtonElement, name: string, open: boolean): void {
   b.setAttribute("aria-expanded", String(open));
-  b.title = open ? "Shut the rise and fall times" : `Rise and fall times of ${name}`;
+  b.title = open ? tr("Shut the rise and fall times") : tr("Rise and fall times of {name}", { name });
 }
 
 export class MeasureList {
@@ -171,7 +182,7 @@ export class MeasureList {
     this.#selecting = new Selecting(host);
     this.el.setAttribute("part", "measure");
     this.el.setAttribute("role", "region");
-    this.el.setAttribute("aria-label", "What each channel does");
+    this.el.setAttribute("aria-label", tr("What each channel does"));
     this.el.setAttribute("aria-live", "polite");
     this.el.tabIndex = 0;
     this.#ruler.setAttribute("aria-hidden", "true");
@@ -363,7 +374,7 @@ export class MeasureList {
     });
     this.#lines = lines;
     this.#table.replaceChildren(group, ...bodies);
-    this.#table.setAttribute("aria-label", both ? "A to B" : "At A");
+    this.#table.setAttribute("aria-label", both ? tr("A to B") : tr("At A"));
     this.#place();
     this.#widen(l);
   }
@@ -386,7 +397,7 @@ export class MeasureList {
   #head(heads: readonly string[], turns: boolean): HTMLTableRowElement {
     const row = el("tr", "heads");
     const cells = heads.map((says, i) => {
-      const th = el("th", null, turns && i === 1 ? undefined : says);
+      const th = el("th", null, turns && i === 1 ? undefined : saidHead(says));
       th.scope = "col";
       if (turns && i === 1) th.append(this.#turn());
       return th;
@@ -401,11 +412,11 @@ export class MeasureList {
     b.type = "button";
     b.dataset.key = "turn";
     const say = () => {
-      const [is, other] = this.#from === "rise" ? ["rise", "fall"] : ["fall", "rise"];
-      b.replaceChildren(icon("up"), el("span", null, `${is}s`));
-      b.classList.toggle("falls", is === "fall");
-      b.title = `Periods from ${is} to ${is}. Press to count them from ${other} to ${other}`;
-      b.setAttribute("aria-label", `${is}s, the periods from ${is} to ${is}`);
+      const rise = this.#from === "rise";
+      b.replaceChildren(icon("up"), el("span", null, rise ? tr("rises") : tr("falls")));
+      b.classList.toggle("falls", !rise);
+      b.title = rise ? tr("Periods from rise to rise. Press to count them from fall to fall") : tr("Periods from fall to fall. Press to count them from rise to rise");
+      b.setAttribute("aria-label", rise ? tr("rises, the periods from rise to rise") : tr("falls, the periods from fall to fall"));
     };
     b.addEventListener("click", () => {
       this.#from = this.#from === "rise" ? "fall" : "rise";
@@ -521,8 +532,8 @@ export class MeasureList {
     const names = Math.max(...this.#widthsOf("name", this.#lines.map((line) => plot.shownName(line.c))), 0);
     const first = Math.ceil(Math.min(this.#narrow ? NAMES.phone : NAMES.most, Math.max(NAMES.least, names))) + PAD;
     // The arrow and the room of the button there.
-    const turn = both ? [0, this.#widthsOf("head", ["falls"])[0] + 20] : [];
-    this.#hold([[first], ...[...this.#heads.map((h) => this.#widthsOf("head", h)), turn].map((h) => [0, ...h.map((w) => w + PAD)])]);
+    const turn = both ? [0, Math.max(...this.#widthsOf("head", [tr("rises"), tr("falls")])) + 20] : [];
+    this.#hold([[first], ...[...this.#heads.map((h) => this.#widthsOf("head", h.map(saidHead))), turn].map((h) => [0, ...h.map((w) => w + PAD)])]);
     const whole = figures(length);
     const room = this.#room.width || this.el.clientWidth;
     const fits = !both || this.#narrow || this.#held(this.#rowsOf(whole)).reduce((x, w) => x + w, TRACE) <= room;
@@ -546,7 +557,7 @@ export class MeasureList {
     if (of.length === 0 || a === null || b === null) return 0;
     const long = 10 ** String(Math.abs(b - a)).length - 1;
     const widest = of.map(({ c, track }) => this.#widthsOf("figures", widestSwing(c as AnalogChannel, track.wholeRange(), long, l.info.timebase)));
-    const [head] = this.#widthsOf("head", ["shortest"]);
+    const head = Math.max(...this.#widthsOf("head", [tr("shortest"), tr("median"), tr("longest")]));
     const most = [0, 1, 2].map((i) => Math.max(...widest.map((w) => w[i])));
     this.#under = underWidths(most[0], most[1], Math.max(most[2], head)).map((w, i) => Math.max(w, this.#under[i] ?? 0));
     for (const { under } of this.#lines) if (under) under.widths = this.#under;
@@ -628,7 +639,8 @@ export class MeasureList {
       return analogCells(c, { at, statistics: l.source.statistics ? fresh(line.statistics, this.#of, !this.#late && !this.#dragging) : null }, this.#atMost);
     }
     if (this.#both) return digitalCells(c, fresh(line.between, `${this.#of} ${this.#from}`), this.#from, l.info.timebase);
-    return pulseCells(fresh(line.pulse));
+    const pulse = fresh(line.pulse);
+    return pulseCells(pulse && pulse());
   }
 
   #sayLine(line: Line): void {
@@ -665,7 +677,7 @@ export class MeasureList {
     const had = td.querySelector<HTMLButtonElement>(".go");
     if (!goes) td.textContent = c.says;
     else if (had) had.textContent = c.says;
-    else td.replaceChildren(this.#go(line, goes, c.says, `Show the ${wordsOf(goes)}`));
+    else td.replaceChildren(this.#go(line, goes, c.says, saidOf(SHOWS[goes])));
   }
 
   #go(line: Line, goes: Goes, says: string, title: string): HTMLButtonElement {
@@ -774,18 +786,23 @@ export class MeasureList {
     const l = this.#host.loaded();
     const { a, b } = this.#host.plot().cursors;
     if (!l || a === null || this.#lines.length === 0) return null;
-    const { from, to, length, rate } = this.#ends(l, a, b);
-    const rows = this.#lines.map((line) => {
-      const periods = line.between?.is?.cycles.periods ?? null;
-      const whole = !periods || periods.used === periods.count;
-      return {
-        name: this.#host.plot().wholeName(line.c),
-        channel: line.c,
-        cells: line.cells,
-        note: [noteOf(line.c, line.between?.is?.gaps ?? 0), ...(whole ? [] : [clockNote(periods)])].filter((s) => s !== "").join("; "),
-        of: line.c.kind === "analog" ? (line.statistics?.is.samples ?? null) : (periods?.count ?? null),
-      };
+    // A table is in English whoever reads it, so its words are said again from what was read.
+    const text = inEnglish(() => {
+      const { from, to, length, rate } = this.#ends(l, a, b);
+      const rows = this.#lines.map((line) => {
+        const periods = line.between?.is?.cycles.periods ?? null;
+        const whole = !periods || periods.used === periods.count;
+        return {
+          name: this.#host.plot().wholeName(line.c),
+          channel: line.c,
+          cells: this.#cellsOf(line),
+          note: [noteOf(line.c, line.between?.is?.gaps ?? 0), ...(whole ? [] : [clockNote(periods)])].filter((s) => s !== "").join("; "),
+          of: line.c.kind === "analog" ? (line.statistics?.is.samples ?? null) : (periods?.count ?? null),
+        };
+      });
+      return copiedTable({ a: from, b: to, long: length, rate }, rows, this.#from, this.#lines.flatMap((line) => line.under?.copied(l) ?? []));
     });
-    return { text: copiedTable({ a: from, b: to, long: length, rate }, rows, this.#from, this.#lines.flatMap((line) => line.under?.copied(l) ?? [])), says: `Copied ${formatCount(rows.length)} ${rows.length === 1 ? "row" : "rows"}` };
+    const n = this.#lines.length;
+    return { text, says: trN(n, "Copied {n} row", "Copied {n} rows", { n: formatCount(n) }) };
   }
 }

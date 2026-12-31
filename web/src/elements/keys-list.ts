@@ -4,6 +4,7 @@ import { zoomKey } from "./base.ts";
 import type { Ways } from "./corner.ts";
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
+import { tr } from "../tr.ts";
 
 /** What the keys are of: what the plain wheel does, and whether the page has settings. */
 export interface KeysOf {
@@ -11,26 +12,25 @@ export interface KeysOf {
   readonly settings: boolean;
 }
 
-/** What the wheel does by itself, where it only zooms with a key. */
-const PLAIN = { scroll: "scrolls the rows", pressed: "does once the plot is pressed" } as const;
-
 /** Each line's keys, apart by two spaces, and what they do. */
 const keys = ({ wheel, settings }: KeysOf): readonly (readonly [string, string])[] => [
-  ["/", "Find anything"],
-  ["N  P", "The next one, the one before"],
-  ["Backspace", "Back to what was shown before, with Shift forward again"],
-  ["Home", "The whole recording"],
-  ["←  →", "Move along, further with Shift"],
-  ["↑  ↓", "Zoom in and out"],
-  wheel === "zoom" ? ["Wheel", "Zoom at the pointer, with Shift move along"] : [`${zoomKey()} wheel`, `Zoom at the pointer; the wheel alone ${PLAIN[wheel]}`],
-  ["Enter", "Put a cursor, with Shift the second"],
-  [",  .", "A to the edge before, the edge after"],
-  ["<  >", "B to the edge before, the edge after"],
-  ["M", "What each channel does from A to B"],
-  ["E", "Every pair of edges like A and B"],
-  ["Esc", "Shut what is open, take the cursors away"],
-  ...(settings ? ([[`${zoomKey()} Z`, "Take back the last change"], [`${zoomKey()} ⇧ Z`, "Make it again"], [`${zoomKey()} ,`, "The settings"]] as const) : []),
-  ["?", "These keys"],
+  ["/", tr("Find anything")],
+  ["N  P", tr("The next one, the one before")],
+  ["Backspace", tr("Back to what was shown before, with Shift forward again")],
+  ["Home", tr("The whole recording")],
+  ["←  →", tr("Move along, further with Shift")],
+  ["↑  ↓", tr("Zoom in and out")],
+  wheel === "zoom"
+    ? [tr("Wheel"), tr("Zoom at the pointer, with Shift move along")]
+    : [tr("{command} wheel", { command: zoomKey() }), wheel === "scroll" ? tr("Zoom at the pointer; the wheel alone scrolls the rows") : tr("Zoom at the pointer; the wheel alone does once the plot is pressed")],
+  ["Enter", tr("Put a cursor, with Shift the second")],
+  [",  .", tr("A to the edge before, the edge after")],
+  ["<  >", tr("B to the edge before, the edge after")],
+  ["M", tr("What each channel does from A to B")],
+  ["E", tr("Every pair of edges like A and B")],
+  ["Esc", tr("Shut what is open, take the cursors away")],
+  ...(settings ? ([[`${zoomKey()} Z`, tr("Take back the last change")], [`${zoomKey()} ⇧ Z`, tr("Make it again")], [`${zoomKey()} ,`, tr("The settings")]] as const) : []),
+  ["?", tr("These keys")],
 ];
 
 // Over `DIALOG_CSS`.
@@ -73,17 +73,17 @@ export class KeysList {
 function open(into: ShadowRoot, of: KeysOf, closed: () => void): () => void {
   const dialog = el("dialog", "modal keys-dialog");
   dialog.setAttribute("part", "keys-dialog");
-  dialog.setAttribute("aria-label", "Keys");
+  dialog.setAttribute("aria-label", tr("Keys"));
   const close = () => {
     if (!dialog.isConnected) return;
     dialog.remove();
     closed();
   };
   const shut = el("button", null);
-  Object.assign(shut, { type: "button", ariaLabel: "Shut", title: "Shut" });
+  Object.assign(shut, { type: "button", ariaLabel: tr("Shut"), title: tr("Shut") });
   shut.append(icon("close"));
   shut.addEventListener("click", close);
-  const title = el("div", "title", "Keys");
+  const title = el("div", "title", tr("Keys"));
   title.append(shut);
   const list = el("dl", null);
   for (const [names, does] of keys(of)) {

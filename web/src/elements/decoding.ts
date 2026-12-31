@@ -24,10 +24,11 @@ import type { KeptHead } from "./kept-head.ts";
 import type { Shelf } from "./shelf.ts";
 import type { DecoderState, SelectedItem } from "./view.ts";
 import type { Writer } from "./writer.ts";
+import { of, tr, trMark } from "../tr.ts";
 
 /** Why nothing is selected where a decoder change, or a change of the moves the recording is read
  * with, left the selected item undecoded. */
-const GONE = "The change leaves no such item here.";
+const GONE = trMark("The change leaves no such item here.");
 
 /** The view's CSS for what the decoding draws over and beside the plot. */
 export const DECODING_CSS = `.column-wash, .item-wash, .cell-wash, .figure-wash, .kept-wash { position: absolute; left: 0; top: 0; width: 1px; pointer-events: none; transform-origin: 0 0; will-change: transform; background: var(--wash, color-mix(in srgb, var(--ink, CanvasText) 12%, transparent)); }
@@ -824,7 +825,7 @@ export class Decoding {
       if (again) this.#picked(again, info, false);
       else {
         ++this.#selectSeq;
-        this.#none(GONE, false);
+        this.#none(of(GONE), false);
       }
     } catch (e) {
       if (!isAbort(e)) this.#host.fail(e);
@@ -836,7 +837,7 @@ export class Decoding {
   get cannot(): string | null {
     const src = this.#host.loaded()?.src;
     if (!src || decodeTarget(src)) return null;
-    return isMergePreview(src) ? "save the merge first" : "not for this recording";
+    return isMergePreview(src) ? tr("save the merge first") : tr("not for this recording");
   }
 
   /** `+ Row`: the sheet on the list of what can be added, the focus going back to `back` once it
@@ -1128,7 +1129,7 @@ export class Decoding {
     const { kinds = [], kindLanes = [] } = decode.analyses?.analyses[k] ?? {};
     const kind = kinds.indexOf(sel.kind);
     const hidden = [...kinds.keys()].filter((i) => kindLanes[i] !== kindLanes[kind]);
-    const what = kinds.length - hidden.length > 1 ? "item" : sel.kind;
+    const what = kinds.length - hidden.length > 1 ? tr("item") : sel.kind;
     const next = which === "next";
     const going = this.#look;
     if (going?.for === which && going.on()) return true;
@@ -1155,7 +1156,7 @@ export class Decoding {
       for (let step = seek.begin(); ; ) {
         if ("none" in step) {
           show(step);
-          this.#host.say(`No ${which} ${what} found past this one`);
+          this.#host.say(next ? tr("No next {name} found past this one", { name: what }) : tr("No previous {name} found past this one", { name: what }));
           return false;
         }
         if ("found" in step) {
@@ -1212,7 +1213,7 @@ export class Decoding {
       const s = known ?? (await decode.select(at.analysis, at.key));
       if (seq !== this.#selectSeq) return;
       if (!s) {
-        this.#none("The item selected is not decoded here.", false);
+        this.#none(tr("The item selected is not decoded here."), false);
         return;
       }
       this.#picked(s, info, true);
@@ -1496,7 +1497,7 @@ export class Decoding {
       }
     }
     if (box) this.selectItem(box);
-    else this.#host.say("No decoded item at cursor A");
+    else this.#host.say(tr("No decoded item at cursor A"));
   }
 
   /** The column track `k` counts items in at `x`, in the plot, as a crowded track draws them. */

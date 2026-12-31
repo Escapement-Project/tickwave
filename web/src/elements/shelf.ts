@@ -24,6 +24,7 @@ import { MEASURE_CSS, type MeasureList } from "./measure-list.ts";
 import { PairsList, PAIRS_CSS, type PairsHost, type PairShown } from "./pair-list.ts";
 import { SPREAD_CSS } from "./pair-spread.ts";
 import { halted } from "./pass-line.ts";
+import { tr, trN } from "../tr.ts";
 
 /** The view's width from which the list and what is selected stand side by side, CSS pixels. */
 const WIDE = 900;
@@ -653,11 +654,11 @@ export class Shelf implements Under {
     const [n, partial] = [notes.toLocaleString("en-US"), h.partial()];
     this.#parted ||= partial;
     const own = { fault: false, done: null };
-    const find: Entry = { key: "find", icon: "find", name: "find", count: null, ...own };
-    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: "notes", one: "note", count: { says: this.notesSaid, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
+    const find: Entry = { key: "find", icon: "find", name: tr("find"), count: null, ...own };
+    const noted: Entry[] = notes > 0 || h.mayWrite() ? [{ key: "notes", icon: "notes", name: tr("notes"), one: tr("note"), count: { says: this.notesSaid, widest: this.#parted ? `${n}+` : n, grows: false }, ...own }] : [];
     const digital = h.pairs.loaded()?.info.channels.some((c) => c.kind === "digital") === true;
     // It stands after the notes, whose count would move it.
-    const pairs: Entry[] = digital && !h.awaitsNotes() ? [{ key: "pairs", icon: "pairs", name: "time between two wires", short: "timing", count: null, ...own }] : [];
+    const pairs: Entry[] = digital && !h.awaitsNotes() ? [{ key: "pairs", icon: "pairs", name: tr("time between two wires"), short: tr("timing"), count: null, ...own }] : [];
     const foot = d?.foot;
     // The decoders stand before the notes and the pairs: none is shown until all are known.
     if (d && !foot && (d.binding || d.bound)) return [find];
@@ -670,7 +671,7 @@ export class Shelf implements Under {
         if (f.opens === "notes") return noted;
         if (f.opens === "errors") {
           const done = errors && !errors.over ? Math.min(1, errors.at / h.length()) : null;
-          const more = errors?.expected ? `${errors.expected.toLocaleString("en-US")} more that you expect` : null;
+          const more = errors?.expected ? trN(errors.expected, "{n} more that you expect", { n: errors.expected.toLocaleString("en-US") }) : null;
           return [{ key: "errors", icon: "errors", name: f.name, one: f.one, count: f.count, fault: (errors?.found ?? 0) > 0, done, more }];
         }
         const a = analyses[f.analysis ?? -1];
@@ -752,7 +753,7 @@ export class Shelf implements Under {
   marksChanged(): void {
     const name = this.#host.marksName();
     if (name === null && this.#open === "marks") this.shutList();
-    if (this.#sources.get("marks")?.name !== name) {
+    if ((this.#sources.get("marks") as Measures | undefined)?.called !== name) {
       this.#sources.delete("marks");
       if (this.#open === "marks") this.#list.open(this.#sourceOf("marks"));
     }
@@ -914,7 +915,7 @@ export class Shelf implements Under {
     p.tabIndex = 0;
     p.setAttribute("role", "separator");
     p.setAttribute("aria-orientation", "horizontal");
-    p.setAttribute("aria-label", "Height of the shelf");
+    p.setAttribute("aria-label", tr("Height of the shelf"));
     p.setAttribute("aria-valuemin", String(LEAST));
     const { el } = this;
     let drag: { readonly id: number; readonly y: number; readonly from: number; moved: boolean; to: number } | null = null;

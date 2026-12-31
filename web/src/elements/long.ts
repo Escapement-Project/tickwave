@@ -5,6 +5,7 @@
 import type { Listed, RowsRead } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import type { Part } from "./reel.ts";
+import { tr } from "../tr.ts";
 
 /** In how many columns of the recording the counts say how many rows there are. */
 export const COLUMNS = 2048;
@@ -74,7 +75,7 @@ export class Long {
       if (this.#header !== null) yield { text: `${this.#header}\n`, rows: 0, spans: [], share: 0 };
       for (let got = await d.listAll("begin"); !stop.aborted; got = await d.listAll("on")) {
         over = got === null || got.share === 1;
-        if (!got) throw new Error("The decode changed while its rows were read.");
+        if (!got) throw new Error(tr("The decode changed while its rows were read."));
         yield got;
         if (over) return;
       }

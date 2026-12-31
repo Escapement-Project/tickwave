@@ -11,6 +11,7 @@ import { NoteForm, type Named, type Written } from "./note-form.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { Shelf } from "./shelf.ts";
 import type { NoteWriter, NoteWriting, WrittenNote } from "./writing.ts";
+import { tr } from "../tr.ts";
 
 /** Where the cursors stand. */
 export interface Marks {
@@ -143,7 +144,7 @@ export class Writer implements NoteWriting {
   /** What of the note being written isn't in the page's file; null where there is nothing. */
   get unwritten(): string | null {
     if (!this.unfinished) return null;
-    return this.#begun!.fresh ? "The note you're writing isn't in it: add it first" : "Your change to the note isn't in it: make it first";
+    return this.#begun!.fresh ? tr("The note you're writing isn't in it: add it first") : tr("Your change to the note isn't in it: make it first");
   }
 
   /** Whether a note is being written that has no place yet. */

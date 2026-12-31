@@ -131,7 +131,7 @@ function opensText(channels: readonly string[], window: boolean, holds: readonly
   const left = channels.length === 0 ? 0 : holds.length - channels.length;
   const counted = [left > 0 && trN(left, "{n} channel", "{n} channels", { n: left }), decoders > 0 && trN(decoders, "{n} decoder", "{n} decoders", { n: decoders })].filter((s): s is string => s !== false);
   if (counted.length > 0) {
-    const hidden = counted.length > 1 ? tr("{names} and {last}", { names: counted[0], last: counted[1] }) : counted[0];
+    const hidden = counted.length > 1 ? tr("{first} and {second}", { first: counted[0], second: counted[1] }) : counted[0];
     if (window) return ordered ? tr("It opens on the window shown, with {hidden} hidden, with the rows in this order.", { hidden }) : tr("It opens on the window shown, with {hidden} hidden.", { hidden });
     return ordered ? tr("It opens with {hidden} hidden, with the rows in this order.", { hidden }) : tr("It opens with {hidden} hidden.", { hidden });
   }
@@ -272,7 +272,7 @@ export function carriedText(c: Carried): string | null {
   const held = [c.fields.length > 0 ? notes(c.fields.length) : null, c.decode.length > 0 ? decoded(c.decode.length) : null].filter((s): s is string => s !== null);
   const said: string[] = [];
   if (held.length > 0) {
-    const all = held.length > 1 ? tr("{names} and {last}", { names: held[0], last: held[1] }) : held[0];
+    const all = held.length > 1 ? tr("{first} and {second}", { first: held[0], second: held[1] }) : held[0];
     said.push(
       c.outside > 0
         ? trN(c.outside, "The recording holds {held} from the capture, {n} outside what was kept.", { held: all, n: c.outside })

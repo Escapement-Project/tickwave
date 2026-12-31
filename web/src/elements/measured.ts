@@ -63,8 +63,9 @@ export async function valueAt(l: Read, index: number, tick: number): Promise<num
 }
 
 /** The pulse of digital channel `index` that `tick` lies in, as the label at the pointer gives it;
- * null where the channel records nothing there, or what it has there is cut. */
-export async function pulseAt(l: Read, index: number, tick: number): Promise<PulseFigures | null> {
+ * null where the channel records nothing there, or what it has there is cut. Its figures are had
+ * by calling what comes, in the words of whoever asks then. */
+export async function pulseAt(l: Read, index: number, tick: number): Promise<(() => PulseFigures) | null> {
   if (!(await keeps(l, index, tick))) return null;
   const c = l.info.channels[index];
   if (c.kind !== "digital" || (!c.paged && !inChannel(c, tick))) return null;
@@ -74,7 +75,7 @@ export async function pulseAt(l: Read, index: number, tick: number): Promise<Pul
   if (cc.kind !== "digital" || !inChannel(cc, tick)) return null;
   const known = knownSpan(cc, tick);
   const pulse = await completePulse(l.source, index, cc, pulseFromEdges(e, cc, tick, tick + 1, known, tick), tick, known);
-  return pulseFigures(pulse, l.info.timebase, known, channelM(cc));
+  return () => pulseFigures(pulse, l.info.timebase, known, channelM(cc));
 }
 
 /** What a digital channel does over a span. */

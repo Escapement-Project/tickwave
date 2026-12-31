@@ -13,6 +13,7 @@ import type { Over } from "./over.ts";
 import type { ShapingEditor, Stood } from "./shaping.ts";
 import type { Strip } from "./strip.ts";
 import { NO_TIME, tickTyped, timeIn, timeWidth } from "./time-field.ts";
+import { of, tr } from "../tr.ts";
 
 const SIDES = ["first", "last"] as const;
 export type Side = (typeof SIDES)[number];
@@ -76,10 +77,10 @@ export class Ends {
     this.#why.setAttribute("role", "alert");
     const part = (side: Side) => {
       const bar = el("div", `bar ${side}`);
-      const what = side === "first" ? "Start" : "End";
-      const said = { part: "trim-end", role: "slider", tabindex: "0", "aria-orientation": "horizontal", "aria-label": `${what} of what is kept`, title: `Drag to cut the ${what.toLowerCase()} off` };
+      const first = side === "first";
+      const said = { part: "trim-end", role: "slider", tabindex: "0", "aria-orientation": "horizontal", "aria-label": first ? tr("Start of what is kept") : tr("End of what is kept"), title: first ? tr("Drag to cut the start off") : tr("Drag to cut the end off") };
       for (const [name, value] of Object.entries(said)) bar.setAttribute(name, value);
-      const field = Object.assign(el("input", side), { type: "text", spellcheck: false, autocomplete: "off", ariaLabel: `Time of the ${what.toLowerCase()} of what is kept` });
+      const field = Object.assign(el("input", side), { type: "text", spellcheck: false, autocomplete: "off", ariaLabel: first ? tr("Time of the start of what is kept") : tr("Time of the end of what is kept") });
       field.setAttribute("part", "trim-time");
       return { gone: el("div", "gone"), bar, field, tick: NaN, shown: "" };
     };
@@ -236,7 +237,7 @@ export class Ends {
       const [info, span] = [host.info(), this.#span];
       if (!info || field.value === this.#parts[side].shown) return true;
       const to = tickTyped(field.value, this.#parts[side].shown, info);
-      refuse(to === null ? NO_TIME : span === null ? "Take a channel first" : null);
+      refuse(to === null ? of(NO_TIME) : span === null ? tr("Take a channel first") : null);
       if (to === null || !span) return false;
       go(to, editor.stood(side, edge(), false));
       editor.settled();

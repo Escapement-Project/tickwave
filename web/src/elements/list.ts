@@ -21,6 +21,7 @@ import { icon, iconButton, type IconName } from "./icons.ts";
 import type { Long } from "./long.ts";
 import { HIGHEST, Reel } from "./reel.ts";
 import { asksForMenu, placeAt, type Point } from "./menu.ts";
+import { eitherSide, of as saidOf, tr, trN, trParts } from "../tr.ts";
 
 /** A row's height, CSS pixels, and on a phone, where its trace stands under its words. */
 const ROW = 27;
@@ -385,7 +386,7 @@ export class List {
   /** The chip chosen, and where it is among the others. */
   #chosen = "";
   readonly #count = el("div", "count");
-  readonly #more = el("button", "link", "Show all");
+  readonly #more = el("button", "link", tr("Show all"));
   readonly #halt = el("button", "link");
   readonly #said = el("span", "said");
   readonly #scroll = el("div", "rows");
@@ -455,17 +456,17 @@ export class List {
     this.#host = host;
     this.el.setAttribute("part", "list");
     this.#kinds.dataset.key = "kinds";
-    this.#kinds.setAttribute("aria-label", "Kinds listed");
+    this.#kinds.setAttribute("aria-label", tr("Kinds listed"));
     this.#kinds.setAttribute("part", "list-kinds");
     this.#kinds.addEventListener("change", () => {
       this.#source?.kinds?.take(this.#kinds.value);
       this.reload(true);
     });
     this.#orders.dataset.key = "order";
-    this.#orders.setAttribute("aria-label", "Order of the rows");
+    this.#orders.setAttribute("aria-label", tr("Order of the rows"));
     this.#orders.addEventListener("change", () => this.#source?.order?.take(this.#orders.value));
     this.#order.append(icon("order"), this.#orders);
-    this.#asText = plain("text", "As text", "as-text", () => {
+    this.#asText = plain("text", tr("As text"), "as-text", () => {
       this.#source?.asText?.toggle();
       this.#wrap();
       this.reload(true);
@@ -478,12 +479,12 @@ export class List {
       return b;
     };
     this.#seg.setAttribute("role", "group");
-    this.#seg.setAttribute("aria-label", "Rows listed");
-    this.#seg.append(span("all", "all", false), span("window", "this window", true));
-    this.#setUp = plain("sliders", "Set up", "set-up", () => this.#source?.setUp?.(() => (this.#setUp.isConnected ? this.#setUp : null)));
-    this.#copy = iconButton("copy", "Copy the rows", "copy", () => void this.#output("copy"));
-    this.#save = iconButton("save", "Download the rows", "save", () => void this.#output("save"));
-    this.#l1.append(this.#what, this.#field, this.#kinds, this.#asText, el("span", "gap"), this.#seg, this.#order, this.#setUp, this.#copy, this.#save, iconButton("close", "Shut the list", "shut", () => host.shut()));
+    this.#seg.setAttribute("aria-label", tr("Rows listed"));
+    this.#seg.append(span("all", tr("all"), false), span("window", tr("this window"), true));
+    this.#setUp = plain("sliders", tr("Set up"), "set-up", () => this.#source?.setUp?.(() => (this.#setUp.isConnected ? this.#setUp : null)));
+    this.#copy = iconButton("copy", tr("Copy the rows"), "copy", () => void this.#output("copy"));
+    this.#save = iconButton("save", tr("Download the rows"), "save", () => void this.#output("save"));
+    this.#l1.append(this.#what, this.#field, this.#kinds, this.#asText, el("span", "gap"), this.#seg, this.#order, this.#setUp, this.#copy, this.#save, iconButton("close", tr("Shut the list"), "shut", () => host.shut()));
     const left = this.#left;
     this.#said.setAttribute("role", "status");
     this.#more.type = "button";
@@ -570,7 +571,7 @@ export class List {
     this.#host.marked();
     if (!source) return;
     this.el.setAttribute("aria-label", source.name);
-    this.#scroll.setAttribute("aria-label", `${source.name}: rows`);
+    this.#scroll.setAttribute("aria-label", tr("{name}: rows", { name: source.name }));
     this.#measure();
     // Its head stands at once: a field in it is to take the caret.
     this.render();
@@ -582,7 +583,7 @@ export class List {
     if (on === this.#narrow) return;
     this.#narrow = on;
     const [, more] = this.#seg.children;
-    more.textContent = on ? "window" : "this window";
+    more.textContent = on ? tr("window") : tr("this window");
     this.#placeTools();
     this.#clearRows();
     this.#fit();
@@ -1071,7 +1072,7 @@ export class List {
     const none = s.file === null;
     this.#copy.hidden = this.#save.hidden = none;
     this.#copy.disabled = this.#save.disabled = this.#total === 0 && s.stand === null;
-    for (const [b, to, does, stops] of [[this.#copy, "copy", "Copy the rows", "Stop copying"], [this.#save, "save", "Download the rows", "Stop saving"]] as const) {
+    for (const [b, to, does, stops] of [[this.#copy, "copy", tr("Copy the rows"), tr("Stop copying")], [this.#save, "save", tr("Download the rows"), tr("Stop saving")]] as const) {
       const on = this.#whole?.to === to;
       if (b.ariaPressed === (on ? "true" : null)) continue;
       b.ariaPressed = on ? "true" : null;
@@ -1149,9 +1150,9 @@ export class List {
     if (!c.expects) return narrows("chip");
     const on = c.expects.on;
     const chip = el("span", on ? "chip quiet" : "chip");
-    const title = on ? `You expect these: ${c.says}. Press to count them as errors again.` : `Expect these: ${c.says}. They are no errors then.`;
+    const title = on ? tr("You expect these: {what}. Press to count them as errors again.", { what: c.says }) : tr("Expect these: {what}. They are no errors then.", { what: c.says });
     const expects = press("expects", "expects", title, [icon("expected")], () => this.#source?.chips[i]?.expects?.press());
-    expects.setAttribute("aria-label", `Expect these: ${c.says}`);
+    expects.setAttribute("aria-label", tr("Expect these: {what}", { what: c.says }));
     expects.setAttribute("aria-pressed", String(on));
     if (on) {
       const says = el("span", "says");
@@ -1181,7 +1182,14 @@ export class List {
     const parts: (Node | string)[] = [];
     // A comma has no room before it.
     const room = inLine ? "" : " ";
-    const inWindow = () => el("span", null, ` in this window${room}`);
+    const inWindow = () => el("span", null, ` ${tr("in this window")}${room}`);
+    const around = (figure: Node, [before, after]: readonly string[], end = "") => [before, figure, after + end].filter((part) => part !== "");
+    const ofAll = (figure: Node, end?: string) => around(figure, eitherSide(trParts("{n} of {all}"), "n", { all: n(all) }), end);
+    const allOf = (figure: Node) => around(figure, eitherSide(trParts("all {n}"), "n"));
+    const soFar = (figure: readonly (Node | string)[]) => {
+      const [before, after] = eitherSide(trParts("{n} so far"), "n");
+      return [before, ...figure, el("span", "so-far", `${after} `)].filter((part) => part !== "");
+    };
     if (tally) {
       const { lead, n: count, tail } = tally;
       words.push(lead, el("b", null, n(count)));
@@ -1189,20 +1197,20 @@ export class List {
       if (narrowed) parts.push(this.#more);
     } else if (long) {
       // Of rows counted with others, or of a window's of them all, it says what is known.
-      const count = [el("b", null, n(shown)), long.counts === "bytes" ? " bytes" : ""];
-      const of = this.#windowed && long.counts === "rows" && all > shown ? ` of ${n(all)}` : "";
-      if (this.#windowed) words.push(...(long.counts ? [...count, of] : ["rows"]), inWindow());
-      else if (long.counts) words.push(...(long.counts === "rows" && s.done === null ? ["all "] : []), ...count, ...(s.done === null ? [] : [el("span", "so-far", " so far ")]));
+      const figure = el("b", null, n(shown));
+      const count = long.counts === "bytes" ? around(figure, trN(shown, "{n} bytes", { n: "{n}" }).split("{n}")) : [figure];
+      if (this.#windowed) words.push(...(long.counts === "rows" && all > shown ? ofAll(figure) : long.counts ? count : [tr("rows")]), inWindow());
+      else if (long.counts) words.push(...(s.done !== null ? soFar(count) : long.counts === "rows" ? allOf(figure) : count));
       if (this.#windowed) parts.push(this.#more);
       // Where only a time or a channel was found, those rows say it all.
     } else if (s.stand === null && (this.#answered || (s.count !== null && !this.#windowed)) && !(all === 0 && s.fixed.length > 0)) {
       if (this.#windowed) {
         const b = el("b", null);
         b.append(held(n(shown), [n(all)]));
-        words.push(b, ` of ${n(all)}`, inWindow());
-      } else if (narrowed) words.push(el("b", null, n(shown)), ` of ${n(all)}${room}`);
-      else if (s.done !== null) words.push(el("b", null, n(all)), el("span", "so-far", " so far "));
-      else words.push("all ", el("b", null, n(all)));
+        words.push(...ofAll(b), inWindow());
+      } else if (narrowed) words.push(...ofAll(el("b", null, n(shown)), room));
+      else if (s.done !== null) words.push(...soFar([el("b", null, n(all))]));
+      else words.push(...allOf(el("b", null, n(all))));
       if (this.#windowed || narrowed) parts.push(this.#more);
     }
     // A phone's count has no room for the sum, which has the line of the figure's name there.
@@ -1222,10 +1230,11 @@ export class List {
     if (done !== null) {
       const meter = el("span", "meter");
       meter.style.setProperty("--done", `${done * 100}%`);
-      parts.push(meter, `${halt?.stopped ? "stopped at " : ""}${Math.floor(done * 100)} %`);
+      const percent = Math.floor(done * 100);
+      parts.push(meter, halt?.stopped ? tr("stopped at {percent} %", { percent }) : `${percent} %`);
     }
     if (halt) {
-      const press = halt.stopped ? "Read on" : "Stop";
+      const press = halt.stopped ? tr("Read on") : tr("Stop");
       if (this.#halt.textContent !== press) this.#halt.textContent = press;
       parts.push(this.#halt);
     }
@@ -1275,8 +1284,8 @@ export class List {
   #sum(s: ListSource): { readonly says: string; readonly title: string; readonly all: boolean } | null {
     if (!this.#addUp()) return null;
     const { says, why } = this.#totals.sum ?? { says: "\u2026", why: null };
-    const of = `${this.#figured!.word} of ${this.#figured!.name}`;
-    return { says, title: why ?? `The ${of} over each, added up`, all: s.tally?.partly === true };
+    const { word, name } = this.#figured!;
+    return { says, title: why ?? tr("The {figure} of {name} over each, added up", { figure: saidOf(word), name }), all: s.tally?.partly === true };
   }
 
   #sumSaid({ says, title, all }: { readonly says: string; readonly title: string; readonly all: boolean }): HTMLElement {
@@ -1284,7 +1293,8 @@ export class List {
     const b = el("b", null);
     b.append(held(says, [this.#beside.widestTotal]));
     b.title = title;
-    sum.append(b, all ? " in all " : " ");
+    const [before, after] = all ? eitherSide(trParts("{sum} in all"), "sum") : ["", ""];
+    sum.append(before, b, `${after} `);
     return sum;
   }
 
@@ -1299,12 +1309,13 @@ export class List {
 
   #renderNone(s: ListSource): void {
     const n = Math.max(s.count ?? 0, this.#starts.length);
-    const says = this.#windowed && n > 0 && s.done === null ? `None in this window, ${n.toLocaleString("en-US")} in the whole recording.` : s.empty;
+    const outside = this.#windowed && n > 0 && s.done === null;
+    const says = outside ? trN(n, "None in this window, {n} in the whole recording.", { n: n.toLocaleString("en-US") }) : s.empty;
     if (this.#none.dataset.says === says) return;
     this.#none.dataset.says = says;
     this.#none.replaceChildren(says);
-    if (says === s.empty) return;
-    const show = el("button", "link", "Show them");
+    if (!outside) return;
+    const show = el("button", "link", tr("Show them"));
     show.type = "button";
     show.addEventListener("click", () => this.#showAll());
     this.#none.append(" ", show);
@@ -1384,7 +1395,7 @@ export class List {
     const { base, end } = this.#reel;
     if (!this.#long || (u >= base && u < end)) return null;
     const time = this.#host.about(...this.#long.when(this.#reel.before(u)));
-    return { icon: null, time, kind: null, words: "", waits: true, marked: false, said: `about ${time}, not decoded yet`, start: 0, end: 0, pick() {} };
+    return { icon: null, time, kind: null, words: "", waits: true, marked: false, said: tr("about {time}, not decoded yet", { time }), start: 0, end: 0, pick() {} };
   }
 
   /** The traces are drawn after the rows, in a frame of their own: a row's words never wait. */
@@ -1470,7 +1481,7 @@ export class List {
     words.append(typeof row.words === "string" ? row.words : row.words());
     if (row.marked) {
       const mark = el("span", "mark", "!");
-      mark.title = "Marked on its track";
+      mark.title = tr("Marked on its track");
       words.append(mark);
     }
     if (typeof row.words === "string") words.title = row.whole ?? row.words;
@@ -1753,7 +1764,7 @@ export class List {
     const name = source.file;
     const save = (text: BlobPart[]) => {
       download(name!, new Blob(text, { type: "text/plain" }));
-      this.#say(`Saved ${name}`);
+      this.#say(tr("Saved {file}", { file: name! }));
     };
     const column = this.#figured && name?.endsWith(".tsv") ? new Column(this.#figured) : null;
     if (!this.#long && !column) {
@@ -1770,7 +1781,10 @@ export class List {
     try {
       const { text, rows } = await all;
       if (to === "save") save(text);
-      else this.#say(`Copied ${rows.toLocaleString("en-US")} ${this.#long?.counts === "bytes" ? "lines" : rows === 1 ? "row" : "rows"}`);
+      else {
+        const given = { n: rows.toLocaleString("en-US") };
+        this.#say(this.#long?.counts === "bytes" ? trN(rows, "Copied {n} line", "Copied {n} lines", given) : trN(rows, "Copied {n} row", "Copied {n} rows", given));
+      }
     } catch (e) {
       if (!isAbort(e)) this.#say(e instanceof Error ? e.message : String(e));
     }
@@ -1801,7 +1815,7 @@ export class List {
         text.push(lines);
         rows += some.rows;
         held += lines.length;
-        if (to === "copy" && held > COPIED_AT_MOST) throw new Error("That is too much to copy. Download it instead.");
+        if (to === "copy" && held > COPIED_AT_MOST) throw new Error(tr("That is too much to copy. Download it instead."));
         if (long) share(some.share);
       }
       signal.throwIfAborted();

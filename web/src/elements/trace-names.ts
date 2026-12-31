@@ -9,6 +9,7 @@ import { el, keep } from "./dom.ts";
 import { byFinger } from "./finger.ts";
 import { icon } from "./icons.ts";
 import { ownRow, type Sharing } from "./sharing.ts";
+import { tr } from "../tr.ts";
 
 export const TRACE_NAMES_CSS = `.row-name > .traces { left: 0; width: 100%; height: 0; pointer-events: none; }
 .traces > div { position: absolute; left: 0; width: 100%; height: 0; }
@@ -73,13 +74,13 @@ export class TraceNames {
       return b;
     };
     if (scales) {
-      button("trace-name", "trace-name", name, `${name}: its scale at the row's right`, () => {
+      button("trace-name", "trace-name", name, tr("{name}: its scale at the row's right", { name }), () => {
         const row = plot.layout!.rows.find((r) => r.overlay?.traces.some((t) => t.track.index === channel));
         if (row) plot.scaledRight.set(plot.overlayKey(row.overlay!.index), channel);
         this.#host.layout();
       });
     } else if (named) {
-      button("trace-name", "trace-name", name, `${name}: its scale and place`, (b) => this.#host.edit({ channel }, () => b)).setAttribute("aria-haspopup", "dialog");
+      button("trace-name", "trace-name", name, tr("{name}: its scale and place", { name }), (b) => this.#host.edit({ channel }, () => b)).setAttribute("aria-haspopup", "dialog");
     }
     if (out) button("trace-out", "trace-out", ownRow(name), ownRow(name), () => sharing.share(channel, null)).append(icon("close"));
     return line;

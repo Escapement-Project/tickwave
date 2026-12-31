@@ -2,6 +2,7 @@
 
 import type { MenuItem } from "./menu.ts";
 import type { Entry } from "./sheet.ts";
+import { tr } from "../tr.ts";
 
 export interface RowPlace {
   /** Whether it has anywhere to go up or down, among those of its own standing. */
@@ -14,7 +15,7 @@ export interface RowPlace {
 }
 
 /** What takes a row away, `hide`; null for the only one. */
-export const hides = (hide: (() => void) | null): MenuItem => ({ label: "Hide it", title: "+ Row brings it back", disabled: hide === null, why: "the only row", run: () => hide?.() });
+export const hides = (hide: (() => void) | null): MenuItem => ({ label: tr("Hide it"), title: tr("+ Row brings it back"), disabled: hide === null, why: tr("the only row"), run: () => hide?.() });
 
 /** `after` is told once one has moved it. */
 export function placeEntries(place: RowPlace | null, after: () => void): readonly Entry[] {
@@ -25,8 +26,8 @@ export function placeEntries(place: RowPlace | null, after: () => void): readonl
     after();
   };
   return [
-    { id: "row-up", icon: "up", label: "Move up", disabled: !up, run: does(() => place.move(-1)) },
-    { id: "row-down", icon: "lower", label: "Move down", disabled: !down, run: does(() => place.move(1)) },
-    ...(kept === null ? [] : [{ id: "row-keep", icon: "pin", label: kept ? "Let it scroll with the rest" : "Keep it at the top", run: does(() => place.keep(!kept)) } as const]),
+    { id: "row-up", icon: "up", label: tr("Move up"), disabled: !up, run: does(() => place.move(-1)) },
+    { id: "row-down", icon: "lower", label: tr("Move down"), disabled: !down, run: does(() => place.move(1)) },
+    ...(kept === null ? [] : [{ id: "row-keep", icon: "pin", label: kept ? tr("Let it scroll with the rest") : tr("Keep it at the top"), run: does(() => place.keep(!kept)) } as const]),
   ];
 }

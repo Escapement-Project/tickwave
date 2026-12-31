@@ -3,6 +3,7 @@
 // (crates/egui/src/two_clocks.rs), both held to testdata/view/two-clocks.json.
 
 import { mulDivFloor, type Ratio } from "./source.ts";
+import { tr } from "./tr.ts";
 
 /** Where a recording lies on the merge's axis: its tick `x` at `align + floor(x × stretch)`. Its ticks
  * are the merge's, as long as its clock says they are. */
@@ -73,6 +74,6 @@ export function driftText({ num, den }: Ratio): string {
   const of = (parts: bigint) => (2n * off * parts + d) / (2n * d);
   const decimals = (v: bigint, places: number) => `${v / 10n ** BigInt(places)}.${String(v % 10n ** BigInt(places)).padStart(places, "0")}`;
   const [tenths, whole] = [of(10_000_000n), of(1_000_000n)];
-  const far = tenths === 0n ? "under 0.1 ppm" : tenths < 10_000n ? `${decimals(tenths, 1)} ppm` : whole < 10_000n ? `${whole.toLocaleString("en")} ppm` : `${decimals(of(10_000n), 2)} %`;
-  return `${far} ${n > d ? "slow" : "fast"}`;
+  const far = tenths === 0n ? tr("under 0.1 ppm") : tenths < 10_000n ? `${decimals(tenths, 1)} ppm` : whole < 10_000n ? `${whole.toLocaleString("en")} ppm` : `${decimals(of(10_000n), 2)} %`;
+  return n > d ? tr("{amount} slow", { amount: far }) : tr("{amount} fast", { amount: far });
 }

@@ -33,6 +33,7 @@ import { el, held } from "./dom.ts";
 import { FINGER_PX } from "./finger.ts";
 import { wholeMarks, wholeTicks, type Showing, type Ticks } from "./showing.ts";
 import { valueScale } from "./value-scale.ts";
+import { inEnglish, of as saidOf, tr, trMark } from "../tr.ts";
 
 export const PERSISTENCE_CSS = `
 /* Over the plot's box, which keeps the timeline's height; the timeline's own parts stay where they
@@ -141,7 +142,7 @@ export interface PersistenceHost {
 const SETTLE_MS = 150;
 /** How long nothing shows before that says why, ms. */
 const SLOW_MS = 600;
-const READING = "reading the recording";
+const READING = trMark("reading the recording");
 /** A key's swatch's height, CSS px, and how wide it is on paper. */
 const SWATCH_HEIGHT = 8;
 const SHEET_SHADES = 110;
@@ -416,7 +417,7 @@ export class PersistenceView {
     const folded = state?.folded.map((n) => (this.#plot.image ? n : 0)) ?? [];
     const why = this.#anchors.anchors.map((anchor, a) => {
       const none = state !== null && (state.complete || state.total[a] === 0);
-      return this.#instead(anchor, state) ?? (none ? this.#counted(state, a) : READING);
+      return this.#instead(anchor, state) ?? (none ? this.#counted(state, a) : saidOf(READING));
     });
     const none = folded.some((n) => n > 0) ? "" : why[0];
     const key = why.flatMap((said, a) => {
@@ -933,13 +934,13 @@ export class PersistenceView {
       this.#before = said;
       this.#renderKey();
     };
-    if (needs && l.annotations.partial) waits("reading the annotations");
+    if (needs && l.annotations.partial) waits(trMark("reading the annotations"));
     const annotations = needs ? await this.#host.annotations() : l.annotations;
     if (stale()) return null;
     const alias = table.span?.by === "annotation" && !annotations.byId.has(table.span.id);
     const decoded = this.#anchors.anchors.some((a) => a.by === "decoded") || alias || (table.paint !== null && l.annotations.decode.analyses.length > 0);
     const vd = decoded ? this.#host.decode() : null;
-    if (vd && !vd.bound) waits("waiting for the decode");
+    if (vd && !vd.bound) waits(trMark("waiting for the decode"));
     const bound = vd ? await vd.ready.catch(() => null) : null;
     if (stale()) return null;
     const decoding = bound ? vd!.decoding : null;
@@ -1005,7 +1006,8 @@ export class PersistenceView {
       if (at && !this.#drag) void this.#readAt(at.x, at.y);
     } else bitmap?.close();
     if (folded > 0 || state.complete) this.#takesBack();
-    for (const why of [state.refused, state.failed && `the decode failed: ${state.failed}`]) {
+    const failed = state.failed;
+    for (const why of [state.refused, failed && inEnglish(() => tr("the decode failed: {why}", { why: failed }))]) {
       const said = `persistence ${JSON.stringify(this.#id)}: ${why}`;
       if (!why || this.#said.has(said)) continue;
       this.#said.add(said);
@@ -1047,10 +1049,10 @@ export class PersistenceView {
   /** What the fold of anchor `a` says in place of a count, where it says anything. */
   #instead(anchor: PersistenceAnchor, state: PersistState | null): string | null {
     if (state?.refused) return state.refused;
-    if (state?.failed) return `the decode failed: ${state.failed}`;
+    if (state?.failed) return tr("the decode failed: {why}", { why: state.failed });
     // A channel this version can't read: an anchor on it has no occurrence.
     if (anchor.by === "edge" && this.#unavailable(anchor.channel)) return unreadableWords(this.#host.nameOf(anchor.channel).shown);
-    return state ? state.waiting : this.#before;
+    return state ? state.waiting : this.#before && saidOf(this.#before);
   }
 
   /** How many the fold of anchor `a` has counted, in words. */
@@ -1129,9 +1131,9 @@ export class PersistenceView {
 
   #label(table: DeclaredPersistence): void {
     const keys = this.#host.marks
-      ? "Left and right arrows pan, up and down zoom, Home fits the window around each occurrence; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to set A and B, Escape clears them."
-      : "Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.";
-    this.#host.label(`Persistence view of ${this.#host.called(table)}, ${this.#named!.join("; ")}. ${keys}`);
+      ? tr("Left and right arrows pan, up and down zoom, Home fits the window around each occurrence; Enter or a click places a cursor, Shift-drag on the plot or drag on the time axis to set A and B, Escape clears them.")
+      : tr("Left and right arrows pan, up and down zoom, Home goes back to the window shown first and each analog trace's whole range.");
+    this.#host.label(tr("Persistence view of {label}, {named}. {keys}", { label: this.#host.called(table), named: this.#named!.join("; "), keys }));
   }
 
   /** Swatches of `folded` occurrences for the traces of anchor `a`: one for each look they have, `shades`
@@ -1352,7 +1354,7 @@ export class PersistenceView {
     const [from, to] = this.reach;
     if (tick < from || tick > to) {
       const time = (t: number) => formatInterval(Math.round(t), l.info.timebase, readingStep(l.info));
-      return `This view goes from ${time(from)} to ${time(to)}`;
+      return tr("This view goes from {from} to {to}", { from: time(from), to: time(to) });
     }
     this.#setCursors({ ...this.#plot.cursors, [which]: tick });
     const { start, end } = this.#plot.view;
@@ -1419,14 +1421,14 @@ export class PersistenceView {
     s.style.left = line ? "auto" : "";
     s.style.right = line ? "0" : "";
     const said = (k: number) => {
-      const tr = this.#plot.traces[k];
-      return tr.range && tr.unit !== null ? formatMarksSaid(tr.range.hi, tr.range.lo, tr.range.place, tr.unit) : "";
+      const trace = this.#plot.traces[k];
+      return trace.range && trace.unit !== null ? formatMarksSaid(trace.range.hi, trace.range.lo, trace.range.place, trace.unit) : "";
     };
     const whole = (k: number) => this.#host.nameOf(this.#plot.traces[k].channel).whole;
     const names = (this.#plot.head === null ? this.#table?.label : null) ?? t.ks.map(whole).join(" / ");
     const says = this.#plot.scale === "shared" ? said(t.ks[0]) : t.ks.map((k) => `${whole(k)} ${said(k)}`).join(", ");
-    const keys = " Up and down move it, plus and minus zoom it, Enter fits it to what the fold shows, Home shows the whole range.";
-    s.setAttribute("aria-label", `Scale of ${names}${says ? `, ${says}` : ""}.${keys}`);
+    const keys = tr("Up and down move it, plus and minus zoom it, Enter fits it to what the fold shows, Home shows the whole range.");
+    s.setAttribute("aria-label", says ? `${tr("Scale of {name}, {marks}.", { name: names, marks: says })} ${keys}` : `${tr("Scale of {scale}.", { scale: names })} ${keys}`);
   }
 
   /** The analog row's value scale, as an overlaid row's on the timeline (`valueScale`): its values

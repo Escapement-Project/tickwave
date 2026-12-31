@@ -4,6 +4,7 @@
 import type { ValueRange } from "../render/scale.ts";
 import type { MenuItem } from "./menu.ts";
 import { wholeTicks } from "./showing.ts";
+import { tr } from "../tr.ts";
 
 export interface Stand {
   /** In ticks; null for all of it. */
@@ -60,7 +61,7 @@ export class Stands {
     const differs = said(now) !== said(saved);
     if (had && !differs) {
       return {
-        label: "Go back to how I had the view",
+        label: tr("Go back to how I had the view"),
         run: () => {
           this.#had = null;
           this.#host.stand(had);
@@ -68,9 +69,9 @@ export class Stands {
       };
     }
     return {
-      label: "Reset the view to how it was saved",
+      label: tr("Reset the view to how it was saved"),
       disabled: !differs,
-      why: "Nothing differs from how it was saved",
+      why: tr("Nothing differs from how it was saved"),
       run: () => {
         this.#had = now;
         this.#host.stand(saved);

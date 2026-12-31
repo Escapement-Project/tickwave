@@ -10,6 +10,7 @@ import { Pictures, type Pictured } from "./pictures.ts";
 import { hides, placeEntries, type RowPlace } from "./row-place.ts";
 import type { Shares } from "./sharing.ts";
 import { Sheet, putEntries } from "./sheet.ts";
+import { tr, trIn, trN } from "../tr.ts";
 
 /** A row of the plot, which an overlay's channels share. */
 export interface ChannelRow {
@@ -52,11 +53,11 @@ export interface ChannelFormHost {
 }
 
 /** What takes out a channel worked out from others. */
-export const TAKE_OUT = { label: "Take it out", title: "It's worked out from other channels, which stay as they are" } as const;
+export const takeOut = () => ({ label: tr("Take it out"), title: tr("It's worked out from other channels, which stay as they are") });
 
-export const fitWords = (zoomed: boolean): string => (zoomed ? "Back to the whole scale" : "Fit its values to the window");
+export const fitWords = (zoomed: boolean): string => (zoomed ? tr("Back to the whole scale") : tr("Fit its values to the window"));
 
-export const lengthsWords = (on: boolean): string => `${on ? "Take away the" : "A"} row of how long each pulse lasts`;
+export const lengthsWords = (on: boolean): string => (on ? tr("Take away the row of how long each pulse lasts") : tr("A row of how long each pulse lasts"));
 
 export const CHANNEL_FORM_CSS = `
 .channel-dialog { width: 300px; }
@@ -128,7 +129,7 @@ export class ChannelForm {
     const row = this.#host.row(this.#channel);
     if (!row) return;
     this.#title.textContent = row.name.shown;
-    this.el.setAttribute("aria-label", `${row.name.whole}: its scale and place`);
+    this.el.setAttribute("aria-label", tr("{name}: its scale and place", { name: row.name.whole }));
     this.#wholes.replaceChildren(...row.channels.map((c) => this.#whole(c, row)));
     this.#putEntries();
   }
@@ -142,7 +143,7 @@ export class ChannelForm {
         row.fit(!row.zoomed);
         again();
       } }],
-      row.size === null ? [] : (["taller", "shorter"] as const).map((way) => ({ id: `row-${way}`, icon: way, label: way === "taller" ? "Taller" : "Shorter", disabled: row.size![way] === null, run: () => {
+      row.size === null ? [] : (["taller", "shorter"] as const).map((way) => ({ id: `row-${way}`, icon: way, label: way === "taller" ? tr("Taller") : tr("Shorter"), disabled: row.size![way] === null, run: () => {
         row.size![way]!();
         again();
       } })),
@@ -168,7 +169,7 @@ export class ChannelForm {
           this.#sheet.shut(true);
           row.hide!();
         })) },
-        ...(row.remove ? [{ id: "row-out", icon: "bin", ...TAKE_OUT, run: () => {
+        ...(row.remove ? [{ id: "row-out", icon: "bin", ...takeOut(), run: () => {
           this.#sheet.shut(true);
           row.remove!();
         } } as const] : []),
@@ -192,13 +193,13 @@ export class ChannelForm {
     canvas.setAttribute("aria-hidden", "true");
     const reach = el("div", "reach figures");
     const whole = this.#host.wholeName(c);
-    const said = [...(row.channels.length > 1 || whole !== row.name.shown ? [whole] : []), ...(whole === c.name ? [] : [`recorded as ${c.name}`])].join(", ");
+    const said = [...(row.channels.length > 1 || whole !== row.name.shown ? [whole] : []), ...(whole === c.name ? [] : [tr("recorded as {name}", { name: c.name })])].join(", ");
     if (said) box.append(el("p", "quiet", said));
     if (c.kind === "digital" && c.levels) box.append(el("p", "quiet", this.#made(c.levels)));
     box.append(canvas, reach);
     if (c.kind === "digital") {
       void this.#host.edges(c).then((n) => {
-        if (n !== null) reach.replaceChildren(el("span", null, n === 0 ? "still" : `${formatCount(n)} ${n === 1 ? "edge" : "edges"}`));
+        if (n !== null) reach.replaceChildren(el("span", null, n === 0 ? trIn("a channel with no edges", "still") : trN(n, "{n} edge", "{n} edges", { n: formatCount(n) })));
       }, (e) => this.#host.fail(e));
     }
     return box;

@@ -10,6 +10,7 @@ import { icon } from "./icons.ts";
 import { COLUMNS, tooMany, type Cell, type Copied, type Goes } from "./measure-rows.ts";
 import type { Span } from "./measured.ts";
 import { counted, LEVELS, NO_LEVEL, swingCells, swingPlace, swingsCopied, turnedBack, untimed, type SwingGoes } from "./swing-rows.ts";
+import { of, tr, trN, trParts } from "../tr.ts";
 
 /** How many of the list's rows it is tall: the heads, the rises and the falls. */
 export const UNDER_ROWS = 3;
@@ -125,13 +126,13 @@ export class SwingsUnder {
     this.#ways = [this.#way(0), this.#way(1)];
     const heads = el("tr", null);
     this.#turned.colSpan = 3;
-    heads.append(this.#turned, ...["shortest", "median", "longest"].map((says) => Object.assign(el("th", null, says), { scope: "col" })));
+    heads.append(this.#turned, ...[tr("shortest"), tr("median"), tr("longest")].map((says) => Object.assign(el("th", null, says), { scope: "col" })));
     const group = el("colgroup", null);
     group.append(...this.#cols);
     const body = el("tbody", null);
     body.append(heads, ...this.#ways.map((w) => w.el));
     this.#table.append(group, body);
-    this.#table.setAttribute("aria-label", `Rise and fall times of ${name}`);
+    this.#table.setAttribute("aria-label", tr("Rise and fall times of {name}", { name }));
     const all = Object.assign(el("td", null), { colSpan: COLUMNS + 1 });
     all.append(this.#table);
     this.row.append(all);
@@ -209,10 +210,11 @@ export class SwingsUnder {
   #sayTurned(s: Swings | undefined): void {
     const back = s ? turnedBack(s, this.c) : [];
     const cut = s ? untimed(s) : "";
-    const parts: (Node | string)[] = back.flatMap((t, i) => [...(i > 0 ? [", "] : []), this.#host.go(t.goes, t.says, t.title)]);
-    if (back.length > 0) parts.push(" turned back");
+    const buttons: (Node | string)[] = back.flatMap((t, i) => [...(i > 0 ? [", "] : []), this.#host.go(t.goes, t.says, t.title)]);
+    const parts: (Node | string)[] = back.length > 0 ? trParts("{counts} turned back").flatMap((p) => ("text" in p ? [p.text] : buttons)) : [];
     if (cut !== "") {
-      const n = el("span", null, `${back.length > 0 ? ", " : ""}${formatCount(s!.open + s!.across)} cut off`);
+      const all = s!.open + s!.across;
+      const n = el("span", null, `${back.length > 0 ? ", " : ""}${trN(all, "{n} cut off", { n: formatCount(all) })}`);
       n.title = cut;
       parts.push(n);
     }
@@ -258,7 +260,8 @@ export class SwingsUnder {
   #level(k: 0 | 1): Level {
     const field = el("input", "figures");
     Object.assign(field, { type: "text", spellcheck: false, autocomplete: "off", value: this.#asked.levels[k] });
-    field.setAttribute("aria-label", `${k === 0 ? "Lower" : "Higher"} level of ${this.#name}`);
+    const name = this.#name;
+    field.setAttribute("aria-label", k === 0 ? tr("Lower level of {name}", { name }) : tr("Higher level of {name}", { name }));
     const level: Level = { field, value: el("td", "level figures"), why: el("div", "why"), typed: false };
     const undo = () => {
       level.typed = false;
@@ -298,7 +301,7 @@ export class SwingsUnder {
     const says = (await source.level(this.#index, text.trim(), levels[k]))?.says ?? null;
     // The reader typed on, or undid it.
     if (!level.typed || field.value !== text) return true;
-    this.#refuse(level, says === null ? NO_LEVEL : null);
+    this.#refuse(level, says === null ? of(NO_LEVEL) : null);
     if (says === null) return false;
     level.typed = false;
     field.value = says;

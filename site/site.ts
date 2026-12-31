@@ -2223,7 +2223,7 @@ async function loadModules(addresses: readonly string[]): Promise<string[]> {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       await loadDecoders(new File([await r.blob()], name));
     } catch (e) {
-      why.push(tr("Couldn't load {name}: {why}", { name, why: e instanceof Error ? e.message : String(e) }));
+      why.push(tr("Couldn't load {file}: {why}", { file: name, why: e instanceof Error ? e.message : String(e) }));
     }
   }
   return why;
