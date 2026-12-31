@@ -769,7 +769,7 @@ function openPage(): void {
     const [v, tb] = [shapedView, recordingTimebase];
     if (!v || !tb) return;
     const others = taking.stand(to.rows.map((r) => r.key));
-    taking.restore({ rows: new Map(to.rows.map((r) => [r.key, { ...r, times: [] }])), aligns: new Map(), clocks: {}, mets: new Map(), timebase: tb });
+    taking.restore({ rows: new Map(to.rows.map((r) => [r.key, { ...r, times: [] }])), aligns: new Map() });
     v.clocks = { ...Object.fromEntries(Object.keys(v.clocks).map((name) => [name, null])), ...to.clocks };
     v.aligns = to.aligns;
     v.shape = Object.fromEntries(to.rows.flatMap((r) => (r.shape ? [[r.key, r.shape]] : [])));
@@ -782,7 +782,7 @@ function openPage(): void {
     saySetup(to.took);
     clear();
     if (others || to.mets.length > 0) {
-      taking.fillMets({ ...taking.fields(null), mets: new Map(to.mets) }, tb);
+      taking.fillMets({ mets: new Map(to.mets), timebase: tb }, tb);
       giveRows();
     } else {
       showTaken();
@@ -938,12 +938,8 @@ function openPage(): void {
   /** Runs a conversion or a merge with its progress onStage, and hands `done` what it made, or runs
    * `unmade` where it makes nothing. */
   function work(message: ToWorker, done: (m: Extract<FromWorker, { op: "converted" | "merged" }>) => void, unmade: (() => void) | null = null): void {
-    clear();
     taking.inert = storing.inert = corner.inert = true;
-    running.hidden = false;
-    byId("pass").textContent = "Starting";
-    byId("count").textContent = "";
-    bar.removeAttribute("value");
+    starting("Starting");
     job(message, (m) => {
       switch (m.op) {
         case "start":

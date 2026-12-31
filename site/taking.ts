@@ -356,13 +356,13 @@ export class Taking {
   }
 
   /** Those of `saved` whose recordings are still here, in ticks of `tb`. */
-  clocks({ clocks, timebase }: Fields, tb: Ratio): Record<string, GroupClock> {
+  clocks({ clocks, timebase }: Pick<Fields, "clocks" | "timebase">, tb: Ratio): Record<string, GroupClock> {
     const here = this.#heads.flatMap(({ name }) => (clocks[name] ? [[name, clocks[name]] as const] : []));
     return Object.fromEntries(here.map(([name, c]) => [name, { ...c, pins: c.pins.map((t) => rescale(t, timebase ?? tb, tb)) }]));
   }
 
   /** The edges that met in `saved`, of recordings and channels still here, in ticks of `tb`. */
-  fillMets({ mets, timebase }: Fields, tb: Ratio): void {
+  fillMets({ mets, timebase }: Pick<Fields, "mets" | "timebase">, tb: Ratio): void {
     const edge = (e: EdgeOf): EdgeOf => ({ ...e, tick: rescale(e.tick, timebase ?? tb, tb) });
     for (const [name, { moved, onto }] of mets) {
       if (this.#heads.some((h) => h.name === name) && this.row(moved.channel) && this.row(onto.channel)) this.#meet(name, { moved: edge(moved), onto: edge(onto) });
@@ -408,7 +408,7 @@ export class Taking {
     };
   }
 
-  restore(saved: Fields): void {
+  restore(saved: Pick<Fields, "rows" | "aligns">): void {
     for (const r of this.#rows) {
       const f = saved.rows.get(r.key);
       if (!f) continue;
