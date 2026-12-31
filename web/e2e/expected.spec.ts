@@ -93,6 +93,12 @@ test("an error expected is a change to save, and none once it's taken back; Disc
   await expects(view, NOBODY).click();
   await says(view, ONE);
   await unsaved(page).toEqual(CHANGED);
+  await page.keyboard.press("Control+z");
+  await says(view, NONE);
+  await unsaved(page).toEqual(SAVED);
+  await page.keyboard.press("Control+Shift+Z");
+  await says(view, ONE);
+  await unsaved(page).toEqual(CHANGED);
   await sending(page);
   await expect(page.locator("#link-says")).toHaveText("Files from this computer can't be shared by link.");
   await page.keyboard.press("Escape");

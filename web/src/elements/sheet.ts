@@ -182,9 +182,10 @@ export function putEntries(into: HTMLElement, groups: readonly (readonly (Entry 
 
 function button(e: Entry): HTMLButtonElement {
   const b = Object.assign(el("button", null), { type: "button", id: e.id ?? "", title: e.title ?? "" });
-  const more = e.disabled ? e.why : (e.shows ?? e.keys);
+  const why = e.disabled ? e.why : undefined;
+  const more = why ?? e.shows ?? e.keys;
   b.append(icon(e.icon), el("span", null, e.label));
-  if (more) b.append(el(e.disabled ? "span" : "kbd", "more", more));
+  if (more) b.append(el(why === undefined ? "kbd" : "span", "more", more));
   if (e.on !== undefined) b.setAttribute("aria-expanded", String(e.on));
   if (e.disabled) b.setAttribute("aria-disabled", "true");
   else b.addEventListener("click", () => does.get(b)!());

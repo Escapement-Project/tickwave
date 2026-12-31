@@ -39,7 +39,8 @@ export type Ask =
   | { readonly show: string | null }
   | { readonly lay: readonly [at: PersistenceAnchor, within: Ticks | null] }
   | "takeAway"
-  | "undo"
+  /** A change's views before it, and the ids of those it left: any opened since stay. */
+  | { readonly putBack: readonly [then: readonly Kept["view"][], left: readonly string[]] }
   | { readonly takeAt: PersistenceAnchor }
   | { readonly withRow: string }
   | { readonly withoutRow: readonly number[] }
@@ -57,6 +58,15 @@ export interface Stood {
   /** The window it goes back to, and how far its window may go. */
   readonly home: Ticks;
   readonly reach: Ticks;
+}
+
+/** A view as it's kept to be put back. */
+export interface Kept {
+  readonly name: string;
+  /** Whether it isn't as the file has it, or as it opened where the file has none. */
+  readonly changed: boolean;
+  /** `View`, of which nothing else is to be read. */
+  readonly view: { readonly table: DeclaredPersistence; readonly waits: boolean };
 }
 
 /** How the views stand. */

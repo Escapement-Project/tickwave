@@ -29,7 +29,25 @@ export interface CornerOwn {
   noted(): void;
   /** More is decoded: what `stays` says may be otherwise. */
   progressed(): void;
+  /** The reader is about to change which rows there are, or where, as `arranged` has them. */
+  arranges(): void;
 }
+
+/** Which rows there are, and where, whatever the recording's stored view has. */
+export interface RowsStand {
+  /** The channels hidden by name, and the decoders by id. */
+  readonly hidden: readonly string[];
+  readonly decoders: readonly string[];
+  /** The channels kept at the top. */
+  readonly kept: readonly string[];
+  /** The order the reader gave the rows, null for their own; and the channels shown, in it. */
+  readonly order: readonly string[] | null;
+  readonly shown: readonly string[];
+}
+
+/** What a reader is to see: a note or a decoder, by its id, or a channel's row, there from one tick to
+ * another. */
+export type Sight = { readonly note: string } | { readonly decoder: string } | { readonly channel: string; readonly stretch?: Ticks };
 
 /** What the view can do, for a menu or a sheet; null for what it can't with this recording. */
 export interface CornerEntries {
@@ -95,6 +113,17 @@ export interface CornerView {
   stands(): ViewStands | null;
   /** Takes up `to`, from the first it draws where its recording isn't in yet. */
   stand(to: ViewStands): void;
+  /** The rows as they are, null before the recording is in; and as they were. */
+  arranged(): RowsStand | null;
+  arrange(to: RowsStand): void;
+  /** Resolves once the view shows the annotations it was given last. */
+  landed(): Promise<void>;
+  /** Shows `what`, where it's out of sight. */
+  see(what: Sight): void;
+  /** Says for a while what was taken away, with an Undo beside it; with null, no more. */
+  took(said: { readonly text: string; undo(): void } | null): void;
+  /** What a decoder is called that has no label of its own; null where the view doesn't know it. */
+  decoderName(decoder: string, version: number): string | null;
   readonly pictures: CapturePictures;
 }
 
@@ -177,6 +206,10 @@ export class Corner {
 
   progressed(): void {
     this.#own?.progressed();
+  }
+
+  arranges(): void {
+    this.#own?.arranges();
   }
 
   /** Whether its note button is in sight; what the corner has no room for is in the page's sheet. */

@@ -68,6 +68,8 @@ export interface TakingHost {
   /** Which channels are taken changed, or a name. */
   taken(): void;
   named(): void;
+  /** The reader is done with a field at a row: a tick, a name or a unit. */
+  changed(): void;
   /** A channel's times, or a recording's alignment, were typed. */
   shaped(row: Row): void;
   aligned(head: Head): void;
@@ -127,6 +129,7 @@ export class Taking {
     [this.#under, this.#host] = [under, host];
     this.#all.append(this.#every, this.#kept);
     this.#every.addEventListener("change", () => this.every());
+    this.#all.addEventListener("change", () => this.#host.changed());
   }
 
   /** In the order Save stores them. */
@@ -328,11 +331,12 @@ export class Taking {
       const f = saved.rows.get(r.key);
       if (!f) continue;
       r.take.checked = f.take;
-      r.name.value = f.name;
+      r.name.value = r.name.title = f.name;
       if (r.typedUnit) r.typedUnit.value = f.unit;
       if (r.times) for (const [i, el] of timesOf(r.times).entries()) el.value = f.times[i] ?? "";
     }
     for (const h of this.#heads) aligned(h.align, saved.aligns.get(h.name) ?? "");
+    this.#sayMets();
     this.#count();
   }
 
@@ -390,6 +394,7 @@ export class Taking {
     box.append(take);
     el.append(box, opens, name, ...(typedUnit ? [typedUnit] : derive ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
     take.addEventListener("change", () => this.#took());
+    el.addEventListener("change", () => this.#host.changed());
     opens.addEventListener("click", () => this.#host.open(row));
     name.addEventListener("input", () => {
       name.title = name.value;

@@ -125,12 +125,9 @@ export class Writer implements NoteWriting {
     return this.#page?.share != null;
   }
 
-  /** Has channel `from` share the row of `onto`, or none: what takes it back once the view shows it so,
-   * null where the file didn't take it. */
-  async share(from: string, onto: string | null): Promise<(() => void) | null> {
-    const back = await this.#page!.share!(from, onto);
-    if (back) await this.#host.landed();
-    return back;
+  /** Has channel `from` share the row of `onto`, or none. */
+  share(from: string, onto: string | null): Promise<void> {
+    return this.#page!.share!(from, onto);
   }
 
   /** Whether one is being written. */

@@ -99,6 +99,8 @@ export interface RowsHost {
   readonly head: KeptHead;
   /** The mouse or pen over the plot, in its coordinates. */
   pointer(): { readonly x: number; readonly y: number } | null;
+  /** The reader is about to move a row, or keep it at the top. */
+  changes(): void;
   layout(): void;
 }
 
@@ -171,6 +173,11 @@ export class RowsList {
     this.forget();
     for (const id of open) this.#open.add(id);
     [this.#first, this.#told] = [first, true];
+    this.arrange(order, kept);
+  }
+
+  /** The rows in `order`, null for their own, with those of the channels `kept` at the top. */
+  arrange(order: readonly string[] | null, kept: readonly string[]): void {
     [this.#order, this.#kept] = [order, new Set(kept)];
   }
 
@@ -313,6 +320,13 @@ export class RowsList {
     this.bringAgain();
   }
 
+  /** Scrolls to the first row of analysis `id`. */
+  bringDecoder(id: string): void {
+    const analyses = this.#host.analyses()?.analyses ?? [];
+    const line = this.#host.plot.layout?.lines.find(({ row }) => "analysis" in row && analyses[row.analysis]?.id === id);
+    if (line) this.#scrollTo(line);
+  }
+
   /** Its row, or undefined where that isn't shown. */
   get brought(): ListLine | undefined {
     const b = this.#brought;
@@ -376,6 +390,7 @@ export class RowsList {
   }
 
   #keep(block: Block, on: boolean): void {
+    this.#host.changes();
     const names = block.channels.map((c) => this.#host.info()!.channels[c].name);
     this.#kept = new Set([...[...this.#kept].filter((name) => !names.includes(name)), ...(on ? names : [])]);
     this.#host.layout();
@@ -410,6 +425,7 @@ export class RowsList {
 
   #take(order: readonly string[], channel: number): void {
     if (!this.#host.shaping()) {
+      this.#host.changes();
       this.#order = order;
       this.#host.layout();
       return;

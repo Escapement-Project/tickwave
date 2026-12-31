@@ -715,8 +715,8 @@ export class Decoding {
   }
 
   /** The view's `[CHANGING]`. */
-  async changing(): Promise<void> {
-    await Promise.all(this.#changing);
+  changing(): Promise<unknown> | null {
+    return this.#changing.size > 0 ? Promise.all(this.#changing) : null;
   }
 
   #underWay(change: Promise<void>): Promise<void> {

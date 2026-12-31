@@ -12,7 +12,6 @@ export interface SharingHost {
   writer(): Writer | null;
   /** Whether the rows shown are the recording's, and no persistence view's. */
   can(): boolean;
-  say(text: string, ms: number, undo: () => void): void;
   fail(e: unknown): void;
 }
 
@@ -40,12 +39,8 @@ export class Sharing {
   /** Puts channel `from`, with those it shares a row with, into the row of `onto`; without one, gives
    * `from` a row of its own. */
   share(from: number, onto: number | null): void {
-    const { plot, say, fail } = this.#host;
     const { channels } = this.#host.info()!;
-    const name = (c: number) => plot.shownName(channels[c]);
-    const says = onto === null ? `${name(from)} has a row of its own` : `${name(from)} is in one row with ${name(onto)}`;
-    const made = this.#host.writer()!.share(channels[from].name, onto === null ? null : channels[onto].name);
-    void made.then((back) => back && say(says, 8000, back), fail);
+    this.#host.writer()!.share(channels[from].name, onto === null ? null : channels[onto].name).catch(this.#host.fail);
   }
 
   /** The row that one dragged from among `of`, let go at `y`, joins: over its middle, as nearer an edge
