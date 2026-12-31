@@ -139,8 +139,10 @@ statistics, and the probe's and the cursors' reads. A read of a span asks the ch
 the span moved back, and nothing is resampled. A move leaves a channel's source's ticks as they are.
 A channel moved before tick 0 reaches below it, and `length` and `extent` reach the latest moved
 end. An annotation moves with its channels where they all move alike, as `moved_with` has it: one that
-measures a channel goes with that one, and one on no channel moves where every channel does. A move
-replaces the one the recording had, so `moved(&[])` reads it unmoved again.
+measures a channel goes with that one, and one on no channel moves where every channel does.
+`with_annotations_moved` takes how far each goes from you instead, as a merge's preview needs, where a
+note goes with its recording and with the channels that aren't left out. A move replaces the one the
+recording had, so `moved(&[])` reads it unmoved again.
 `testdata/view/shaped.json` holds its reads to the web's.
 
 A move of a whole number of a channel's source's ticks goes on the source's timeline, as the

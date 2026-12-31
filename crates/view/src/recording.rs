@@ -1154,6 +1154,28 @@ pub(crate) struct Markers {
 }
 
 impl Markers {
+    /// Each moved by the ticks `by` gives.
+    fn moved(&self, by: impl Fn(&Annotation) -> i64) -> Self {
+        let mut list = self.list.clone();
+        for x in &mut list {
+            let d = by(&x.annotation);
+            if d != 0 {
+                let a = &mut x.annotation;
+                a.start = a.start.saturating_add(d);
+                a.end = a.end.map(|e| e.saturating_add(d));
+                x.cursor.tick = x.cursor.tick.saturating_add(d);
+            }
+        }
+        list.sort_unstable_by_key(by_cursor);
+        Markers {
+            span: span_of(&list),
+            list,
+            left_out: self.left_out.clone(),
+            decoded: self.decoded.clone(),
+            named: self.named.clone(),
+        }
+    }
+
     pub(crate) fn of(list: Vec<Marker>) -> Self {
         let named = (list.iter())
             .filter_map(|m| m.annotation.target.clone())
@@ -2513,7 +2535,6 @@ impl Recording {
             return unmoved();
         };
         read_once(&shaped.markers, || {
-            let m = unmoved()?;
             let index: HashMap<&str, usize> = (self.channels.iter().enumerate())
                 .map(|(c, info)| (info.name.as_str(), c))
                 .collect();
@@ -2523,25 +2544,23 @@ impl Recording {
                 let of = |c: &str| index.get(c).map(|&c| self.shift(c));
                 moved_with(&a.channels, measured, of, every).unwrap_or(0)
             };
-            let mut list = m.list.clone();
-            for x in &mut list {
-                let d = by(&x.annotation);
-                if d != 0 {
-                    let a = &mut x.annotation;
-                    a.start = a.start.saturating_add(d);
-                    a.end = a.end.map(|e| e.saturating_add(d));
-                    x.cursor.tick = x.cursor.tick.saturating_add(d);
-                }
-            }
-            list.sort_unstable_by_key(by_cursor);
-            Ok(Markers {
-                span: span_of(&list),
-                list,
-                left_out: m.left_out.clone(),
-                decoded: m.decoded.clone(),
-                named: m.named.clone(),
-            })
+            Ok(unmoved()?.moved(by))
         })
+    }
+
+    /// This recording, read moved, with each annotation moved by the ticks `by` gives for it as the
+    /// file has it, in place of its channels' moves: a preview of a merge moves whole recordings,
+    /// and leaves channels out. It reads every annotation. One read unmoved stays as it is.
+    pub fn with_annotations_moved(
+        mut self,
+        by: impl Fn(&Annotation) -> i64,
+    ) -> Result<Recording, Error> {
+        if let Some(mut shaped) = self.shaped.take() {
+            let moved = read_once(&self.markers, || self.bundled_markers())?.moved(by);
+            shaped.markers = OnceCell::with_value(Ok(moved));
+            self.shaped = Some(shaped);
+        }
+        Ok(self)
     }
 
     /// What identifies a finished file's data, which a recompressed or compacted copy keeps; None
