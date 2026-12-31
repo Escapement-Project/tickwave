@@ -157,6 +157,8 @@ pub struct Shaping {
     /// The setup being read, of the recording chosen last.
     setup: Option<Pending<Result<Setup, String>>>,
     rows: Vec<Row>,
+    /// Those that the reader took away, for Undo to bring back.
+    removed: Vec<Row>,
     /// What the reader left out, and why, and what else its notes say; empty where it's nothing.
     beside_facts: String,
     /// A Saleae export of version 0 records no sample rate: the list offers a field for it.
@@ -465,7 +467,7 @@ impl Shaping {
             .map(|i| (i.name.as_str(), i.timebase, i.step))
             .collect();
         let rows = (merging.channels.iter())
-            .filter(|c| !c.derived)
+            .filter(|c| !c.derived && merging.added(c).is_none())
             .filter_map(|c| {
                 let channel = channels.iter().position(|i| i.name == c.name)?;
                 let info = &channels[channel];
@@ -542,6 +544,7 @@ impl Shaping {
             taken: String::new(),
             setup: None,
             rows,
+            removed: Vec::new(),
             beside_facts: String::new(),
             rate_missing: false,
             rate: String::new(),
@@ -892,8 +895,12 @@ impl Shaping {
         let chosen = merge_settings(&inputs, tb, &rows)?;
         let meta = meta_of(&self.rest.meta)?;
         let mut settings = chosen.settings();
-        for (s, input) in settings.inputs.iter_mut().zip(&merging.inputs) {
-            s.derived.clone_from(&input.added);
+        let derived = merging.channels.iter().filter(|c| c.derived);
+        for c in derived {
+            if let Some(to) = merging.added(c) {
+                let of = &mut settings.inputs[c.input].derived;
+                of.push((c.own.clone(), to.clone()));
+            }
         }
         Ok(merge::Settings {
             title: given(&self.rest.title),
@@ -1008,13 +1015,15 @@ impl Shaping {
         self.rows.iter().map(|r| r.channel).collect()
     }
 
-    /// The channels worked out here that a merge doesn't take under their own names: each by its
-    /// own name with the one typed, None where it isn't taken.
+    /// The channels worked out here that a merge has no rows for and doesn't take under their own
+    /// names: each by its own name with the one typed, None where it isn't taken or was removed.
     pub fn added_as(&self) -> Vec<(String, Option<String>)> {
+        let removed = self.removed.iter().map(|r| (r.source.clone(), None));
         (self.rows.iter())
-            .filter(|r| r.derived.is_some())
+            .filter(|r| r.derived.is_some() && r.analog)
             .map(|r| (r.source.clone(), r.take.then(|| self.named(&r.source))))
             .filter(|(own, to)| to.as_ref() != Some(own))
+            .chain(removed)
             .collect()
     }
 
@@ -1357,7 +1366,10 @@ impl Shaping {
             return None;
         }
         self.problem = None;
-        Some(self.rows.remove(r).channel)
+        let row = self.rows.remove(r);
+        let channel = row.channel;
+        self.removed.push(row);
+        Some(channel)
     }
 
     /// Lays the list's fields out in the room that the graph `shown` has for them, over which they are

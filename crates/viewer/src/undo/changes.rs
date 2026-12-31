@@ -58,6 +58,7 @@ const CHANNELS_TRIMMED: What = aloud("channels trimmed", "Trimmed: {} channels")
 const CHANNEL_MOVED: What = quiet("channel moved");
 const CHANNEL_TAKEN: What = quiet("channel taken");
 const CHANNEL_LEFT_OUT: What = quiet("channel left out");
+const CHANNEL_REMOVED: What = aloud("channel removed", "Removed: {}");
 const RECORDING_MOVED: What = quiet("recording moved");
 const RECORDING_HELD: What = quiet("recording held");
 const RECORDING_LET_GO: What = quiet("recording let go");
@@ -348,6 +349,15 @@ pub fn setup_said(
         others.next().map(|first| (first, others.count() + 1))
     };
     let at = |row: &RowStand| Sight::Channel(row.channel);
+    let stays = |row: &RowStand| pairs.iter().any(|(was, _)| was.channel == row.channel);
+    if let Some(gone) = was.rows.iter().find(|row| !stays(row)) {
+        // The list has no name typed for it any more.
+        let name = match gone.name.trim() {
+            "" => called(gone.channel),
+            typed => typed.to_owned(),
+        };
+        return Some(CHANNEL_REMOVED.to(&[&name]).back_at(at(gone)));
+    }
     if let Some(((_, now), _)) = other(|a, b| a.name == b.name) {
         return Some(CHANNEL_RENAMED.at(at(now)));
     }

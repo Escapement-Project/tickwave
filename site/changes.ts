@@ -37,6 +37,7 @@ const WORDS = {
   "channel moved": null,
   "channel taken": null,
   "channel left out": null,
+  "channel removed": "Removed: {}",
   "recording moved": null,
   "recording held": null,
   "recording let go": null,

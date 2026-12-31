@@ -1288,8 +1288,9 @@ impl Capture {
         }
         let listed = shaping.order();
         self.stand_as(ctx, shown, &listed);
-        // A merge made again: its steps are of the same channels. One with a channel added begins anew.
-        if shown.own_names() == self.own_names() {
+        // The steps of a merge made again are of its channels still. A capture's are of the channels it
+        // had, so it begins anew.
+        if self.stage.merging().is_some() {
             self.take_expected(ctx);
             self.undoing = std::mem::take(&mut shown.undoing);
             self.undoing.refiled();

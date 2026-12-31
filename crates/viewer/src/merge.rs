@@ -50,7 +50,8 @@ pub struct Input {
     /// it the only one.
     pub capture: Option<First>,
     /// The channels worked out on that capture that the merge doesn't take under their own names,
-    /// by those names, as its list had them: each's new name, None for one not taken.
+    /// by those names, as its list had them: each's new name, None for one not taken. A digital one has
+    /// a row in the merge to say so, unless it was removed.
     pub added: Vec<(String, Option<String>)>,
     /// Its ticks a second, and the ticks of it one tick of its finest source spans, once read.
     pub timebase: Ratio,
@@ -174,10 +175,10 @@ pub struct Merging {
 
 impl Merging {
     /// What the merge takes `channel` as in place of its own name, where it was worked out on a
-    /// capture: its new name, or None where it wasn't taken there.
+    /// capture: its new name, or None where it wasn't taken there or was removed.
     pub fn added(&self, channel: &Channel) -> Option<&Option<String>> {
         let added = &self.inputs.get(channel.input)?.added;
-        let (_, to) = (added.iter()).find(|(own, _)| channel.derived && *own == channel.own)?;
+        let (_, to) = (added.iter()).find(|(own, _)| *own == channel.own)?;
         Some(to)
     }
 }

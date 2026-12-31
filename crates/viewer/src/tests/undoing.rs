@@ -16,13 +16,13 @@ use crate::testing::fixture;
 const REDO: egui::Modifiers = CTRL.plus(egui::Modifiers::SHIFT);
 
 /// What Undo names, and Redo.
-fn ways(app: &mut App) -> [Option<&'static str>; 2] {
+pub(super) fn ways(app: &mut App) -> [Option<&'static str>; 2] {
     [false, true].map(|forth| capture(app).undoes(forth))
 }
 
 /// Undo by its key, or with `forth` Redo, until it's done.
 #[track_caller]
-fn turn(app: &mut App, ctx: &Context, forth: bool) {
+pub(super) fn turn(app: &mut App, ctx: &Context, forth: bool) {
     assert!(capture(app).undoes(forth).is_some(), "there is one to turn");
     let before = ways(app);
     let with = if forth { REDO } else { CTRL };
@@ -37,9 +37,9 @@ fn turn(app: &mut App, ctx: &Context, forth: bool) {
 }
 
 /// What Save makes of it, and its rows in order.
-type Stands = (SetupStand, Vec<usize>);
+pub(super) type Stands = (SetupStand, Vec<usize>);
 
-fn stands(app: &mut App) -> Stands {
+pub(super) fn stands(app: &mut App) -> Stands {
     let capture = capture(app);
     let shaping = capture.stage.shaping().unwrap();
     (shaping.stand(), capture.rows())
@@ -123,7 +123,7 @@ fn a_captures_channels_go_back_and_forth() {
     assert_eq!(value(&mut app, &ctx, "Name for analog_0"), "");
 }
 
-fn says(app: &mut App, ctx: &Context, words: &str) -> bool {
+pub(super) fn says(app: &mut App, ctx: &Context, words: &str) -> bool {
     quiet(app, ctx).iter().any(|(l, _)| l == words)
 }
 
