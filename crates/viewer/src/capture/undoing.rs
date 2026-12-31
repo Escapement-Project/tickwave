@@ -167,7 +167,7 @@ impl Capture {
         let (Some(mut typed), Some(shaping)) = (typed, self.stage.shaping()) else {
             return;
         };
-        if !left && shaping.stands_as(&typed) {
+        if !left && shaping.stand() == typed {
             return;
         }
         let stood = self.undoing.stood.as_ref();
@@ -274,30 +274,23 @@ impl Capture {
         let was = std::mem::replace(&mut stood.laid, Arc::clone(&is));
         let ways = (|v: &View| lays.called(v), |v: &View| lays.changed(v));
         if let Some(said) = laid_said(&was, &is, ways) {
-            let laid = Some([was, is]);
-            self.step(
-                press,
-                said,
-                Changed {
-                    laid,
-                    ..Changed::default()
-                },
-            );
+            let changed = Changed {
+                laid: Some([was, is]),
+                ..Changed::default()
+            };
+            self.step(press, said, changed);
         }
     }
 
     /// The setup stands as it was last noted: nothing in it is typed by half.
     pub(super) fn setup_noted(&self) -> bool {
-        let noted = self.undoing.stood.as_ref().and_then(|s| s.setup.as_ref());
-        let is = self.stage.shaping();
-        is.is_some_and(|is| noted.is_some_and(|noted| is.stands_as(noted)))
+        let noted = self.undoing.stood.as_ref().and_then(|s| s.setup.as_deref());
+        noted.is_some_and(|noted| self.stage.shaping().is_some_and(|is| is.stand() == *noted))
     }
 
     fn note_setup(&mut self) {
-        let was = (self.undoing.stood.as_ref()).and_then(|stood| stood.setup.as_ref());
-        let is = self.stage.shaping();
-        if let Some(is) = is.filter(|is| !was.is_some_and(|was| is.stands_as(was))) {
-            self.note_stand(is.stand());
+        if let Some(is) = self.stage.shaping().map(Shaping::stand) {
+            self.note_stand(is);
         }
     }
 
@@ -306,6 +299,9 @@ impl Capture {
         let (Some(stood), Some(shaping)) = (&mut self.undoing.stood, self.stage.shaping()) else {
             return false;
         };
+        if stood.setup.as_deref() == Some(&is) {
+            return false;
+        }
         let is = Arc::new(is);
         let was = stood.setup.replace(Arc::clone(&is));
         let on_axis = |c: usize, own: i64| shaping.shape.placing(c).place(own);
@@ -314,15 +310,11 @@ impl Capture {
         let Some((said, was)) = said else {
             return false;
         };
-        let setup = Some([was, is]);
-        self.step(
-            self.undoing.press(),
-            said,
-            Changed {
-                setup,
-                ..Changed::default()
-            },
-        );
+        let changed = Changed {
+            setup: Some([was, is]),
+            ..Changed::default()
+        };
+        self.step(self.undoing.press(), said, changed);
         true
     }
 
@@ -352,15 +344,11 @@ impl Capture {
             table.map_or_else(|| id.to_owned(), |table| decoder_called(table, &registry))
         };
         if let Some(said) = rows_said(&was, &is, (|c: usize| self.shown_as(c), decoder)) {
-            let rows = Some([was, is]);
-            self.step(
-                self.undoing.press(),
-                said,
-                Changed {
-                    rows,
-                    ..Changed::default()
-                },
-            );
+            let changed = Changed {
+                rows: Some([was, is]),
+                ..Changed::default()
+            };
+            self.step(self.undoing.press(), said, changed);
         }
     }
 
