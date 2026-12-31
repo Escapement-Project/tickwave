@@ -16,7 +16,7 @@ use crate::row::entry;
 use crate::split::Size;
 use crate::{keys, lines};
 
-/// The width of its place, which a recording keeps for it whatever stands there.
+/// The least width of its place, which a recording keeps for it whatever stands there.
 const WIDE: f32 = 68.0;
 const SAVE: Size = Size {
     tall: 28.0,
@@ -74,10 +74,12 @@ impl Stands {
 
     /// How much of the corner's right end it has: what isn't a recording yet has no other ways to
     /// save.
-    pub fn wide(&self) -> f32 {
+    pub fn wide(&self, ui: &Ui) -> f32 {
+        let said = SAVE.wide(ui, tr!("Saved")) - 2.0 * SAVE.pad + AFTER;
+        let wide = WIDE.max(SAVE.wide(ui, tr!("Save")) + SAVE.more).max(said);
         match self {
-            Self::Save { changes: false, .. } => WIDE - SAVE.more,
-            _ => WIDE,
+            Self::Save { changes: false, .. } => wide - SAVE.more,
+            _ => wide,
         }
     }
 

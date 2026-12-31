@@ -12,8 +12,9 @@ use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::{CLEAR, GAP, over};
 use crate::capture::Capture;
+use crate::lines;
 
-/// How wide Note is with its word, the room before its mark, and between the two.
+/// How wide Note is with its word at the least, the room at its sides, and between its mark and word.
 const WORDED: f32 = 64.0;
 const BEFORE: f32 = 6.0;
 const APART: f32 = 5.0;
@@ -35,9 +36,11 @@ pub struct Stands {
 }
 
 impl Stands {
-    pub fn of(lane: Rect) -> Self {
+    pub fn of(ui: &Ui, lane: Rect) -> Self {
         let sends = SQUARE + CLEAR;
-        let note = [(WORDED, MARK), (SQUARE, 0.0)].into_iter();
+        let word = lines::text_width(ui, tr!("Note"), &font());
+        let worded = WORDED.max((BEFORE + ROOM + APART + word + BEFORE).round());
+        let note = [(worded, MARK), (SQUARE, 0.0)].into_iter();
         let mut note = note.filter(|(wide, over)| sends + GAP + wide + over <= lane.width());
         let note = note.next().map(|(wide, _)| wide);
         Self {
@@ -45,6 +48,10 @@ impl Stands {
             wide: sends + note.map_or(0.0, |wide| wide + GAP),
         }
     }
+}
+
+fn font() -> FontId {
+    FontId::new(WORDS, desktop::Role::Body.font().family)
 }
 
 /// Lays Note and Send out at the right end of `lane`, Send shown `open`. Send, where the recording is
@@ -59,7 +66,7 @@ pub fn show(
     if capture.picture.next() {
         return None;
     }
-    let stands = Stands::of(lane);
+    let stands = Stands::of(ui, lane);
     let at = lane.with_min_x(lane.right() - stands.wide);
     over(ui, at, "a note, and sending it", |ui| {
         let end = at.right() - CLEAR;
@@ -107,18 +114,13 @@ fn note(ui: &mut Ui, p: &Palette, at: Rect, may: Result<(), &'static str>, captu
         ui.painter().rect_filled(at, 6.0, p.wash);
     }
     let middle = at.center();
-    if at.width() < WORDED {
+    if at.width() <= SQUARE {
         icons::draw(ui.painter(), Mark::AddNote, middle, p.ink);
     } else {
         let mark = pos2(at.left() + BEFORE + ROOM / 2.0, middle.y);
         icons::draw(ui.painter(), Mark::AddNote, mark, p.ink);
-        let font = FontId::new(WORDS, desktop::Role::Body.font().family);
-        let words = WidgetText::from(tr!("Note")).into_galley(
-            ui,
-            Some(TextWrapMode::Extend),
-            f32::INFINITY,
-            font,
-        );
+        let wrap = Some(TextWrapMode::Extend);
+        let words = WidgetText::from(tr!("Note")).into_galley(ui, wrap, f32::INFINITY, font());
         let left = at.left() + BEFORE + ROOM + APART;
         let top = middle.y - words.size().y / 2.0;
         ui.painter().galley(pos2(left, top), words, p.ink);
