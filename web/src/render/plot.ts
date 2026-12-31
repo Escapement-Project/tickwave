@@ -52,7 +52,7 @@ import { NAME_PX, TRACE_PX, drawNames, keyWidth, linesIn, nameEnd, nameMiddle, N
 import { AXIS_HEIGHT, drawMarks, flagsOf, heldAt, washMarked, type Flag } from "./marks.ts";
 import { drawTrace, lostIn, shadeLost, type Stretch, type TraceFrame, type TraceLook } from "./row-trace.ts";
 import { EDGES_AT_MOST, shareOf, Track, type Tile } from "./track.ts";
-import { of, tr, trMark } from "../tr.ts";
+import { type Marked, of, tr, trMark } from "../tr.ts";
 
 /** Added to a role's name where a decode's paint from a provisional window gives it. */
 const PROVISIONAL = "\u0001provisional";
@@ -336,7 +336,7 @@ export class Plot {
   keyed: ReadonlySet<string> = new Set();
   /** Said in a kept lane where no annotation falls on a shown channel, anywhere in the recording.
    * Null while the annotations are read, or where the sidecar failed and the notice speaks. */
-  emptyLane: string | null = null;
+  emptyLane: Marked | null = null;
   /** Whether an annotation falls on a shown channel, for these annotations and these channels. */
   #onShown: { annotations: Resolved | null; channels: string; on: boolean } | null = null;
   /** CSS pixels kept at the names column's left for the view's move grips, while it shapes. */

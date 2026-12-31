@@ -5,7 +5,7 @@ import type { Derive } from "../web/src/convert/protocol.ts";
 import type { Name } from "../web/src/render/names.ts";
 import type { Channel } from "../web/src/source.ts";
 import { levelsAbout } from "../web/src/two-levels.ts";
-import { tr, trMark } from "../web/src/tr.ts";
+import { type Marked, tr, trMark } from "../web/src/tr.ts";
 
 /** `d` with each channel it's worked out from by the name `of` gives it, and its own from `name`. */
 export function renamed(d: Derive, name: string, of: (channel: string) => string): Derive {
@@ -51,7 +51,7 @@ export interface Choice {
 
 /** What `make` is worked out from: the word at each, in English for `of` to say, and the channels it can
  * be. One without a unit can be either factor of a power, for the reader to give it one. */
-export function inputsOf(make: Make, all: readonly Choice[]): readonly { readonly word: string; readonly of: readonly Choice[] }[] {
+export function inputsOf(make: Make, all: readonly Choice[]): readonly { readonly word: Marked; readonly of: readonly Choice[] }[] {
   const stored = all.filter((c) => !c.added);
   const inUnit = (base: string) => all.filter((c) => c.unit === "" || c.unit.endsWith(base));
   switch (make) {

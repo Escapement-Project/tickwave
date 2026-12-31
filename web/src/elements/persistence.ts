@@ -33,7 +33,7 @@ import { el, held } from "./dom.ts";
 import { FINGER_PX } from "./finger.ts";
 import { wholeMarks, wholeTicks, type Showing, type Ticks } from "./showing.ts";
 import { valueScale } from "./value-scale.ts";
-import { inEnglish, of as saidOf, tr, trMark } from "../tr.ts";
+import { inEnglish, type Marked, of as saidOf, tr, trMark } from "../tr.ts";
 
 export const PERSISTENCE_CSS = `
 /* Over the plot's box, which keeps the timeline's height; the timeline's own parts stay where they
@@ -247,7 +247,7 @@ export class PersistenceView {
   /** The problems said of the table, a refusal or a failed walk, until it folds or shows no more. */
   #said = new Set<string>();
   /** What the key says before the table's first fold has sent anything: what it waits for. */
-  #before: string | null = null;
+  #before: Marked | null = null;
   #slowly = 0;
   /** The key's lines as the plot's name says them: as a fold starts, and again as it ends. */
   #named: string[] | null = null;
@@ -929,7 +929,7 @@ export class PersistenceView {
     const stale = () => this.#fold !== fold;
     const needs = table.span?.by === "annotation" || table.paint !== null || this.#anchors.anchors.some((a) => a.by === "kind");
     // In the words the worker's key gives while it waits (`persistence::waiting_words`).
-    const waits = (said: string) => {
+    const waits = (said: Marked) => {
       if (!fresh) return;
       this.#before = said;
       this.#renderKey();

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import type { Probed } from "../src/prober.ts";
 import type { Tile } from "../src/render/track.ts";
 import type { AnalogChannel, Channel, DigitalChannel, Edges, RecordingInfo, Source } from "../src/source.ts";
+import { of } from "../src/tr.ts";
 
 // The prober waits for a rest on the page's timers.
 (globalThis as { window?: unknown }).window = globalThis;
@@ -60,7 +61,7 @@ function prober(p: ReturnType<typeof plot>, src: Source) {
 
 /** A reading's lines as the view's label begins them, with plain spaces. */
 const lines = (r: Probed | null | undefined): string[] =>
-  (!r ? [] : r.kind === "text" ? [...r.lines] : [`${r.figures.level} ${r.figures.width}`, ...(r.lost.before ? ["edges lost before"] : []), ...(r.lost.after ? ["edges lost after"] : [])]).map((l) =>
+  (!r ? [] : r.kind === "text" ? r.lines.map(of) : [`${r.figures.level} ${r.figures.width}`, ...(r.lost.before ? ["edges lost before"] : []), ...(r.lost.after ? ["edges lost after"] : [])]).map((l) =>
     l.replace(/\u00a0/g, " "),
   );
 

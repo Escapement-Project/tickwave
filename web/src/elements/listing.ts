@@ -7,7 +7,7 @@ import type { Name } from "../render/names.ts";
 import { NAME_IN, NAME_X, type ListRow, type RowList } from "../render/listed.ts";
 import { depthOf, rowsOf, topsOf, wiresOf, without, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
 import type { RecordingInfo } from "../source.ts";
-import { tr, trN } from "../tr.ts";
+import { of as saidOf, tr, trN } from "../tr.ts";
 
 /** The names column's width beside the rows, in a wide view and in a narrower one; under
  * `BESIDE_AT` the names stand over their rows, in a line `BAND` high. */
@@ -127,7 +127,7 @@ export function listOf(from: Listing): Listed {
     if (citing && cited!.all) own.push({ kind: "more", analyses: [], wires: [] });
     return own.flatMap((r) => {
       const line = listed(from, r, { of, top, own, reads: wires, depths, alone: "group" in top && top.group.length === 1 && !table[top.group[0]].shares, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing });
-      return "channel" in r && from.lengths.has(r.channel) ? [line, { ...line, row: { kind: "lengths", of: r.channel }, name: "", beside: LENGTHS_NAME }] : [line];
+      return "channel" in r && from.lengths.has(r.channel) ? [line, { ...line, row: { kind: "lengths", of: r.channel }, name: "", beside: saidOf(LENGTHS_NAME) }] : [line];
     });
   });
   const wide = from.width >= BESIDE_AT;

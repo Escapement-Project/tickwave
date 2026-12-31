@@ -4,7 +4,7 @@
 // defines it. A page changes the summary's metrics through these properties, which reach both;
 // ::part() reaches only the defined element.
 
-import { trMark } from "../tr.ts";
+import { englishOf, trMark } from "../tr.ts";
 
 /** Each property a page may set, with the value the view uses without it. */
 export const SUMMARY_PROPERTIES = {
@@ -72,6 +72,7 @@ const UNDEFINED = undefinedView();
 
 /** tickwave.css's rules for an undefined view: its summary, from the spans a page slots into it. */
 export function viewSheet(): string {
+  const opens = englishOf(OPEN_LINK);
   // With download links, the button column holds them too. ::after is as wide as the links and
   // the button side by side: their words on a line, once with Open's and once with Close's, each
   // word apart from the next by a right-to-left mark, which takes no room and keeps the two from
@@ -97,9 +98,9 @@ ${UNDEFINED} > :where([slot="facts"]) { ${FACTS} }
 ${UNDEFINED}::before, ${UNDEFINED}::after { ${BUTTON}
   border: 1px solid transparent; visibility: hidden; }
 ${UNDEFINED}::before { content: "${WORDS[0]}"; }
-${links("", [OPEN_LINK])}
-${links("[download]", ["Download", OPEN_LINK])}
-${links("[download][annotations]", ["Download ▾", OPEN_LINK])}
+${links("", [opens])}
+${links("[download]", ["Download", opens])}
+${links("[download][annotations]", ["Download ▾", opens])}
 ${PHONE} { ${UNDEFINED} > :where([slot="title"], [slot="facts"]) { ${WHOLE} } ${UNDEFINED}::before, ${UNDEFINED}::after { ${UNDER} } }
 `;
 }

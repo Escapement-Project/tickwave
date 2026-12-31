@@ -175,13 +175,13 @@ export class WorkedOut {
       const had = select.value;
       select.replaceChildren(...want.of.map((c) => optionOf(c.name, c.key)));
       const free = want.of.filter((c) => !taken.includes(c.key));
-      const likely = free.find((c) => SENSOR.test(c.name.shown) === (want.word === "Sensor"));
+      const likely = free.find((c) => SENSOR.test(c.name.shown) === (make === "current"));
       const at = free.find((c) => c.key === had) ?? likely ?? free[0] ?? want.of[0];
       if (at) select.value = at.key;
       titleChosen(select, "");
       cutChosen(select);
       taken.push(select.value);
-      const none = want.word === "Current" && want.of.length === 0;
+      const none = make === "power" && i === 1 && want.of.length === 0;
       select.hidden = canvas.hidden = none;
       if (i === 1) this.#get("first").hidden = !none;
       // One worked out here is drawn from the capture as any other is.

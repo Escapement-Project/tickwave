@@ -4,7 +4,7 @@
 import { formatBytes } from "../readouts.ts";
 import type { WasmSource } from "../wasm/client.ts";
 import { download, el, held } from "./dom.ts";
-import { of, tr, trMark } from "../tr.ts";
+import { englishOf, type Marked, of, tr, trMark } from "../tr.ts";
 
 /** A file written, and what to say of it, a line each. */
 export interface Written {
@@ -88,9 +88,9 @@ export class FileForm {
 
   /** Adds a field, or what stands in one's place, under `label`; `open` says whether the reader can
    * change it. */
-  field<T extends HTMLInputElement | HTMLSelectElement | HTMLOutputElement>(label: string, control: T, open: () => boolean = () => true): T {
+  field<T extends HTMLInputElement | HTMLSelectElement | HTMLOutputElement>(label: Marked, control: T, open: () => boolean = () => true): T {
     const l = el("label", null, of(label));
-    l.htmlFor = control.id = `${this.#of.key}-${label.toLowerCase().replace(" ", "-")}`;
+    l.htmlFor = control.id = `${this.#of.key}-${englishOf(label).toLowerCase().replace(" ", "-")}`;
     this.#grid.append(l, control);
     if (control instanceof HTMLOutputElement) return control;
     this.#fields.set(control, open);

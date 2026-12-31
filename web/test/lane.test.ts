@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { indexAnnotations, type Annotation, type Resolved } from "../src/annotations.ts";
 import { Plot, type Layout } from "../src/render/plot.ts";
 import type { Track } from "../src/render/track.ts";
+import { trMark } from "../src/tr.ts";
 import { drawn, INK2, palette } from "./overlay-fixture.ts";
 import { host } from "./plot-stub.ts";
 
@@ -35,7 +36,7 @@ test("the lane says its words only with no annotation on a shown channel, and wa
   // While the annotations load: no words, and no walk.
   assert.equal(plot.laneSays(), null);
   assert.equal(walks(), 0);
-  plot.emptyLane = "No notes on the channels shown";
+  plot.emptyLane = trMark("No notes on the channels shown");
   // Redraws with nothing changed: one walk.
   for (let i = 0; i < 5; i++) assert.equal(plot.laneSays(), "No notes on the channels shown");
   assert.equal(walks(), 1);

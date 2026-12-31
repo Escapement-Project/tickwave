@@ -85,7 +85,7 @@ import { ADD_ROW, CSS, TOOLS_CSS } from "./view-style.ts";
 import { Writer, type Marks } from "./writer.ts";
 import { WRITING, type NoteWriter, type NoteWriting } from "./writing.ts";
 import { noteShown } from "./note-shown.ts";
-import { of, trMark, inEnglish, tr, trN } from "../tr.ts";
+import { inEnglish, type Marked, of, tr, trKey, trMark, trN } from "../tr.ts";
 
 const HTML = `
 <div class="summary" part="summary">
@@ -3260,7 +3260,7 @@ export class TickwaveView extends TickwaveElement {
         else this.#rows.show(channel);
       },
       setUp: (analysis, back) => this.#tools?.setup.decoders.openEdit(analysis, () => back() ?? this.#plotBox),
-      marksName: () => (this.selection ? trMark("A to B") : this.#plot.cursors.a !== null ? trMark("At A") : null),
+      marksName: () => (this.selection ? trKey("A to B") : this.#plot.cursors.a !== null ? trKey("At A") : null),
       pairs: {
         loaded: () => this.#loaded,
         name: (i) => this.#plot.names.of(info()!.channels[i].name),
@@ -4098,19 +4098,19 @@ export class TickwaveView extends TickwaveElement {
     hint.classList.remove("shown");
   }
 
-  /** `#say` for a text that `#unsay` takes back, by its English. */
-  #sayKept(english: string, ms?: number): void {
+  /** `#say` for a text that `#unsay` takes back. */
+  #sayKept(text: Marked, ms?: number): void {
     if (this.#undoes) return;
-    this.#say(of(english), ms);
-    this.#hinted = english;
+    this.#say(of(text), ms);
+    this.#hinted = text;
   }
 
-  #hinted: string | null = null;
+  #hinted: Marked | null = null;
 
-  /** Takes `english`'s text off the plot where it shows. */
-  #unsay(english: string): void {
+  /** Takes `text` off the plot where it shows. */
+  #unsay(text: Marked): void {
     const hint = this.root.querySelector(".hint") as HTMLElement;
-    if (this.#hinted === english && hint.classList.contains("shown")) this.#hideHint();
+    if (this.#hinted === text && hint.classList.contains("shown")) this.#hideHint();
   }
 
   #hover(x: number, y: number): void {

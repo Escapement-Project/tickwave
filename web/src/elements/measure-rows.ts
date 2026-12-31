@@ -7,7 +7,7 @@ import { clockNote, formatClockRate, formatCount, formatDifference, formatSource
 import { channelM, type AnalogChannel, type DigitalChannel, type Ratio, type SpanStatistics } from "../source.ts";
 import type { Between } from "./measured.ts";
 import type { SwingGoes } from "./swing-rows.ts";
-import { of, tr, trMark, trN } from "../tr.ts";
+import { of, tr, trKey, trN } from "../tr.ts";
 
 /** What of a row has a place on the plot. */
 export type Goes = "least" | "greatest" | "shortest" | "longest" | SwingGoes;
@@ -37,18 +37,18 @@ const totalled = (c: AnalogChannel): boolean => c.statistics !== undefined && c.
 /** The heads over analog channels `of`, at both cursors or at A alone. */
 export function analogHeads(of: readonly AnalogChannel[], both: boolean): string[] {
   const totals = [...new Set(of.filter(totalled).map((c) => c.statistics!.names[4]))];
-  return both ? [trMark("at A"), trMark("at B"), trMark("least"), trMark("greatest"), trMark("mean"), totals.join(", ")] : [trMark("at A")];
+  return both ? [trKey("at A"), trKey("at B"), trKey("least"), trKey("greatest"), trKey("mean"), totals.join(", ")] : [trKey("at A")];
 }
 
 export function digitalHeads(from: CyclesAsk["from"]): string[] {
-  return [trMark("edges"), from === "rise" ? trMark("rises") : trMark("falls"), trMark("shortest"), trMark("median"), trMark("longest"), trMark("clock")];
+  return [trKey("edges"), from === "rise" ? trKey("rises") : trKey("falls"), trKey("shortest"), trKey("median"), trKey("longest"), trKey("clock")];
 }
 
-export const PULSE_HEADS: readonly string[] = [trMark("level"), trMark("width"), trMark("1/width"), trMark("period"), trMark("frequency"), trMark("duty")];
+export const PULSE_HEADS: readonly string[] = [trKey("level"), trKey("width"), trKey("1/width"), trKey("period"), trKey("frequency"), trKey("duty")];
 
 /** What a channel's statistics name its total. */
-export const TOTAL_NAMES = [trMark("charge"), trMark("energy"), trMark("integral")];
-const LEVEL_WORDS = { high: trMark("high"), low: trMark("low") };
+export const TOTAL_NAMES = [trKey("charge"), trKey("energy"), trKey("integral")];
+const LEVEL_WORDS = { high: trKey("high"), low: trKey("low") };
 
 /** A head as the list says it. The heads themselves stay English, as a copy has them. */
 export const saidHead = (head: string): string => (head === "" ? "" : head.split(", ").map(of).join(", "));

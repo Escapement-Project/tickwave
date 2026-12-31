@@ -17,7 +17,7 @@ import { between, periodPlace, pulseAt, samplePlace, SAMPLES_AT_MOST, valueAt, t
 import { Selecting, type SelectingHost } from "./selecting.ts";
 import { widestSwing } from "./swing-rows.ts";
 import { Asked, SwingsUnder, UNDER_CSS, UNDER_ROWS, underWidths } from "./swings-under.ts";
-import { inEnglish, of as saidOf, tr, trMark, trN } from "../tr.ts";
+import { inEnglish, type Marked, of as saidOf, tr, trMark, trN } from "../tr.ts";
 
 /** A row's height, CSS pixels, and on a phone; and what a line under its name adds. */
 const ROW = 26;
@@ -112,7 +112,7 @@ interface Line {
 }
 
 /** What the button of a figure that goes somewhere is titled. */
-const SHOWS: Record<Goes, string> = {
+const SHOWS: Record<Goes, Marked> = {
   least: trMark("Show the least value"),
   greatest: trMark("Show the greatest value"),
   shortest: trMark("Show the shortest period"),

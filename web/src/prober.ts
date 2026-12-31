@@ -24,7 +24,7 @@ import type { Plot, PointMark, PulseMark } from "./render/plot.ts";
 import { lostIn } from "./render/row-trace.ts";
 import type { Tile, Track } from "./render/track.ts";
 import { lowerBound } from "./search.ts";
-import { of, tr, trMark } from "./tr.ts";
+import { type Marked, of, tr, trMark } from "./tr.ts";
 import {
   channelSampleTick,
   cut,
@@ -53,7 +53,7 @@ export const EDGES_LOST = trMark("edges lost");
 export const NONE_READ = "–";
 const MEASURING = trMark("measuring…");
 
-const LEVELS = [trMark("low"), trMark("high")] as const;
+export const LEVELS: readonly (string | Marked)[] = [trMark("low"), trMark("high")];
 
 /** A line of a reading as it is shown: one holds a level or a mark in English, to be told by. */
 export const saidRead = of;
@@ -75,7 +75,7 @@ export type Probed =
   | {
       readonly kind: "text";
       readonly row: number;
-      readonly lines: readonly string[];
+      readonly lines: readonly (string | Marked)[];
       readonly points?: readonly PointMark[];
       readonly traces?: readonly { readonly name: string; readonly colour: string; readonly dash: readonly number[] | null }[];
     }
@@ -292,7 +292,7 @@ export class Prober {
     }
     // A channel whose list is in pages, as the tile's span sees it.
     const c = spanned(track.channel, tile?.data.listed);
-    const text = (lines: string[]) => this.#set({ kind: "text", row, lines });
+    const text = (lines: (string | Marked)[]) => this.#set({ kind: "text", row, lines });
     // Where the instrument lost what the row would read, it says so, as the row shades it: past the
     // data a tile holds too, where samples were lost before the first or after the last.
     if (c.kind !== "unavailable" && lostIn(track.channel, track.layers()).some((g) => g.from <= tick && tick < g.to)) {

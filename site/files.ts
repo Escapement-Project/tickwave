@@ -4,7 +4,7 @@
 // native viewer takes a set by the same rules, both held to testdata/view/files.json.
 
 import type { SourceKind } from "../web/src/convert/protocol.ts";
-import { of, tr, trMark, trN } from "../web/src/tr.ts";
+import { type Marked, of, tr, trMark, trN } from "../web/src/tr.ts";
 
 /** A recording, its sidecar's files, a capture to convert, and a zip, told apart by name. */
 export const RECORDING = /\.tickwave$/i;
@@ -73,7 +73,7 @@ export function taken(names: readonly string[]): Taken {
 export const logic2Own = (names: readonly string[]) => names.some((n) => LOGIC2.test(n));
 
 /** `nothing`, or where another program's own capture is among `names`, what to do about it. */
-function refused(names: readonly string[], nothing: string): string {
+function refused(names: readonly string[], nothing: Marked): string {
   if (logic2Own(names)) return of(LOGIC2_OWN);
   const dsview = names.find((n) => DSVIEW.test(n));
   return dsview === undefined ? of(nothing) : dsviewOwn(dsview);

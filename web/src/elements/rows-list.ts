@@ -5,7 +5,7 @@
 import { channelsText } from "../attributes.ts";
 import { browserKey } from "../keys.ts";
 import { readAt, saidRead, saidReads } from "../prober.ts";
-import { tr, trN, of as saidOf } from "../tr.ts";
+import { tr, trN } from "../tr.ts";
 import { sameKey } from "../render/decoded.ts";
 import { FOLD_X, GRIP_X, NAME_X, nameEnd, nameMiddle, nameX, readingEnd, type ListLine, type RowList } from "../render/listed.ts";
 import type { Plot, Row } from "../render/plot.ts";
@@ -525,7 +525,7 @@ export class RowsList {
       grip?.setAttribute("part", row.kind === "decoder" ? "button row-grip track-grip" : "button row-grip");
     }
     const own = row.kind === "channel" || row.kind === "wire";
-    const { name: called = line.name, beside = row.kind === "lengths" ? saidOf(line.beside) : line.beside } = line.whole ?? {};
+    const { name: called = line.name, beside = line.beside } = line.whole ?? {};
     const given = own ? (this.#host.capture()?.row(row.channel) ?? null) : null;
     if (given) {
       if (given.parentNode !== box) box.append(given);

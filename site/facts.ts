@@ -5,7 +5,7 @@
 import type { Channel, RecordingInfo } from "tickwave";
 import { formatBytes, formatInterval, formatSourceInterval, formatTick } from "../web/src/readouts.ts";
 import { axisTick, firstAt, IDENTITY, mOf, readingStep, type Ratio } from "../web/src/source.ts";
-import { of, tr, trMark, trN } from "../web/src/tr.ts";
+import { type Marked, of, tr, trMark, trN } from "../web/src/tr.ts";
 
 /** A channel as the details list it: its name, an analog one's unit, and how it was moved, and
  * where it holds the source's data, where it states them. Its header states both in its source's
@@ -25,7 +25,7 @@ export function channelFacts(c: Channel, tb: Ratio, m: Ratio): string {
 }
 
 /** A source's format by the names its captures go by; another keeps its own. */
-const FORMATS: Readonly<Record<string, string>> = {
+const FORMATS: Readonly<Record<string, Marked>> = {
   "saleae-binary-0": trMark("a Saleae export"),
   "saleae-binary-1": trMark("a Saleae export"),
   "sigrok-sr": trMark("a sigrok session"),

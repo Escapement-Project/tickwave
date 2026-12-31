@@ -12,7 +12,7 @@ import { icon } from "./icons.ts";
 import { NoteFigures, NOTE_FIGURES_CSS } from "./note-figures.ts";
 import { NoteRole, NOTE_ROLE_CSS } from "./note-role.ts";
 import type { WrittenNote } from "./writing.ts";
-import { of, tr, trIn, trMark, trParts } from "../tr.ts";
+import { of, tr, trIn, trKey, trParts } from "../tr.ts";
 
 /** What a note can name, and what it takes from it then. */
 export interface Named {
@@ -55,7 +55,7 @@ export interface NoteFormHost {
   drop(): void;
 }
 
-const MEASURES = [trMark("duration"), trMark("rate"), trMark("period")] as const;
+const MEASURES = [trKey("duration"), trKey("rate"), trKey("period")] as const;
 
 export const NOTE_FORM_CSS = `
 .card .who.of-form { gap: 8px; }

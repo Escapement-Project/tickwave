@@ -54,7 +54,8 @@ const wordsFor = (english: string): string | Forms | undefined => {
 };
 
 /** The words for a text whose English is only known as the page runs, such as one that `trMark` marked. */
-export function of(english: string): string {
+export function of(said: string | Marked): string {
+  const english = said as string;
   const words = wordsFor(english);
   return (typeof words === "object" ? words.other : words) ?? english;
 }
@@ -119,8 +120,16 @@ export function eitherSide<N extends string, F extends N>(parts: readonly ({ rea
   return sides;
 }
 
-/** Marks English that is said later, by `of`, as a table's: it is as it stands. */
-export const trMark = <S extends string>(english: Literal<S>): S => english;
+declare const MARKED: unique symbol;
+/** English that `of` has yet to say: no text for the page, so that one that nothing says doesn't build. */
+export interface Marked { readonly [MARKED]: true }
+
+/** Marks English that is said later, by `of`, as a table's. */
+export const trMark = <S extends string>(english: Literal<S>): Marked => english as unknown as Marked;
+/** The same for English that is a key too: it is as it stands. */
+export const trKey = <S extends string>(english: Literal<S>): S => english;
+/** What `trMark` marked, for what isn't said to the reader. */
+export const englishOf = (marked: Marked): string => marked as unknown as string;
 
 const SAID = ["title", "aria-label", "placeholder"] as const;
 

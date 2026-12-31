@@ -21,7 +21,7 @@ import { DEFAULT_PAD, INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, par
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { byId } from "../host.ts";
-import { Prober, ZOOM_IN, saidRead, type Probed } from "../prober.ts";
+import { LEVELS, Prober, ZOOM_IN, saidRead, type Probed } from "../prober.ts";
 import { formatInterval, measureReading, type SourceEdges } from "../readouts.ts";
 import { laidOut, NOTHING_DECODED, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
@@ -1438,7 +1438,7 @@ export class TickwaveInset extends TickwaveElement {
     if (r.kind === "text") {
       // The ask to zoom in says how, in one item after the figures, where the line has room.
       const lines = r.lines.filter((t) => t !== ZOOM_IN);
-      const items = [name, ...lines.map((t): Item => [[t === "high" || t === "low" ? "level" : "", saidRead(t)]])];
+      const items = [name, ...lines.map((t): Item => [[LEVELS.includes(t) ? "level" : "", saidRead(t)]])];
       if (lines.length < r.lines.length) items.push([["what", this.#pointerType === "touch" ? tr("pinch to measure") : tr("{command} + scroll to measure", { command: zoomKey() })]]);
       this.#read(items);
       return;

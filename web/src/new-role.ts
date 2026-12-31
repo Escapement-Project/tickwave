@@ -5,12 +5,12 @@ import { words } from "./note-id.ts";
 import { FURTHER } from "./one-row.ts";
 import { NEUTRAL, TOKEN_LINE } from "./render/overlay.ts";
 import type { Colour, Role } from "./roles.ts";
-import { trMark } from "./tr.ts";
+import { type Marked, trMark } from "./tr.ts";
 
 export interface NewLook {
   readonly colour: Colour;
   /** What its colour is called. */
-  readonly called: string;
+  readonly called: Marked;
   /** (dash, gap) pairs in line widths; null for a solid line. */
   readonly dash: readonly number[] | null;
 }
