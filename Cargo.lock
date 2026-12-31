@@ -1974,6 +1974,8 @@ dependencies = [
  "csv",
  "escapement-tickwave-files",
  "escapement-tickwave-format",
+ "escapement-tickwave-look",
+ "escapement-tickwave-view",
  "fastrand",
  "indicatif",
  "itoa",

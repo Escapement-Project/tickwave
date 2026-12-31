@@ -16,7 +16,7 @@ benchmarks, and any dependency that the arrows already lead to by another way.
 flowchart BT
     format["format<br/>the file, and its sidecar"]
     files["files<br/>a file written whole"]
-    import["import<br/>captures in, merge, shaping"] --> format
+    import["import<br/>captures in, merge, shaping"] --> look
     import --> files
     view["view<br/>what a window shows"] --> format
     decode["decode<br/>decoder contract and host"] --> view
@@ -36,7 +36,6 @@ flowchart BT
     cli --> render
     cli --> decoders
     cli --> viewing
-    cli --> look
     wasm["wasm"] --> view
     convertwasm["convert-wasm"] --> import
     convertwasm --> present
@@ -57,7 +56,8 @@ flowchart BT
   readouts, the time axis, and persistence views. It draws nothing.
 - **`look`** tells what a whole recording holds in a few statements, for a reader who hasn't seen it:
   what each channel does, which follows which, and what is unlike the rest. A rule that can't tell
-  says nothing.
+  says nothing. It also has the rule by which `import` makes a digital channel from an analog one, and
+  reads what a channel made by it would show.
 - **`decode`** is the contract a protocol decoder keeps, and the host that runs decoders. `decoders`
   has the reference ones. [`DECODING.md`](DECODING.md) explains both.
 - **`present`** decides what a view says of decoded items: labels, the rows and the text of its lists,

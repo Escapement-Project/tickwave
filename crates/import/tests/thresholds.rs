@@ -19,6 +19,9 @@ use escapement_tickwave_import::merge::trim::trim;
 use escapement_tickwave_import::merge::worked::{Change, worked};
 use escapement_tickwave_import::merge::{self, Input, InputSettings};
 use escapement_tickwave_import::recording::read;
+use escapement_tickwave_look::thresholds::Thresholds;
+use escapement_tickwave_look::{Crossings, Tails};
+use escapement_tickwave_view as view;
 
 struct Quiet;
 
@@ -253,6 +256,15 @@ fn its_level_is_what_a_loop_over_the_samples_gives() {
             d.gaps
         );
         assert_eq!(shaping.levels, of("V", &low.to_string(), &high.to_string()));
+
+        // The viewers count the edges before there is a channel of them.
+        let view = view::Recording::open(Arc::new(file), view::Cache::new(0)).unwrap();
+        let [low, high] = [low, high].map(f64::from);
+        let never = AtomicBool::new(false);
+        let (at, tails) = (Thresholds { low, high }, Tails::default());
+        let crossings = Crossings::new(&view, 0, at, &tails, &never).unwrap();
+        let counted = crossings.count(0..u64::MAX).unwrap();
+        assert_eq!(counted, edges.len() as u64, "{case}: {breaks:?}");
         // What the cases cover.
         seen[0] += u32::from(!edges.is_empty());
         seen[1] += u32::from(d.gaps.iter().any(|g| g.from == 0));

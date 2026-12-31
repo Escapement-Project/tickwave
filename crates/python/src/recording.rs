@@ -4,7 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use escapement_tickwave_import::thresholds::Thresholds;
+use escapement_tickwave_look::thresholds::Thresholds;
 use escapement_tickwave_look::{Lengths, pieces};
 use escapement_tickwave_view::cursor::{AnalogCursor, DigitalCursor};
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Error, Recording as View, time};
