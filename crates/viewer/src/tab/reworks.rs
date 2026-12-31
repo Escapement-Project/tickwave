@@ -80,15 +80,16 @@ impl Tab {
     }
 
     /// Says why the shown capture wasn't made anew, with `change` where only that differs: in the sheet
-    /// of the channel that was to be added, while that is open.
+    /// or the form of the channel that was to be added, while that is open.
     pub fn not_remade(&mut self, change: Option<&Change>, why: String) {
-        let out = change.map_or(&[][..], |change| &change.remove);
+        let out = change.filter(|change| change.add.is_empty());
+        let out = out.map_or(&[][..], |change| &change.remove);
         if !out.is_empty() {
             self.error = Some(format!("{} can't be taken out: {why}", out.join(" and ")));
             return;
         }
-        let sheet = self.capture.as_mut().map(|c| &mut c.works.sheet);
-        if !sheet.is_some_and(|sheet| sheet.failed(&why)) {
+        let works = self.capture.as_mut().map(|c| &mut c.works);
+        if !works.is_some_and(|works| works.failed(&why)) {
             self.error = Some(why);
         }
     }

@@ -29,8 +29,14 @@ impl Shaping {
     }
 
     /// The name of each channel, as it is to be.
-    pub fn called(&self) -> Vec<&str> {
-        self.rows.iter().map(Row::called).collect()
+    pub fn called(&self) -> Vec<String> {
+        self.rows.iter().map(|r| r.called().to_owned()).collect()
+    }
+
+    /// The unit that `channel` is to have.
+    pub fn unit_of(&self, channel: usize) -> Option<&str> {
+        let row = self.rows.iter().find(|r| r.channel == channel)?;
+        Some(row.unit.trim())
     }
 
     /// The channel of the row `source`.
@@ -54,7 +60,7 @@ impl Shaping {
     /// The channels and the settings that convert only `asked` and what it takes, each by its row's
     /// `source`, or why it can't be worked out.
     pub fn alone(&self, asked: &Derive) -> Result<(Vec<(String, String)>, Settings), String> {
-        self.adding(asked.clone())?;
+        self.adding(asked.clone(), None)?;
         let of = |source: &String| self.rows.iter().find(|r| r.source == *source);
         let takes: Vec<&Row> = asked.operands().iter().filter_map(of).collect();
         let readings: Vec<&Derive> = takes.iter().filter_map(|r| r.derived.as_ref()).collect();
@@ -81,9 +87,25 @@ impl Shaping {
         Ok((stored.iter().map(called).collect(), settings))
     }
 
-    /// Asks for the capture with the channel `asked` too, or says why that can't be worked out.
-    pub fn add(&mut self, asked: Derive) -> Result<(), String> {
-        self.asked = Some(Asked::Add(self.adding(asked)?));
+    /// Asks for the capture with the channel `asked` too, in place of the one whose row is `instead`
+    /// where there is one, or says why that can't be worked out.
+    pub fn add(&mut self, asked: Derive, instead: Option<&str>) -> Result<(), String> {
+        self.asked = Some(Asked::Add(self.adding(asked, instead)?));
         Ok(())
+    }
+
+    /// The row `source` is called `name` from here.
+    pub fn call(&mut self, source: &str, name: &str) {
+        if let Some(row) = self.rows.iter_mut().find(|r| r.source == source) {
+            row.name = if name == source { "" } else { name }.to_owned();
+        }
+    }
+
+    /// Has each digital channel made from an analog one lie where that one does.
+    pub(super) fn lead(&mut self) {
+        let made = |r: &&Row| r.derived.is_some() && !r.analog;
+        let led = (self.rows.iter().filter(made)).map(|r| (r.channel, self.first_from(r).channel));
+        let led: Vec<_> = led.collect();
+        self.shape.set_follows(led);
     }
 }

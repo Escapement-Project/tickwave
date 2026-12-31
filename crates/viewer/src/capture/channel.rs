@@ -78,10 +78,15 @@ impl Capture {
             is.lengths = Some(self.lengths.shows(channel));
             is.every = lays.offers(&edge).then(|| lays.every(&edge));
         }
+        let can = self.works.off.map_or(Ok(()), Err);
+        is.digital = (is.channels.iter().all(|(c, _)| self.is_analog(*c))).then_some(can);
+        if self.stage.merging().is_none() {
+            is.levels = self.levels_say(channel).map(|says| (says.into(), can));
+        }
         // One of a capture being set up goes by Remove, and one that shares its row can't alone.
-        let derived = matches!(info.kind, ChannelKind::Derived { .. });
-        if derived && self.stage.shaping().is_none() && is.channels.len() == 1 {
-            is.out = Some(self.works.off.map_or(Ok(()), Err));
+        let made = matches!(info.kind, ChannelKind::Derived { .. }) || is.levels.is_some();
+        if made && self.stage.shaping().is_none() && is.channels.len() == 1 {
+            is.out = Some(can);
         }
         Some(Row { is, edge })
     }
@@ -100,6 +105,8 @@ impl Capture {
             RowWay::Share(share) => self.share(ctx, share),
             RowWay::Place(placing) => self.place_rows(placing),
             RowWay::Hide => channels.iter().for_each(|&c| self.rows.set(c, false)),
+            RowWay::Digital(of) => self.digital_from(ctx, of),
+            RowWay::Levels => channels.iter().for_each(|&c| self.change_levels(ctx, c)),
             RowWay::TakeOut => {
                 let names = channels.iter().map(|&c| self.channels[c].name.clone());
                 let change = Change {

@@ -27,6 +27,8 @@ const OWN: Rangef = Rangef {
 };
 const NAME: f32 = 76.0;
 const UNIT: f32 = 52.0;
+/// The least room for the name it gets.
+const LEAST: f32 = 40.0;
 
 /// The field for the name `channel` gets.
 fn name_field(channel: usize) -> Id {
@@ -246,22 +248,26 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place) -> Did {
         false => &row.source,
     };
     let edit = field(&mut row.name, hint).id(name_field(row.channel));
-    let name = ui.put(part(left + place.own + AFTER, NAME), edit);
+    // Flags at the row's scale take of the room: the name's field gives way, and the unit goes.
+    let at = left + place.own + AFTER;
+    let name = part(at, NAME.min((room.right() - at).max(LEAST)));
+    let unit = part(room.right() - UNIT, UNIT);
+    let fits = unit.left() >= name.right();
+    let name = ui.put(name, edit);
     named(ui, &name, &format!("Name for {}", row.source));
     // Naming a channel takes it.
     row.take |= name.changed() && !row.name.trim().is_empty();
     did.own = Some(own.clone());
     let mut all = vec![tick, own, name.clone()];
     let mut fields = vec![name];
-    if row.derived.is_some() {
-        let right = part(room.right() - UNIT, UNIT);
+    if fits && row.derived.is_some() {
         let font = egui::TextStyle::Body.resolve(ui.style());
-        let at = right.right_center();
+        let at = unit.right_center();
         ui.painter()
             .text(at, Align2::RIGHT_CENTER, &row.unit, font, p.ink);
-    } else if row.analog {
+    } else if fits && row.analog {
         let edit = field(&mut row.unit, "unit");
-        let unit = ui.put(part(room.right() - UNIT, UNIT), edit);
+        let unit = ui.put(unit, edit);
         named(ui, &unit, &format!("Unit for {}", row.source));
         all.push(unit.clone());
         fields.push(unit);

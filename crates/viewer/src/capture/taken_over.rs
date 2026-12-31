@@ -60,6 +60,7 @@ impl Capture {
             self.navigating.navigation.select_id(&note);
         }
         self.carry_note(ctx, shown);
+        self.works.form = shown.works.form.take().and_then(|form| form.carried(now));
     }
 
     /// Goes on with the decoders' sheet that is open in `shown`, where the decoders are the same.

@@ -16,7 +16,7 @@ use crate::look;
 pub(super) const TALL: f32 = 28.0;
 /// Over the words beside it, so that the first line is level with its own.
 const BESIDE: f32 = 6.0;
-const WORKED_OUT: &str = "A current, a power or a difference";
+const WORKED_OUT: &str = "A current, a power, a difference or a digital channel";
 const JOINS: &str = "On one time axis. You can drop it on the recording too";
 const JOINS_EXPORT: &str = "Its folder, on one time axis. You can drop it on the recording too";
 
@@ -115,7 +115,7 @@ impl Capture {
     /// The window's own ways to a row, as it stands.
     fn own_ways(&self) -> Vec<(Way, Entry<'static>)> {
         let mut ways = Vec::new();
-        if self.choices().iter().any(|c| !c.added) {
+        if !self.analogs().is_empty() {
             let words = "A channel worked out from others…";
             let entry = Entry::new(Mark::Worked, words).says(Some(WORKED_OUT));
             ways.push((Way::WorkedOut, entry.off(self.works.off)));
