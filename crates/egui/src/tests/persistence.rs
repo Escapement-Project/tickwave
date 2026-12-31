@@ -487,7 +487,7 @@ fn the_keys_digits_are_all_as_wide() {
 fn the_keys_counts_take_the_figures_font() {
     let mut p = super::palette();
     p.figures = egui::FontId::proportional(13.0);
-    let job = crate::graph::key_job("share of 1,234 so far, of 4, 5", &p);
+    let job = p.counted("share of 1,234 so far, of 4, 5", p.ink_2);
     let runs: Vec<(&str, bool)> = (job.sections.iter())
         .map(|s| {
             (

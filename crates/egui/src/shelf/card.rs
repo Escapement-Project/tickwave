@@ -421,7 +421,7 @@ impl One<'_> {
             let (_, at) = ui.allocate_space(vec2(icons::ROOM, crate::modal::button_height(ui)));
             icons::draw(ui.painter(), Mark::Up, at.center(), p.ink_2);
             let room = ui.available_width();
-            let (up, _) = self.sheet.pressed_words(ui, says, room);
+            let (up, _) = self.sheet.pressed_words(ui, (says, &p.figures), room);
             if up.on_hover_text(format!("Part of {says}")).clicked() {
                 did.acts.push(Act::Link(kept.at.0, *id));
             }
@@ -450,7 +450,7 @@ impl One<'_> {
                 let (_, at) = ui.allocate_space(vec2(icons::ROOM, tall));
                 icons::draw(ui.painter(), Mark::Note, at.center(), p.ink_2);
                 let room = ui.available_width();
-                let (r, short) = self.sheet.pressed_words(ui, words, room);
+                let (r, short) = self.sheet.pressed_words(ui, (words, &p.labels), room);
                 if let Some(reads) = reads {
                     let font = p.figures.clone();
                     let says = (ui.painter()).layout_no_wrap(reads.to_owned(), font, p.ink);

@@ -112,7 +112,8 @@ fn a_recording_with_nothing_in_it_yet_takes_no_time() {
     }
     viewer(&h).update(live.write(4000));
     let t = Instant::now();
-    while drawn(&h).window.end < 3 * SECOND {
+    // With nothing in it, all of it has no end.
+    while drawn(&h).window.end == i64::MAX {
         assert!(
             t.elapsed() < Duration::from_secs(10),
             "{:?}",

@@ -14,6 +14,8 @@
 
 ### The native viewer
 
+- **Names, notes and lists are in the text font,** as on the page. Times, levels, counts and addresses keep
+  the font whose digits are all as wide.
 - A click or a zoom in the first moment of a recording lands where you made it.
 - A double click on an example or a recent recording opens it, and doesn't leave a cursor on it.
 - Close the window right after you remove or move a note, and it asks before the change is lost.
@@ -42,7 +44,8 @@
 ### The Rust crates
 
 - **`egui`.** A note can begin with no place, so `Written::start` and `WrittenNote::annotation` are options.
-  `FormAsk` has `Unplace`, which asks you to take your cursors away.
+  `FormAsk` has `Unplace`, which asks you to take your cursors away. `Palette::from(&Face)` gives the face's
+  text font for `labels`, so your rows' names take another width, and a line of notes is 18 px high.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them.
