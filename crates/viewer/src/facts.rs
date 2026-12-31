@@ -12,6 +12,7 @@ use escapement_tickwave_egui::view::readouts::{
 };
 use escapement_tickwave_egui::view::{ChannelKind, Recording};
 use escapement_tickwave_words::{tr, tr_mark, tr_n};
+use serde::{Deserialize, Serialize};
 
 /// A recording as the details read it: what the web's `RecordingInfo` holds that `recordingFacts`
 /// reads.
@@ -276,18 +277,31 @@ pub fn rows(d: &Described) -> Vec<(Name, String)> {
     rows
 }
 
-/// How long `r` is and how many channels it has, as the Open page's lists of recordings say it.
-pub fn line(r: &Recording) -> String {
-    let sources = r.sources().iter().map(|s| (s.stretch, s.timebase));
-    let long = format_brief(r.length(), r.timebase(), finest(r.timebase(), sources));
-    let n = r.channels().len();
-    tr_n!(
-        n,
-        "{length}, {n} channel",
-        "{length}, {n} channels",
-        length = long,
-        n
-    )
+/// How long a recording is and how many channels it has, as the lists of recordings say it.
+#[derive(Serialize, Deserialize)]
+pub struct Brief {
+    length: String,
+    channels: usize,
+}
+
+impl Brief {
+    pub fn of(r: &Recording) -> Self {
+        let sources = r.sources().iter().map(|s| (s.stretch, s.timebase));
+        Self {
+            length: format_brief(r.length(), r.timebase(), finest(r.timebase(), sources)),
+            channels: r.channels().len(),
+        }
+    }
+
+    pub fn says(&self) -> String {
+        tr_n!(
+            self.channels,
+            "{length}, {n} channel",
+            "{length}, {n} channels",
+            length = self.length,
+            n = self.channels
+        )
+    }
 }
 
 /// `r` as the details read it, `name` its file's or address's and `bytes` its size where known.
