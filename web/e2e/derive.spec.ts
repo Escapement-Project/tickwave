@@ -417,6 +417,8 @@ test("a channel isn't added while a note is half written, on a capture or on a r
     if (saved) {
       await Promise.all([page.waitForEvent("download"), page.locator("#save").click()]);
       await expect(view).not.toHaveAttribute("shaping");
+      // Until the recording saved is shown, there is nothing for Enter to put a cursor on.
+      await view.evaluate((v) => (v as unknown as { settled(): Promise<void> }).settled());
     }
     await view.locator(".plot").focus();
     await page.keyboard.press("Enter");
