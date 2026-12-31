@@ -62,7 +62,7 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <li><a href="viewer.html">Viewer</a></li>
 <li><a href="decoders.html">Decoders</a></li>
 <li><a href="native-viewer.html">Native viewer</a></li>
-<li><a href="converter.html" aria-current="page">Converter</a><ul class="toc"><li><a href="#naming-your-channels">Naming your channels</a></li><li><a href="#what-was-left-out">What was left out</a></li><li><a href="#from-a-logic-2-export">From a Logic 2 export</a><ul><li><a href="#the-sample-rate">The sample rate</a></li></ul></li><li><a href="#from-a-vcd-file">From a VCD file</a></li><li><a href="#from-a-csv-file">From a CSV file</a></li><li><a href="#a-current-a-power-or-a-difference">A current, a power or a difference</a></li><li><a href="#keeping-only-a-part">Keeping only a part</a><ul><li><a href="#moving-a-channel">Moving a channel</a></li></ul></li><li><a href="#converting-in-a-browser">Converting in a browser</a><ul><li><a href="#working-out-a-current-in-the-view">Working out a current in the view</a></li><li><a href="#moving-and-trimming-in-the-view">Moving and trimming in the view</a></li><li><a href="#setting-it-up-like-the-last-one">Setting it up like the last one</a></li><li><a href="#notes-and-decoders-on-a-capture">Notes and decoders on a capture</a></li><li><a href="#adding-another-capture">Adding another capture</a></li><li><a href="#large-captures">Large captures</a></li></ul></li><li><a href="#merging-recordings">Merging recordings</a><ul><li><a href="#lining-them-up">Lining them up</a></li><li><a href="#if-the-clocks-drift-apart">If the clocks drift apart</a></li><li><a href="#laying-runs-over-each-other">Laying runs over each other</a></li><li><a href="#what-comes-along">What comes along</a></li><li><a href="#cutting-and-moving-in-a-merge">Cutting and moving in a merge</a></li></ul></li><li><a href="#opening-a-recording">Opening a recording</a></li><li><a href="#reading-what-a-viewer-shows">Reading what a viewer shows</a><ul><li><a href="#if-an-agent-cant-look">If an agent can't look</a></li></ul></li><li><a href="#looking-at-a-capture-you-dont-know">Looking at a capture you don't know</a><ul><li><a href="#against-one-that-works">Against one that works</a></li></ul></li><li><a href="#listing-edges">Listing edges</a></li><li><a href="#measuring-times">Measuring times</a></li><li><a href="#letting-an-agent-write-notes">Letting an agent write notes</a></li><li><a href="#teaching-an-agent-to-use-tickwave">Teaching an agent to use tickwave</a></li><li><a href="#describing-a-recording">Describing a recording</a></li><li><a href="#checking-a-recording-against-its-capture">Checking a recording against its capture</a></li><li><a href="#decoding-a-recording">Decoding a recording</a><ul><li><a href="#keeping-the-settings-in-a-file">Keeping the settings in a file</a></li><li><a href="#writing-the-decode-into-the-recording">Writing the decode into the recording</a></li></ul></li><li><a href="#checking-a-sidecar">Checking a sidecar</a><ul><li><a href="#checking-what-a-sidecar-decodes">Checking what a sidecar decodes</a></li><li><a href="#checking-a-persistence-view">Checking a persistence view</a></li></ul></li><li><a href="#bundling-a-sidecar-into-its-recording">Bundling a sidecar into its recording</a></li><li><a href="#cutting-a-part-out-of-a-recording">Cutting a part out of a recording</a></li><li><a href="#publishing-a-recording">Publishing a recording</a></li><li><a href="#exporting-a-recording">Exporting a recording</a><ul><li><a href="#what-changes-in-a-vcd">What changes in a VCD</a></li><li><a href="#what-changes-in-a-sigrok-session">What changes in a sigrok session</a></li></ul></li><li><a href="#repairing-a-recording">Repairing a recording</a></li><li><a href="#re-cutting-a-recording">Re-cutting a recording</a></li><li><a href="#in-a-script">In a script</a></li><li><a href="#when-a-command-fails">When a command fails</a></li><li><a href="#getting-it">Getting it</a></li><li><a href="#how-it-works-inside">How it works inside</a><ul><li><a href="#times">Times</a></li><li><a href="#analog-channels">Analog channels</a></li><li><a href="#a-merges-ticks">A merge's ticks</a></li><li><a href="#blocks">Blocks</a></li></ul></li><li><a href="#where-next">Where next</a></li></ul></li>
+<li><a href="converter.html" aria-current="page">Converter</a><ul class="toc"><li><a href="#naming-your-channels">Naming your channels</a></li><li><a href="#what-was-left-out">What was left out</a></li><li><a href="#from-a-logic-2-export">From a Logic 2 export</a><ul><li><a href="#the-sample-rate">The sample rate</a></li></ul></li><li><a href="#from-a-vcd-file">From a VCD file</a></li><li><a href="#from-a-csv-file">From a CSV file</a></li><li><a href="#a-current-a-power-or-a-difference">A current, a power or a difference</a></li><li><a href="#a-digital-channel-from-an-analog-one">A digital channel from an analog one</a></li><li><a href="#keeping-only-a-part">Keeping only a part</a><ul><li><a href="#moving-a-channel">Moving a channel</a></li></ul></li><li><a href="#converting-in-a-browser">Converting in a browser</a><ul><li><a href="#working-out-a-current-in-the-view">Working out a current in the view</a></li><li><a href="#moving-and-trimming-in-the-view">Moving and trimming in the view</a></li><li><a href="#setting-it-up-like-the-last-one">Setting it up like the last one</a></li><li><a href="#notes-and-decoders-on-a-capture">Notes and decoders on a capture</a></li><li><a href="#adding-another-capture">Adding another capture</a></li><li><a href="#large-captures">Large captures</a></li></ul></li><li><a href="#merging-recordings">Merging recordings</a><ul><li><a href="#lining-them-up">Lining them up</a></li><li><a href="#if-the-clocks-drift-apart">If the clocks drift apart</a></li><li><a href="#laying-runs-over-each-other">Laying runs over each other</a></li><li><a href="#what-comes-along">What comes along</a></li><li><a href="#cutting-and-moving-in-a-merge">Cutting and moving in a merge</a></li></ul></li><li><a href="#opening-a-recording">Opening a recording</a></li><li><a href="#reading-what-a-viewer-shows">Reading what a viewer shows</a><ul><li><a href="#if-an-agent-cant-look">If an agent can't look</a></li></ul></li><li><a href="#looking-at-a-capture-you-dont-know">Looking at a capture you don't know</a><ul><li><a href="#against-one-that-works">Against one that works</a></li></ul></li><li><a href="#listing-edges">Listing edges</a></li><li><a href="#measuring-times">Measuring times</a></li><li><a href="#letting-an-agent-write-notes">Letting an agent write notes</a></li><li><a href="#teaching-an-agent-to-use-tickwave">Teaching an agent to use tickwave</a></li><li><a href="#describing-a-recording">Describing a recording</a></li><li><a href="#checking-a-recording-against-its-capture">Checking a recording against its capture</a></li><li><a href="#decoding-a-recording">Decoding a recording</a><ul><li><a href="#keeping-the-settings-in-a-file">Keeping the settings in a file</a></li><li><a href="#writing-the-decode-into-the-recording">Writing the decode into the recording</a></li></ul></li><li><a href="#checking-a-sidecar">Checking a sidecar</a><ul><li><a href="#checking-what-a-sidecar-decodes">Checking what a sidecar decodes</a></li><li><a href="#checking-a-persistence-view">Checking a persistence view</a></li></ul></li><li><a href="#bundling-a-sidecar-into-its-recording">Bundling a sidecar into its recording</a></li><li><a href="#cutting-a-part-out-of-a-recording">Cutting a part out of a recording</a></li><li><a href="#publishing-a-recording">Publishing a recording</a></li><li><a href="#exporting-a-recording">Exporting a recording</a><ul><li><a href="#what-changes-in-a-vcd">What changes in a VCD</a></li><li><a href="#what-changes-in-a-sigrok-session">What changes in a sigrok session</a></li></ul></li><li><a href="#repairing-a-recording">Repairing a recording</a></li><li><a href="#re-cutting-a-recording">Re-cutting a recording</a></li><li><a href="#in-a-script">In a script</a></li><li><a href="#when-a-command-fails">When a command fails</a></li><li><a href="#getting-it">Getting it</a></li><li><a href="#how-it-works-inside">How it works inside</a><ul><li><a href="#times">Times</a></li><li><a href="#analog-channels">Analog channels</a></li><li><a href="#a-merges-ticks">A merge's ticks</a></li><li><a href="#blocks">Blocks</a></li></ul></li><li><a href="#where-next">Where next</a></li></ul></li>
 <li><a href="render.html">Render</a></li>
 <li><a href="python.html">Python</a></li>
 <li><a href="worked-example.html">Worked example</a></li>
@@ -237,7 +237,9 @@ export from a Logic MSO says its rate, so it needs no <code><span class="word">-
     <span style="color:var(--code-string)">--channel</span> <span style="color:var(--code-string)">"top.dut.data[7]=D7"</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">dump.tickwave</span>
 </code></pre>
 <p>Only the digital signals go in, and a bus goes in as a channel for each of its bits. A recording
-holds at most 4,096 channels, so from a large dump you name the ones you want.</p>
+holds at most 4,096 channels, so from a large dump you name the ones you want. A signal you don't
+rename keeps its whole path in the recording, and the viewer <a href="viewer.html#whats-on-the-screen">leaves out the scopes that all of them
+share</a>.</p>
 <p>Where a signal is neither 0 nor 1, such as the <code><span class="word">x</span></code> a simulator starts with or a <code><span class="word">z</span></code>, its level is
 unknown, and its row has a gap there. VHDL's weak <code><span class="word">L</span></code> and <code><span class="word">H</span></code> count as 0 and 1.</p>
 <p>If your simulator writes FST files, turn one into a VCD first with GTKWave's <code><span class="word">fst2vcd</span></code>.</p>
@@ -296,6 +298,21 @@ other, and that includes the charge or the energy over a stretch.</p>
 <p>The volts stay in the recording as they were captured, with the rule beside them, so anybody can
 check your sum. tickwave 0.3 or older opens the recording too, but it can't show a sensor's channel,
 or a power worked out from one.</p>
+<h2 id="a-digital-channel-from-an-analog-one" tabindex="-1">A digital channel from an analog one<a class="anchor" href="#a-digital-channel-from-an-analog-one" aria-label="Link to this section">#</a></h2>
+<p>Edges are what you list, time and decode, and an analog channel has none. If you recorded a UART line
+with one, say at which levels the line turns high and low, and you get it as a digital channel too:</p>
+<pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">convert</span> <span style="color:var(--code-string)">saleae</span> <span style="color:var(--code-string)">uart/</span> <span style="color:var(--code-string)">--channel</span> <span style="color:var(--code-string)">analog_0=V</span> <span style="color:var(--code-string)">--digital</span> <span style="color:var(--code-string)">RX=V:0.8V..2V</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">uart.tickwave</span>
+</code></pre>
+<p>RX goes high at the first sample of 2 V or more, and low at the first of 0.8 V or less. In between it
+stays as it was, so noise on a slow edge doesn't turn it back and forth. If the line has no noise to
+speak of, one level will do: <code><span class="word">--digital</span> <span class="word">RX=V:1.5V</span></code>.</p>
+<p>An edge is only as exact as the analog samples are close: it stands at the sample that reached the
+level, up to a sample after the line did. Until a sample reaches either level, RX could be high or low,
+so it can have a gap at the start, and after a pause in the capture.</p>
+<p>It works on a channel from <code><span class="word">--sensor</span></code>, <code><span class="word">--power</span></code> or <code><span class="word">--difference</span></code> too. For a differential line, that's
+<code><span class="word">--difference</span> <span class="word">D=VP,VN</span> <span class="word">--digital</span> <span class="word">RX=D:-0.2V..0.2V</span></code>.</p>
+<p>To find the levels by eye, set them <a href="viewer.html#a-digital-channel-from-an-analog-one">on the trace itself</a>
+in the viewer, where you see the edges they give.</p>
 <h2 id="keeping-only-a-part" tabindex="-1">Keeping only a part<a class="anchor" href="#keeping-only-a-part" aria-label="Link to this section">#</a></h2>
 <p><code><span class="word">--keep</span></code> keeps a stretch of the capture and drops the rest:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">convert</span> <span style="color:var(--code-string)">sigrok</span> <span style="color:var(--code-string)">boot.sr</span> <span style="color:var(--code-string)">--keep</span> <span style="color:var(--code-string)">1.9s..2.1s</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">part.tickwave</span>
@@ -346,6 +363,8 @@ largest value, so a wrong gain shows before you go on.</li>
 <li>Give it a name, and press Add the row.</li>
 </ol>
 <p>It takes a row like any other. To change it, press Remove at its name and work it out again.</p>
+<p>The fourth one there, Digital, asks for its levels
+<a href="viewer.html#a-digital-channel-from-an-analog-one">on the trace itself</a>.</p>
 <p>A recording you've already saved can have one too, if there's a voltage or a current in it. It's the
 same form, under the same + Row. Your window, cursors, notes and decoders stay as they are, and Save
 gives you the recording with the new channel and all of that in it. The channels you captured aren't
@@ -366,7 +385,7 @@ that.</li>
 whichever way it sets off.</li>
 <li><strong>Trim the capture</strong> by dragging the thick bar at either end of the strip. It catches on edges, and
 Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
-takes back the last trim.</li>
+takes back the last trim, and <a href="viewer.html#undo-and-redo">Ctrl+Z</a> the changes before it too.</li>
 <li><strong>Trim to A and B</strong> by putting <a href="viewer.html#between-two-points">the two cursors</a> around what you want
 to keep, then pressing the scissors between their flags. Press them again to put back what was
 there.</li>
@@ -383,10 +402,10 @@ calls them, such as <code><span class="word">digital_3</span></code>. Channels t
 the rows says how many. Tick any that you'd like to keep after all.</p>
 <h3 id="notes-and-decoders-on-a-capture" tabindex="-1">Notes and decoders on a capture<a class="anchor" href="#notes-and-decoders-on-a-capture" aria-label="Link to this section">#</a></h3>
 <p>You can add decoders and <a href="viewer.html#editing-annotations">notes</a> before you save, and they go into
-the file. If you move a channel, the decoders read it where you put it, and a note that's only on
-that channel moves too. Some can't come along: a note on a channel you left out, one outside the
-recording, and a name you gave to a decoded item. The page says how many it left out. Give decoded
-items their names once you've saved.</p>
+the file. If you move a channel, the decoders read it where you put it, and a note on that channel
+moves too. A note on several channels moves once they've all moved by the same time. Some can't come
+along: a note on a channel you left out, one outside the recording, and a name you gave to a decoded
+item. The page says how many it left out. Give decoded items their names once you've saved.</p>
 <h3 id="adding-another-capture" tabindex="-1">Adding another capture<a class="anchor" href="#adding-another-capture" aria-label="Link to this section">#</a></h3>
 <p>Press the capture's name and choose Add a recording to this one…, or drop the file on the view. A
 folder has an entry of its own, Add a Logic 2 export to this one…. Both are then on the same time
@@ -400,11 +419,11 @@ capture out again.</p>
 the first event and press Hold it here in the capture's line. Then find an event as far from there as
 you can, and drag the line again. This time the capture stretches from the place you held, and the line
 says how far its clock is off, such as 38.0 ppm slow. Press that to let go.</p>
-<p>Save then <a href="#merging-recordings">merges</a> them. The notes, decoders, overlays and persistence views on the
-recording you started from go along, even those you haven't saved, and the notes lie where you lined it
-up. You don't see them while you line things up, but they're back once you've saved. From a recording
-that you add, only the notes a program wrote come along, so start from the one with your notes on it. If
-you want a new decoder on the result, save first.</p>
+<p>Save then <a href="#merging-recordings">merges</a> them. <a href="#what-comes-along">The same things come along</a> as with
+the command, even notes you haven't saved. You see the notes of every recording while you line things
+up, and each moves with its recording. The decoders, overlays and persistence views show once you've
+saved. The line under the rows says how many there are. If you want a new decoder on the result, save
+first.</p>
 <h3 id="large-captures" tabindex="-1">Large captures<a class="anchor" href="#large-captures" aria-label="Link to this section">#</a></h3>
 <p>A Logic 2 export can be larger than your browser's memory, because the page reads it a piece at a
 time. A <code><span class="word">.sr</span></code>, VCD or CSV file has to fit. The page only uses one of your processor's cores, so for
@@ -478,14 +497,20 @@ name in one row, and on one scale if they're in the same unit:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">merge</span> <span style="color:var(--code-string)">run1.tickwave</span> <span style="color:var(--code-string)">run2.tickwave</span> <span style="color:var(--code-string)">run3.tickwave</span> <span style="color:var(--code-escape)">\</span>
     <span style="color:var(--code-string)">--anchor</span> <span style="color:var(--code-string)">@trigger</span> <span style="color:var(--code-string)">--overlay</span> <span style="color:var(--code-string)">-o</span> <span style="color:var(--code-string)">runs.tickwave</span>
 </code></pre>
-<p>The overlays are in a sidecar beside the result, <code><span class="word">runs.annotations.toml</span></code>. A sidecar is a text file
-that goes with a recording, with its notes and its decoders. If there's one by that name already,
-<code><span class="word">merge</span></code> stops, so move it first.</p>
+<p>The overlays are in a sidecar beside the result, <code><span class="word">runs.annotations.toml</span></code>, with whatever else comes
+along. A sidecar is a text file that goes with a recording, with its notes and its decoders. If
+there's one by that name already, <code><span class="word">merge</span></code> stops, so move it first.</p>
 <h3 id="what-comes-along" tabindex="-1">What comes along<a class="anchor" href="#what-comes-along" aria-label="Link to this section">#</a></h3>
-<p>The notes a program wrote come along, and stay on their edges. Notes written by hand don't, because
-their times are the old recording's, and <code><span class="word">merge</span></code> says how many it left out. The decoders, overlays
-and persistence views in an old recording's sidecar stay behind too, so add those again.</p>
-<p>A channel that's worked out from others, such as a power, comes along if the ones it's from do.</p>
+<p>The notes on each recording come along and stay on their edges, whether you or a program wrote them.
+So do its decoders, overlays and persistence views. What was on a channel you leave out stays
+behind, and <code><span class="word">merge</span></code> says how much that was and why.</p>
+<p>If two recordings have a note with the same id, the later one's gets its file's name in front, so
+<code><span class="word">boot</span></code> from <code><span class="word">run2.tickwave</span></code> becomes <code><span class="word">run2-boot</span></code>. Decoders and persistence views do the same, and
+whatever refers to them follows. <code><span class="word">merge</span></code> names each one it renamed.</p>
+<p>How a recording opens, such as its order of rows and the part it starts on, isn't carried, since the
+result is a new recording.</p>
+<p>A channel that's worked out from others, such as a power, comes along if the ones it's from do. One you
+made with <code><span class="word">--digital</span></code> comes along without them, because its edges are in the recording.</p>
 <p>If <code><span class="word">merge</span></code> says that a sidecar &quot;was made for&quot; another recording, you've probably converted the
 capture again with other settings. Its times may not fit any more. If they still do, change its
 <code><span class="word">recording_id</span></code> to the second id in that line.</p>
@@ -997,9 +1022,10 @@ prints one, if you want to read it first.</p>
 stays the same as long as the channels and their names do, however the file is packed. It's what a
 sidecar's <code><span class="word">recording_id</span></code> has to be.</li>
 <li><strong>Each source</strong> is an instrument, with the files it came from.</li>
-<li><strong>Each channel</strong> has its edges or samples, and at the end what the capture called it. If the
-instrument lost data, the line says so, as in &quot;but for 1 gap of 0.250 s: 100..350&quot;. Up to three
-gaps have their places there, in ticks. <code><span class="word">--json</span></code> has them all.</li>
+<li><strong>Each channel</strong> has its edges or samples, and at the end what the capture called it. One made with
+<code><span class="word">--digital</span></code> says which channel it's from, and at which levels it turns. If the instrument lost data,
+the line says so, as in &quot;but for 1 gap of 0.250 s: 100..350&quot;. Up to three gaps have their places
+there, in ticks. <code><span class="word">--json</span></code> has them all.</li>
 <li><strong>The rest</strong> is how the file is laid out, which only matters if you're <a href="#re-cutting-a-recording">making it
 smaller</a>.</li>
 </ul>
@@ -1015,6 +1041,7 @@ made of it:</p>
 <p>If you cut the recording or moved a channel, it compares the part that's there. For a merged one,
 give <code><span class="word">--against</span></code> once for each recording in it, in the same order as you merged them. Each can be
 the recording or its capture.</p>
+<p>A channel you made with <code><span class="word">--digital</span></code> isn't in the capture, so it can't be compared, and a line says so.</p>
 <p>If you haven't got the capture, leave <code><span class="word">--against</span></code> out. That checks that the file is whole and hasn't
 been damaged.</p>
 <h2 id="decoding-a-recording" tabindex="-1">Decoding a recording<a class="anchor" href="#decoding-a-recording" aria-label="Link to this section">#</a></h2>

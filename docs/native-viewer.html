@@ -328,11 +328,14 @@ it found.</p>
 <p>To see several analog channels against each other, <a href="viewer.html#channels-in-one-row">put them in one row</a>:
 take a row by its grip and let it go over the middle of another, which has a dashed line round it while
 you're there. Each has its name on a line of its own, with a × after it that gives the channel its row back.
-A channel's name and its menu have both as well. If it wasn't what you wanted, press Undo over the foot in
-the next few seconds. In a merge, or a capture you haven't saved yet, save it first.</p>
+A channel's name and its menu have both as well. If it wasn't what you wanted, press Undo over the foot, or
+Ctrl+Z. In a merge, or a capture you haven't saved yet, save it first.</p>
 <p>The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.</p>
+<p><a href="viewer.html#undo-and-redo">Undo and redo</a> are as on the page, with the same keys, and each tab has its own.
+On a recording that's still being written, you can take back what you did to it too. Once it's finished,
+the notes and decoders you added stay, and Undo goes on with your rows and persistence views.</p>
 <p>What the app has to say stands in a box beside the name, over the plot: what's still loading, what went
 wrong, where a copy went. If there's something you can do about it, the button for that is in the box.
 The × puts the box away.</p>
@@ -367,7 +370,7 @@ F1, and the app lists every key it has.</p>
 </tr>
 <tr>
 <td>a channel, on its row or its name</td>
-<td>Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, Put it in one row with the one over or under it and Give … a row of its own, and for a digital one A row of how long each pulse lasts and Lay every … over the others. One that was worked out from others has Take it out. Its name opens the same entries. A capture you haven't saved yet has more, such as Rename…</td>
+<td>Move up, Move down, Keep it at the top and Hide it, for an analog one Fit its values to the window, Put it in one row with the one over or under it, Give … a row of its own and Digital from …, and for a digital one A row of how long each pulse lasts and Lay every … over the others. One that was worked out from others has Take it out, and a digital one made from an analog one also Change its levels…. Its name opens the same entries. A capture you haven't saved yet has more, such as Rename…</td>
 </tr>
 <tr>
 <td>a decoder, on its name or on its row where nothing is decoded</td>
@@ -563,7 +566,12 @@ worked out for itself, is said under the rows.</p>
 <p>For a current from a shunt, a power or a difference, press + Row and choose A channel worked out from
 others…. You fill it in <a href="converter.html#working-out-a-current-in-the-view">as on the page</a>, and see the
 result over the whole capture before you add it.</p>
-<p>A recording you've already saved can have one too, if there's a voltage or a current in it. No file has the
+<p>If you recorded a UART line, or any other digital one, as an analog channel V, right-click its trace and
+choose Digital from V…. Two levels then lie on the trace. Drag them to where the line should turn <a href="converter.html#a-digital-channel-from-an-analog-one">high
+and low</a>, and the new row under it follows. Point at
+one of its edges to see the sample that made it. Once they're right, press Add the row. For other levels
+later, press the new channel's name and choose Change its levels….</p>
+<p>A recording you've already saved can have one too, if there's an analog channel in it. No file has the
 new channel until you press Save, which asks for a name and leaves the recording you opened as it is. Your
 notes and decoders are in the new file as well, and Save writes that one from then on. To go back instead,
 press the arrow on Save and choose Discard the changes. For a recording at an address, the app first
@@ -579,13 +587,14 @@ up. If you've added notes to the recording since, they aren't on the capture, so
 <h2 id="merging-recordings" tabindex="-1">Merging recordings<a class="anchor" href="#merging-recordings" aria-label="Link to this section">#</a></h2>
 <p>Press + Row and choose Add a recording to this one… to put another recording or another capture on the same
 time axis. For a Logic 2 export, choose Add a Logic 2 export to this one…. You line them up <a href="converter.html#adding-another-capture">as on the
-page</a>, and Save asks where the merged recording should go. Start from
-the recording with your notes on it. They go along, even those you haven't saved, and so do its decoders,
-overlays and persistence views. Of a recording you add, only the notes a program wrote do.</p>
+page</a>, and Save asks where the merged recording should go. <a href="converter.html#what-comes-along">The same
+things come along</a> as with the command, even changes you haven't saved. The
+line under the rows says how many there are of each.</p>
 <ul>
-<li><strong>The decoders go on decoding</strong> while you line things up, and you can add one. It goes into the merged
-recording. On the page you'd save first.</li>
-<li><strong>The notes and persistence views you had</strong> are back once you've saved. You can't write a note before.</li>
+<li><strong>The decoders go on decoding</strong> while you line things up, and you can add one, or a persistence view. It
+goes into the merged recording. On the page you'd save first.</li>
+<li><strong>The notes move with their recording.</strong> You can't change one, or write a new one, until you've saved.
+Overlays show once you've saved.</li>
 <li><strong>A recording you opened by its address</strong> can't be added to. Download it first.</li>
 </ul>
 <h2 id="when-something-wont-open" tabindex="-1">When something won't open<a class="anchor" href="#when-something-wont-open" aria-label="Link to this section">#</a></h2>

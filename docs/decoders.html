@@ -60,7 +60,7 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <details class="group" open><summary>Using it</summary><ul>
 <li><a href="getting-started.html">Getting started</a></li>
 <li><a href="viewer.html">Viewer</a></li>
-<li><a href="decoders.html" aria-current="page">Decoders</a><ul class="toc"><li><a href="#my-decoder-shows-nothing">My decoder shows nothing</a></li><li><a href="#swd">SWD</a><ul><li><a href="#registers-and-memory">Registers and memory</a></li><li><a href="#a-summary-of-each-session">A summary of each session</a></li></ul></li><li><a href="#jtag">JTAG</a><ul><li><a href="#cjtag">cJTAG</a></li></ul></li><li><a href="#uart">UART</a><ul><li><a href="#measuring-the-baud-rate">Measuring the baud rate</a></li><li><a href="#reading-the-text">Reading the text</a></li><li><a href="#the-first-bytes-are-outlined">The first bytes are outlined</a></li></ul></li><li><a href="#i2c">I2C</a><ul><li><a href="#what-the-i2c-notes-mean">What the I2C notes mean</a></li><li><a href="#short-pulses-on-an-i2c-bus">Short pulses on an I2C bus</a></li></ul></li><li><a href="#smbus">SMBus</a><ul><li><a href="#when-a-message-could-be-two-things">When a message could be two things</a></li><li><a href="#what-the-smbus-notes-mean">What the SMBus notes mean</a></li></ul></li><li><a href="#spi">SPI</a><ul><li><a href="#flash-on-4-or-8-lines">Flash on 4 or 8 lines</a></li></ul></li><li><a href="#can">CAN</a></li><li><a href="#a-clock">A clock</a></li><li><a href="#a-decoder-somebody-else-built">A decoder somebody else built</a></li><li><a href="#where-next">Where next</a></li></ul></li>
+<li><a href="decoders.html" aria-current="page">Decoders</a><ul class="toc"><li><a href="#my-decoder-shows-nothing">My decoder shows nothing</a></li><li><a href="#swd">SWD</a><ul><li><a href="#registers-and-memory">Registers and memory</a></li><li><a href="#a-summary-of-each-session">A summary of each session</a></li></ul></li><li><a href="#jtag">JTAG</a><ul><li><a href="#cjtag">cJTAG</a></li></ul></li><li><a href="#uart">UART</a><ul><li><a href="#measuring-the-baud-rate">Measuring the baud rate</a></li><li><a href="#reading-the-text">Reading the text</a></li><li><a href="#the-first-bytes-are-outlined">The first bytes are outlined</a></li></ul></li><li><a href="#i2c">I2C</a><ul><li><a href="#what-the-i2c-notes-mean">What the I2C notes mean</a></li><li><a href="#short-pulses-on-an-i2c-bus">Short pulses on an I2C bus</a></li></ul></li><li><a href="#smbus">SMBus</a><ul><li><a href="#when-a-message-could-be-two-things">When a message could be two things</a></li><li><a href="#what-the-smbus-notes-mean">What the SMBus notes mean</a></li></ul></li><li><a href="#spi">SPI</a><ul><li><a href="#flash-on-4-or-8-lines">Flash on 4 or 8 lines</a></li></ul></li><li><a href="#serial-flash">Serial flash</a><ul><li><a href="#addresses-that-look-wrong">Addresses that look wrong</a></li><li><a href="#what-the-flashs-notes-mean">What the flash's notes mean</a></li><li><a href="#if-a-name-is-another-makers">If a name is another maker's</a></li></ul></li><li><a href="#can">CAN</a></li><li><a href="#a-clock">A clock</a></li><li><a href="#a-decoder-somebody-else-built">A decoder somebody else built</a></li><li><a href="#where-next">Where next</a></li></ul></li>
 <li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
 <li><a href="render.html">Render</a></li>
@@ -165,6 +165,12 @@ carried under the signal. These are the ones tickwave has:</p>
 <td><a href="#spi">SPI</a></td>
 <td>SCK, the data lines, and CS if you have it</td>
 <td>nothing, unless CS is high when it's on</td>
+<td>Serial flash</td>
+</tr>
+<tr>
+<td><a href="#serial-flash">Serial flash</a></td>
+<td>SPI's transactions</td>
+<td>nothing, unless it was set to 4-byte addresses before the capture began</td>
 <td></td>
 </tr>
 <tr>
@@ -185,8 +191,8 @@ carried under the signal. These are the ones tickwave has:</p>
 app</a>, it's under Decoders. <a href="viewer.html#adding-a-decoder">Adding a decoder</a>
 goes through the form. If your channels have the names in the table, the form starts on them. Each
 decoder gets a track with a few rows, and a row called bits takes the others apart.</p>
-<p>I2C, SMBus, SPI and CAN are written from their specifications, and haven't been tried on a real bus
-yet. If one reads yours wrong, please <a href="https://github.com/Escapement-Project/tickwave/issues">send the
+<p>I2C, SMBus, SPI, serial flash and CAN are written from their documents, and haven't been tried on a
+real bus yet. If one reads yours wrong, please <a href="https://github.com/Escapement-Project/tickwave/issues">send the
 capture</a>.</p>
 <p><code><span class="word">tickwave</span> <span class="word">decoders</span></code> prints the list, and <code><span class="word">tickwave</span> <span class="word">decoders</span> <span class="word">uart</span></code> every setting the UART one takes.
 <a href="converter.html#decoding-a-recording">Decoding a recording</a> says how to run them from a script.</p>
@@ -588,6 +594,47 @@ first byte may happen to be one of them, so choose it for flash only.</li>
 </ul>
 <p>A command's dummy clocks show as bytes, because the lines don't say which clocks those are. The
 bytes that came on several lines have a text of their own, &quot;lines of wide&quot;.</p>
+<p><a href="#serial-flash">The decoder for serial flash</a> knows how many dummy clocks each command has, and leaves
+them out of the data.</p>
+<h2 id="serial-flash" tabindex="-1">Serial flash<a class="anchor" href="#serial-flash" aria-label="Link to this section">#</a></h2>
+<p>Most of the flash chips beside a microcontroller take the same commands over SPI. This decoder names
+them, and gives each one's address and data.</p>
+<p>Choose &quot;SPI, Flash&quot;, or if SPI is in the view already, &quot;Serial flash on SPI&quot;. If your flash uses 4
+lines, set SPI's Lines used together to flash commands. &quot;SPI, Flash&quot; has it that way already.</p>
+<figure class="shot">
+<img class="face-day" src="img/decoders/flash-day.webp" alt="SPI's row, and the flash's rows opened under it. &quot;Page Program 0x012FE0, 54 bytes&quot; ends, &quot;Read Status: 0x03, busy&quot; comes twice and &quot;Read Status: 0x00, ready&quot; once, and a second Page Program follows. The busy row says &quot;Busy 27.5 µs to 41.25 µs&quot;. The notes say that the first program went past the page's end, and &quot;No Write Enable&quot; under the second, which is marked red" width="900" height="707" loading="lazy">
+<img class="face-night" src="img/decoders/flash-night.webp" alt="SPI's row, and the flash's rows opened under it. &quot;Page Program 0x012FE0, 54 bytes&quot; ends, &quot;Read Status: 0x03, busy&quot; comes twice and &quot;Read Status: 0x00, ready&quot; once, and a second Page Program follows. The busy row says &quot;Busy 27.5 µs to 41.25 µs&quot;. The notes say that the first program went past the page's end, and &quot;No Write Enable&quot; under the second, which is marked red" width="900" height="707" loading="lazy">
+</figure>
+<ul>
+<li><strong>commands</strong> has a box for each time the select is on.</li>
+<li><strong>parts</strong> has its address, its dummy clocks and its data, up to 32 bytes at a time. The data says
+which address it's from.</li>
+<li><strong>busy</strong> starts where a program or an erase ends. The flash gives no signal when it's done, so the row
+goes by the status your firmware read: &quot;Busy 127 µs to 158.75 µs&quot; is from the last read that said busy
+to the first that didn't. If nothing asked again, it says &quot;Busy over 6.75 µs&quot;.</li>
+<li><strong>notes</strong> says why the flash ignored a command, and where a write went somewhere else than its address
+says.</li>
+</ul>
+<h3 id="addresses-that-look-wrong" tabindex="-1">Addresses that look wrong<a class="anchor" href="#addresses-that-look-wrong" aria-label="Link to this section">#</a></h3>
+<p>A flash takes addresses of 3 or 4 bytes, and a command switches between them. If that came before the
+capture began, the decoder can't know it. The first erase shows it, but what came before stays wrong. Set
+Addresses to 4 bytes.</p>
+<h3 id="what-the-flashs-notes-mean" tabindex="-1">What the flash's notes mean<a class="anchor" href="#what-the-flashs-notes-mean" aria-label="Link to this section">#</a></h3>
+<ul>
+<li><strong>Ignored: no Write Enable before it.</strong> Each program and each erase needs a Write Enable of its own.</li>
+<li><strong>Ignored: its select doesn't end with its last byte.</strong> CS went high in the middle of a byte, or too
+late.</li>
+<li><strong>Sent though the last status said busy.</strong> A busy flash ignores nearly everything. It may have been
+done by then: firmware that asks once and then waits a fixed time gets this note after each write. If
+you know that yours waits long enough, tell the viewer to expect these.</li>
+<li><strong>Past the page's end.</strong> The bytes that don't fit go to the start of the same page. This one isn't an
+error, as some drivers mean to do it.</li>
+</ul>
+<h3 id="if-a-name-is-another-makers" tabindex="-1">If a name is another maker's<a class="anchor" href="#if-a-name-is-another-makers" aria-label="Link to this section">#</a></h3>
+<p>The commands are from one part by Winbond and one by Macronix. Nearly all makers share them, but a few
+bytes mean different things: 0x15 is named Read Status 3, as Winbond has it, and reads the configuration
+register on a Macronix part. If reads come out shifted by a byte or two, your flash is set to another
+number of dummy clocks than it starts with.</p>
 <h2 id="can" tabindex="-1">CAN<a class="anchor" href="#can" aria-label="Link to this section">#</a></h2>
 <p>The decoder reads the line between a CAN transceiver and its controller, on the transceiver's RXD
 pin. That line is high while the bus is idle. If you captured CANH alone, it's low then, so tick

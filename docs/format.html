@@ -370,7 +370,7 @@ still being written (see Reading in order, and Repairing a cut-off file).</p>
 <tr>
 <td>10</td>
 <td>u16</td>
-<td>minor version, 0 or 1</td>
+<td>minor version, 0 to 2</td>
 </tr>
 </tbody>
 </table>
@@ -381,8 +381,9 @@ terms, whose channel no stored channel needs. A field or record it adds is never
 of an earlier minor version computes the content id without it (see Content id). A channel of a kind
 it adds, or of an operation or with terms, is content, which that reader can't hash.</p>
 <p>Version 1.1 adds the operation <code><span class="word">&quot;scale&quot;</span></code>, and its terms for <code><span class="word">&quot;multiply&quot;</span></code>'s second operand (see
-Derived channels), and nothing else. A writer states the least minor version that defines what the
-recording holds, so one without either is a 1.0 recording, the same bytes as a writer of 1.0 gives.</p>
+Derived channels), and nothing else. Version 1.2 adds a digital channel's <code><span class="word">levels</span></code> (see Header), and
+nothing else. A writer states the least minor version that defines what the recording holds, so one
+without any of these is a 1.0 recording, the same bytes as a writer of 1.0 gives.</p>
 <p>A tool that writes a recording again (see Facts and results) writes only what its own version
 defines, so it refuses an input of a later minor version than its own.</p>
 <h3 id="records" tabindex="-1">Records<a class="anchor" href="#records" aria-label="Link to this section">#</a></h3>
@@ -554,12 +555,12 @@ refuses a trailer whose versions differ from it.</p>
 <p>UTF-8 JSON: the header's <code><span class="word">timebase</span></code>, <code><span class="word">channels</span></code>, <code><span class="word">derived</span></code>, <code><span class="word">sources</span></code>, <code><span class="word">title</span></code>, <code><span class="word">meta</span></code>, <code><span class="word">requires</span></code>
 and <code><span class="word">overview_shift</span></code>, as far as a writer knows them before any data.</p>
 <p>A channel entry has the header's <code><span class="word">name</span></code>, <code><span class="word">source_name</span></code>, <code><span class="word">source</span></code> and <code><span class="word">kind</span></code>, and <code><span class="word">offset</span></code>,
-<code><span class="word">offset_kind</span></code>, <code><span class="word">kept</span></code>, <code><span class="word">significant</span></code>, <code><span class="word">overview_shift</span></code>, <code><span class="word">codec</span></code> and <code><span class="word">requires</span></code> where it states
-them. A digital channel has <code><span class="word">initial</span></code>, and an analog channel <code><span class="word">unit</span></code>, <code><span class="word">period</span></code>, <code><span class="word">coding</span></code> and <code><span class="word">phase</span></code>
-where it states one. What only the end settles is left out: a digital channel's <code><span class="word">end</span></code>, <code><span class="word">edges</span></code> and
-gaps, an analog channel's <code><span class="word">first</span></code>, <code><span class="word">count</span></code>, breaks and losses, and every channel's <code><span class="word">blocks</span></code> and
-<code><span class="word">overview_blocks</span></code>. A writer that does not know a level at the channel's start (see Header) declares
-it false and starts the channel with a gap from its start.</p>
+<code><span class="word">offset_kind</span></code>, <code><span class="word">kept</span></code>, <code><span class="word">significant</span></code>, <code><span class="word">overview_shift</span></code>, <code><span class="word">codec</span></code> and <code><span class="word">requires</span></code> where it states them.
+A digital channel has <code><span class="word">initial</span></code>, and <code><span class="word">levels</span></code> where it states them, and an analog channel <code><span class="word">unit</span></code>,
+<code><span class="word">period</span></code>, <code><span class="word">coding</span></code> and <code><span class="word">phase</span></code> where it states one. What only the end settles is left out: a digital
+channel's <code><span class="word">end</span></code>, <code><span class="word">edges</span></code> and gaps, an analog channel's <code><span class="word">first</span></code>, <code><span class="word">count</span></code>, breaks and losses, and
+every channel's <code><span class="word">blocks</span></code> and <code><span class="word">overview_blocks</span></code>. A writer that does not know a level at the channel's
+start (see Header) declares it false and starts the channel with a gap from its start.</p>
 <p>The footer's header holds the same values for every field this version defines. It may add keys to a
 source's <code><span class="word">extra</span></code>, for what the source states only at its end, such as a probe's totals. A
 declaration doesn't state <code><span class="word">auxiliary</span></code>. A reader reads a declaration that states <code><span class="word">length</span></code>,
@@ -672,6 +673,16 @@ when 0),
 <code><span class="word">period</span></code> (source ticks from one sample to the next, <code><span class="word">[num,</span> <span class="word">den]</span></code>), <code><span class="word">count</span></code>, its breaks where the
 samples stopped for a while and its losses at either end (see Gaps), and <code><span class="word">coding</span></code> (see Codings).</li>
 </ul>
+<p>A digital channel worked out from another channel's readings can state <code><span class="word">levels</span></code>, as <code><span class="word">{&quot;of&quot;:</span> <span class="word">&quot;V&quot;,</span> <span class="word">&quot;low&quot;:</span> <span class="word">&quot;0.8&quot;,</span> <span class="word">&quot;high&quot;:</span> <span class="word">&quot;2&quot;}</span></code>: that channel's name, and the levels it was worked out by, in that
+channel's unit. It is high from a sample at or over <code><span class="word">high</span></code> until one at or under <code><span class="word">low</span></code>. Each level
+is a string of digits, with an optional <code><span class="word">-</span></code> before them and an optional <code><span class="word">.</span></code> among them. Like a
+source's <code><span class="word">align</span></code>, <code><span class="word">levels</span></code> is a claim, not something an instrument recorded. The channel's edges are
+its own, and nothing checks them against it. No source had a name for it, so its <code><span class="word">source_name</span></code> is
+the one it was made under. A reader refuses a header where <code><span class="word">of</span></code> names no analog or derived channel
+of the recording, and no channel of a kind it doesn't know. It also refuses one where a level isn't
+such a decimal or is past what an f64 holds, or where <code><span class="word">low</span></code> is over <code><span class="word">high</span></code>, each taken as the
+nearest f64. A tool that renames the channel <code><span class="word">of</span></code> names renames it here too, and one that leaves
+that channel out leaves <code><span class="word">levels</span></code> out.</p>
 <p>A channel's <code><span class="word">kind</span></code> can be one a later version defines. Such an entry has <code><span class="word">name</span></code>, <code><span class="word">source_name</span></code>,
 <code><span class="word">source</span></code>, <code><span class="word">kind</span></code>, <code><span class="word">blocks</span></code> and <code><span class="word">overview_blocks</span></code>, as every channel's does, its <code><span class="word">offset</span></code>,
 <code><span class="word">offset_kind</span></code> and <code><span class="word">kept</span></code> where it states them (see Moved and trimmed channels), and the
@@ -1810,14 +1821,15 @@ keys. All are strings, so a reader can compute a derived channel's part of the i
 it knows the operation. So changing an operation, or swapping the operands of a subtraction,
 changes the id, and so does editing the recipe an annotation pinned.</li>
 </ul>
-<p><code><span class="word">significant</span></code>, <code><span class="word">overview_shift</span></code>, <code><span class="word">codec</span></code>, <code><span class="word">requires</span></code>, and a source's fields other than the four flag
-4 adds are not part of the content: they describe it, say how a file stores it, or follow from it. A
-source's <code><span class="word">timebase</span></code> follows from its <code><span class="word">m</span></code>, its <code><span class="word">stretch</span></code> and the recording's <code><span class="word">timebase</span></code>. Neither are
-<code><span class="word">auxiliary</span></code>, auxiliary records, nor a field or record a later minor version adds: a reader of an
-earlier minor version computes the id without them, and a full check and re-cutting compare that id
-with the header's. A later version that makes a field or record content puts it behind <code><span class="word">requires</span></code>. A
-channel of a kind a later version adds is content by that version's rule for the kind. A reader that
-doesn't know the kind can't compute its part, so it can't check the id (see Unavailable channels).</p>
+<p><code><span class="word">significant</span></code>, <code><span class="word">overview_shift</span></code>, <code><span class="word">levels</span></code>, <code><span class="word">codec</span></code>, <code><span class="word">requires</span></code>, and a source's fields other than the
+four flag 4 adds are not part of the content: they describe it, say how a file stores it, or follow
+from it. A source's <code><span class="word">timebase</span></code> follows from its <code><span class="word">m</span></code>, its <code><span class="word">stretch</span></code> and the recording's <code><span class="word">timebase</span></code>.
+Neither are <code><span class="word">auxiliary</span></code>, auxiliary records, nor a field or record a later minor version adds: a
+reader of an earlier minor version computes the id without them, and a full check and re-cutting
+compare that id with the header's. A later version that makes a field or record content puts it
+behind <code><span class="word">requires</span></code>. A channel of a kind a later version adds is content by that version's rule for
+the kind. A reader that doesn't know the kind can't compute its part, so it can't check the id (see
+Unavailable channels).</p>
 <p>The header writes the id as <code><span class="word">blake3:</span></code> and 64 lower-case hex digits, one spelling, as a sidecar
 compares it as text. A reader refuses any other.</p>
 <h2 id="limits" tabindex="-1">Limits<a class="anchor" href="#limits" aria-label="Link to this section">#</a></h2>
