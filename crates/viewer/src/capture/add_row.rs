@@ -53,7 +53,7 @@ impl Capture {
                     let s = if hidden == 1 { "" } else { "s" };
                     ui.label(look::quiet(ui, format!("{hidden} channel{s} hidden")));
                 }
-                let along = self.stage.merging().map(|_| self.coming_along());
+                let along = self.stage.merging().map(|m| m.along.clone());
                 if let Some(shaping) = self.stage.shaping_mut() {
                     shaping.beneath(ui, palette, idle, along);
                 }

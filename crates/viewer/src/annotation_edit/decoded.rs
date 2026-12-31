@@ -286,13 +286,19 @@ impl Document {
         self.decoded.on && matches!(output, Output::Recording | Output::RecordingCopy)
     }
 
-    /// How far the decode is that something waits for before it's written.
-    pub fn decodes(&self) -> Option<String> {
-        self.waits.as_ref().and_then(|_| self.decoded.far())
+    /// How far the stretch being written is, or the decode that something waits for before it's
+    /// written.
+    pub fn write_line(&self) -> Option<String> {
+        let decode = || self.waits.as_ref().and_then(|_| self.decoded.far());
+        (self.cutting.as_ref().map(|progress| progress.line())).or_else(decode)
     }
 
-    /// What waits isn't written.
+    /// What `write_line` is of isn't written.
     pub fn cancel_write(&mut self) {
+        if let Some(progress) = self.cutting.take() {
+            progress.cancel();
+            self.pending = None;
+        }
         if self.waits.take().is_some() {
             self.decoded.pass = None;
         }

@@ -13,6 +13,7 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_format::times::Time;
 
+use super::carrying::{edit, listed, note};
 use super::converting::{data, settled};
 use super::saving::{problem, saved};
 use super::shaping::{control, key, node, nodes, press_own, right_click, typing as typed};
@@ -254,6 +255,49 @@ fn a_channel_added_joins_the_capture_as_it_stands() {
     });
     let unit = |name: &str| units.iter().find(|(n, _)| n == name).unwrap().1.clone();
     assert_eq!((unit("I"), unit("P")), ("A".into(), "W".into()));
+}
+
+/// A channel worked out goes where what it is from is moved, and a note on it goes along: in the list, on
+/// the plot and in the recording Save writes.
+#[test]
+fn a_channel_worked_out_moves_with_what_it_is_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = shaped(&dir.path().join("amps.tickwave"));
+    sensor(&mut app, &ctx, "I");
+    enter(&mut app, &ctx, "Name");
+    added(&mut app, &ctx);
+    annotations(&mut app, &ctx);
+    edit(&mut app, &ctx, note(0, "on-i", (2000, 3000), &["I"]));
+    listed(&mut app, &ctx, "on-i", 2000);
+    // Where I's data begins, where VI's does, and where the note does.
+    let lie = |app: &App| {
+        (app.tab.capture.as_ref().unwrap().viewer()).recording(|r| {
+            let start = |c: usize| r.known(c).unwrap().start();
+            let page = r.markers(i64::MIN..i64::MAX, None, 9);
+            let on = (page.entries.iter()).find(|m| m.annotation.id == "on-i");
+            let channel = |name| r.channel(name);
+            let vi = channel("VI").or_else(|| channel("analog_1")).unwrap();
+            [
+                start(channel("I").unwrap()),
+                start(vi),
+                on.unwrap().annotation.start,
+            ]
+        })
+    };
+    let [i, vi, _] = lie(&app);
+    assert_eq!(i, vi);
+    let (c, _) = list(&mut app).channel_named("VI").unwrap();
+    list(&mut app).shape.set_offset(c, 1000);
+    run_until(&mut app, &ctx, SIZE, "VI moved", |app| {
+        lie(app)[1] == vi + 1000
+    });
+    assert_eq!(lie(&app), [vi + 1000, vi + 1000, 3000]);
+    listed(&mut app, &ctx, "on-i", 3000);
+
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+    let [i, of, on] = lie(&app);
+    assert_eq!((i, on - i), (of, 2000 - vi));
 }
 
 /// A row of how long a channel's pulses last stays under it as a channel is added.

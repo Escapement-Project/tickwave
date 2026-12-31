@@ -39,7 +39,6 @@ mod look;
 mod markup;
 mod merge;
 mod merge_settings;
-mod moves;
 mod navigation;
 mod opening;
 mod pick_list;

@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::{ChannelShape, on_source_ticks};
+use escapement_tickwave_view::{ChannelInfo, ChannelKind};
 
 use crate::met::{EdgeOf, Met};
 use crate::two_clocks::Lie;
@@ -172,6 +173,10 @@ pub struct ShapeState {
     read: Keyed<Ratio>,
     /// Each channel's step, by index: the axis ticks one tick of its source spans.
     steps: Vec<Ratio>,
+    /// Each channel worked out from others, with the first of those.
+    derived: Vec<(usize, usize)>,
+    /// The channels that Save leaves out.
+    left_out: Vec<usize>,
     /// The edges that met as each group was let go of, and how far apart its stretch's rounding left
     /// them.
     mets: Keyed<(Met, i64)>,
@@ -231,9 +236,31 @@ impl<T> Keyed<T> {
 }
 
 impl ShapeState {
-    /// Channel `channel`'s move, in ticks; 0 where it has none.
+    /// Channel `channel`'s move, in ticks; 0 where it has none. One worked out from others has the
+    /// first of theirs (`set_channels`).
     pub fn offset(&self, channel: usize) -> i64 {
-        self.offsets.get(channel).copied().unwrap_or(0)
+        let of = self.derived.iter().find(|d| d.0 == channel);
+        let of = of.map_or(channel, |d| d.1);
+        self.offsets.get(of).copied().unwrap_or(0)
+    }
+
+    /// The recording's channels: one of them that is worked out from others moves with the first of
+    /// those.
+    pub fn set_channels(&mut self, channels: &[ChannelInfo]) {
+        let first = |(c, info): (usize, &ChannelInfo)| match info.kind {
+            ChannelKind::Derived { operands: (a, _) } => Some((c, a)),
+            _ => None,
+        };
+        self.derived = channels.iter().enumerate().filter_map(first).collect();
+    }
+
+    /// The channels that Save leaves out: a note that is on others too goes by those.
+    pub fn set_left_out(&mut self, channels: Vec<usize>) {
+        self.left_out = channels;
+    }
+
+    pub(crate) fn is_left_out(&self, channel: usize) -> bool {
+        self.left_out.contains(&channel)
     }
 
     /// Moves channel `channel` by `ticks` from where the recording has it, in place of the move
@@ -425,7 +452,12 @@ impl ShapeState {
     /// By how much longer channel `channel`'s ticks are to be than the recording shown has them: 0
     /// where it has them right.
     pub(crate) fn longer(&self, channel: usize) -> f64 {
-        let Some((held, read)) = self.apart(self.group_of(channel)) else {
+        self.longer_by(self.group_of(channel))
+    }
+
+    /// `longer` of the channels of `group`.
+    pub(crate) fn longer_by(&self, group: Option<usize>) -> f64 {
+        let Some((held, read)) = self.apart(group) else {
             return 0.0;
         };
         let of = |a: u64, b: u64| i128::from(a) * i128::from(b);
@@ -467,6 +499,7 @@ impl ShapeState {
     pub fn moves(&self) -> Vec<(usize, i64)> {
         let aligned = (self.aligns.keys()).flat_map(|g| self.groups.get(g).map(|(_, c)| c));
         let mut channels: Vec<usize> = (self.offsets.keys())
+            .chain(self.derived.iter().map(|d| d.0))
             .chain(aligned.flatten().copied())
             .collect();
         channels.sort_unstable();

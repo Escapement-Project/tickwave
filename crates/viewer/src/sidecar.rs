@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use escapement_tickwave_egui::view::format::{
     annotations::{self, Colour, Included, Role},
+    edit::{self, Op},
+    header::Header,
     record::MAX_BUNDLE,
 };
 use escapement_tickwave_files::{Staged, Update, check as check_place, held};
@@ -20,11 +22,20 @@ use crate::folders::filename;
 /// How long a save starts over for where a program writes to its own notes meanwhile.
 const WITHIN: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sidecar {
     pub path: PathBuf,
     pub hand: String,
     pub files: Vec<(String, String)>,
+}
+
+/// A sidecar with nothing in it yet, of the recording `header` describes, named `recording`.
+pub fn new_sidecar(header: &Header, recording: &str) -> Result<String, String> {
+    let start = Op::Start {
+        recording: recording.to_owned(),
+        recording_id: header.content_id.to_string(),
+    };
+    edit::edit("", &start).map_err(|e| e.to_string())
 }
 
 impl Sidecar {
@@ -45,6 +56,24 @@ impl Sidecar {
             hand,
             files: files.into_iter().collect(),
         })
+    }
+
+    /// The one beside `recording`, which `header` describes: of the files bundled in it, or else with
+    /// nothing in it yet.
+    pub fn bundled_or_new(
+        files: Option<BTreeMap<String, String>>,
+        recording: &Path,
+        header: &Header,
+    ) -> Result<Self, String> {
+        let path = sidecar::beside(recording);
+        match files {
+            Some(files) => Self::from_bundle(path, files),
+            None => Ok(Self {
+                hand: new_sidecar(header, &filename(recording))?,
+                path,
+                files: Vec::new(),
+            }),
+        }
     }
 
     pub fn included(&self) -> Vec<Included<'_>> {

@@ -572,16 +572,12 @@ impl Capture {
             chosen.filter(|id| (self.annotating.editing.document()).is_some_and(|d| d.has(id)));
         let landed = (self.annotating.editing).poll(ctx, &self.decoding.registry());
         // After the poll: a document read in this frame doesn't know the shape yet.
-        if let Some(shaping) = self.stage.shaping() {
-            let moves = shaping.shape.moves();
-            let by = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
-            let channels = self.channels.iter().enumerate();
-            let moves = match moves.is_empty() {
-                true => Vec::new(),
-                false => channels
-                    .map(|(c, info)| (info.name.clone(), by(c)))
-                    .collect(),
-            };
+        let left_out = (0..self.channels.len()).filter(|&c| !self.saves(c));
+        let left_out = left_out.collect();
+        if let Some(shaping) = self.stage.shaping_mut() {
+            shaping.shape.set_left_out(left_out);
+            let moves = shaping.shape.note_moves(&self.channels);
+            self.move_views(&moves);
             self.shape_notes(moves);
         }
         match landed {
@@ -720,6 +716,17 @@ impl Capture {
             || match kept {
                 true => (self.annotating.editing.document()).is_some_and(Document::notes_changed),
                 false => self.editing_changed(),
+            }
+    }
+
+    /// Whether a change to what is on it is on its way into the text.
+    pub fn changing(&self) -> bool {
+        let decode = self.decoding.decode.as_ref();
+        decode.is_some_and(|(decode, _)| decode.recipe() != self.decoding.recipe)
+            || match &self.annotating.editing {
+                Editing::Loading { changes, .. } => !changes.is_empty(),
+                Editing::Ready(document) => document.changing(),
+                Editing::Idle | Editing::Failed(_) => false,
             }
     }
 
@@ -956,7 +963,7 @@ impl Capture {
         let notes = self.annotating.editing.document();
         let under_way = [
             self.save_line(),
-            notes.and_then(Document::decodes),
+            notes.and_then(Document::write_line),
             (self.stalled(now)).then(|| STILL_LOADING.to_owned()),
             self.navigating.status(),
             self.unread(),
@@ -1068,6 +1075,7 @@ impl Capture {
             (None, _) => None,
         };
         let mut input = Input::named(name, stem_of(&file), self.source.clone(), hand, &[]);
+        input.on = Some(self.on());
         if let Some(shaping) = self.stage.shaping() {
             input.capture = shaping.first().cloned();
             input.added = shaping.added_as();
@@ -1112,6 +1120,7 @@ impl Capture {
     /// Has the rows be `shaping`'s table.
     fn shape(&mut self, mut shaping: Shaping) {
         shaping.edges = self.edges();
+        shaping.shape.set_channels(&self.channels);
         for c in (0..self.channels.len()).filter(|&c| !shaping.holds(c)) {
             self.rows.set(c, false);
         }

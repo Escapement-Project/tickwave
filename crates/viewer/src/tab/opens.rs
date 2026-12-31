@@ -521,6 +521,10 @@ impl Tab {
             opened.carry_view(shown, &places(&shown.own_names(), &opened.own_names()));
             opened.place = opened.place.or_else(|| shown.place.clone());
         }
+        let outdated = self.capture.as_ref().and_then(|c| opened.outdated(c));
+        if let Some(inputs) = outdated {
+            return self.merge(shared, ctx, merge::Adding::of(inputs));
+        }
         if opened.stage.merging().is_some()
             && let Some(shown) = self.capture.take()
         {

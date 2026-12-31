@@ -18,7 +18,7 @@ use escapement_tickwave_format::model::{
 };
 use escapement_tickwave_import::convert::{Pass, Progress, Step};
 use escapement_tickwave_import::merge::{
-    Input, InputSettings, Merged, Note, Settings, alongside, merge,
+    Input, InputSettings, Merged, Note, Settings, alongside, merge, merge_with,
 };
 
 struct Quiet;
@@ -350,6 +350,72 @@ fn the_notes_alone_are_the_merges() {
     assert_eq!(before.notes, merged.notes);
     for merged in [&before, &merged] {
         assert_eq!(merged.loose, [["all"], ["b-all"]]);
+    }
+}
+
+/// A viewer's preview has a note on no channel on its recording's, to go with those as they're moved.
+#[test]
+fn a_previews_notes_on_no_channel_are_on_their_recordings() {
+    let file = recording();
+    let id = header(&file).content_id.to_string();
+    let hand = "[[annotation]]\nid = \"all\"\nstart = 9000\n\n\
+                [[annotation]]\nid = \"one\"\nstart = 9000\nchannels = [\"D\"]\n";
+    let beside = Some(sidecar(&id, hand, &[]));
+    let inputs = [("a", beside.clone(), file.clone()), ("b", beside, file)];
+    let on = |preview| {
+        let settings = Settings {
+            inputs: vec![
+                taking(&[("CLK", "CLK"), ("D", "D")]),
+                taking(&[("CLK", "SCL"), ("D", "SDA")]),
+            ],
+            preview,
+            ..Settings::default()
+        };
+        let (out, merged) = run(&inputs, &settings);
+        let read = read(&bundled(&out), &merged.header);
+        let on = read
+            .annotations
+            .into_iter()
+            .map(|a| (a.id, a.channels.join(" ")));
+        on.collect::<Vec<_>>()
+    };
+    let has = |ids: [(&str, &str); 4]| ids.map(|(id, on)| (id.to_owned(), on.to_owned()));
+    let one = ("one", "D");
+    let other = ("b-one", "SDA");
+    assert_eq!(on(false), has([("all", ""), one, ("b-all", ""), other]));
+    assert_eq!(
+        on(true),
+        has([("all", "CLK D"), one, ("b-all", "SCL SDA"), other])
+    );
+}
+
+/// Whoever merges can change the sidecar once the recording it's for is known, one where nothing came
+/// along too.
+#[test]
+fn a_sidecar_can_be_changed_before_it_is_bundled() {
+    let file = recording();
+    let id = header(&file).content_id.to_string();
+    let hand = "[[annotation]]\nid = \"all\"\nstart = 9000\n";
+    let beside = sidecar(&id, hand, &[]);
+    for (beside, had) in [(Some(beside), 1), (None, 0)] {
+        let open = || {
+            let input = |stem: &str| Input::read(Arc::new(file.clone()), stem);
+            let (mut a, b) = (input("a")?, input("b")?);
+            a.beside = beside.clone();
+            Ok(vec![a, b])
+        };
+        let mut out = Cursor::new(Vec::new());
+        let edit = |header: &Header, files: Option<Files>| {
+            assert_eq!(files.iter().flatten().count(), had);
+            let more = "[[annotation]]\nid = \"more\"\nstart = 1\n";
+            let mut own = sidecar(&header.content_id.to_string(), more, &[]);
+            Some(own.split_off("in.annotations.toml"))
+        };
+        let merged = merge_with(&open, &Settings::default(), &Quiet, &mut out, edit).unwrap();
+        let out = out.into_inner();
+        assert_eq!(header(&out).content_id, merged.header.content_id);
+        let ids = read(&bundled(&out), &merged.header).annotations;
+        assert_eq!(ids.iter().map(|a| &*a.id).collect::<Vec<_>>(), ["more"]);
     }
 }
 

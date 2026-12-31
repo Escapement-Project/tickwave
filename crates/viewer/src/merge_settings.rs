@@ -89,8 +89,6 @@ impl MergeChoice {
                 .map(|(name, from, to)| (name, Some(from), Some(to)))
                 .collect(),
             units: self.units,
-            // `carry` puts those on the first recording there, on the merge that Save wrote.
-            hand_written: false,
             ..merge::Settings::default()
         }
     }

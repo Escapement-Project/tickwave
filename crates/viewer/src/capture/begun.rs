@@ -1,91 +1,123 @@
-//! What a merge goes on with of what was shown as another recording was added to it. The decoders read
-//! the merge's channels at once, and Save has the rest go along. Taking the others out again gives the
-//! recording back as it was.
-
-use std::sync::Arc;
+//! What a merge goes on with of what was shown as another recording was added to it. What is on its
+//! recordings it has itself (`import::merge`); what the reader changed on the merge shown before goes
+//! on over that. Taking the others out again gives the recording back as it was.
 
 use eframe::egui;
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::view::format::annotations::Persistence;
-use escapement_tickwave_format::edit;
+use escapement_tickwave_egui::view::format::annotations::persistence::SpanOf;
+use escapement_tickwave_egui::{Expected, NoteMoves};
 use escapement_tickwave_present::persistence::renamed;
 
-use super::{Capture, bundled};
-use crate::annotation_edit::Document;
-use crate::capture_words::coming_along;
-use crate::carry::{self, Axis, Carried, Laid, OnFirst};
-use crate::sidecar::Sidecar;
+use super::Capture;
+use crate::carry::{self, Axis, Decoders, Laid, On, Opens, Redone};
+use crate::merge::Input;
 
 #[derive(Default)]
 pub(super) struct Begun {
     /// The recording it began with, while it is the first of those merged. A capture is moved about by
     /// value.
     pub(super) first: Option<Box<First>>,
-    /// The decoders it was given, by the names its channels have: others are changes made on it.
+    /// The decoders it opened with: others are changes made on it.
     brought: Recipe,
+    /// The persistence views it opened with, each by its id with the recording it came with, and how
+    /// far those views have been moved with each recording.
+    came: Vec<(usize, String)>,
+    moved: Vec<i64>,
 }
 
 pub(super) struct First {
     pub(super) capture: Capture,
     /// The decoders and the persistence views on it are kept for it to open with again.
     kept: bool,
-    /// The notes written by hand on it, until they're read to be edited.
-    notes: usize,
-}
-
-impl First {
-    fn notes(&self) -> usize {
-        let document = self.capture.annotating.editing.document();
-        document.map_or(self.notes, Document::notes)
-    }
 }
 
 impl Capture {
+    /// What is on it as the reader has it, for a merge to bring along.
+    pub(super) fn on(&self) -> On {
+        let hidden = self.hidden_decoders();
+        let otherwise = hidden != self.stored.hidden;
+        let lays = &self.folding.lays;
+        let on = (self.viewer).recording(|r| Axis::of(r.timebase(), r.sources()));
+        On {
+            sidecar: self.annotating.read_sidecar(),
+            opens: Opens {
+                hidden: otherwise.then_some(hidden),
+                laid: lays.unsaved().then(|| Laid {
+                    tables: lays.written(),
+                    on,
+                    left_out: 0,
+                }),
+                ..Opens::default()
+            },
+        }
+    }
+
+    /// The recordings this merge is to be made of again, where it was made of `shown` as that was
+    /// before the reader changed what is on it.
+    pub fn outdated(&self, shown: &Capture) -> Option<Vec<Input>> {
+        let mut inputs = self.stage.merging()?.inputs.clone();
+        let now = shown.merged_so_far().swap_remove(0);
+        let first = inputs.first_mut().filter(|first| first.name == now.name)?;
+        let was = std::mem::replace(&mut first.on, now.on);
+        (was != first.on).then_some(inputs)
+    }
+
     /// Begins this merge from `shown`, which it has taken in: held whole where it is the first of those
     /// merged. `kept` where the file of where the reader left off has its decoders and views.
     pub fn begin_from(&mut self, ctx: &egui::Context, mut shown: Capture, kept: bool) {
         self.go_on_from(ctx, &mut shown);
-        if shown.stage.merging().is_some() {
-            return self.lay_over(&shown);
-        }
-        if self.is_first(&shown.merged_so_far()[0].name) {
-            let hand = shown.showing_sidecar();
-            let fields = hand.and_then(|sidecar| edit::fields(&sidecar.hand).ok());
+        if shown.stage.merging().is_none() && self.is_first(&shown.merged_so_far()[0].name) {
             // Nothing of it is drawn until it's given back.
             shown.give_room(0);
-            self.begun.first = Some(Box::new(First {
-                notes: fields.map_or(0, |fields| fields.len()),
-                capture: shown,
-                kept,
-            }));
+            let capture = shown;
+            self.begun.first = Some(Box::new(First { capture, kept }));
         }
     }
 
-    /// Has the decoders of `shown` read this merge's channels, and goes on with the recording that one
-    /// began with.
+    /// Goes on with the recording that `shown` began with, and with what the reader changed on that,
+    /// where it's a merge.
     pub fn go_on_from(&mut self, ctx: &egui::Context, shown: &mut Capture) {
         let first = shown.begun.first.take();
         self.begun.first = first.filter(|f| self.is_first(&f.capture.merged_so_far()[0].name));
-        let renamed = |recipe: &Recipe| {
-            let tables = carry::decoders(&recipe.to_tables(), |c| self.taken_as(shown, c));
-            Recipe::from_tables(&tables).unwrap_or_default()
-        };
-        let running = shown.decoding.running();
-        let recipe = renamed(&running);
-        self.begun.brought = match shown.stage.merging() {
-            Some(_) => renamed(&shown.begun.brought),
-            None => recipe.clone(),
-        };
-        if recipe.analyses.is_empty() {
+        self.begun.brought = self.decoding.running();
+        self.begun.came = self.come_with();
+        self.decoding.take_registry(&shown.decoding.registry());
+        self.decoding.open(shown.decoding.open_still());
+        if shown.stage.merging().is_none() {
             return;
         }
-        let (decoding, was) = (&mut self.decoding, &shown.decoding);
-        decoding.take_registry(&was.registry());
-        decoding.open(was.open_still());
-        decoding.hide(was.hidden().to_vec());
-        decoding.expect(was.expected().to_vec());
-        decoding.expect_written = was.expected().to_vec();
-        self.decode(ctx, recipe);
+        let tables =
+            |recipe: &Recipe| carry::decoders(&recipe.to_tables(), |c| self.taken_as(shown, c));
+        let [mine, was] = [&shown.decoding.running(), &shown.begun.brought].map(tables);
+        let decoders = Decoders::over(&mine, &was, &self.begun.brought.to_tables());
+        self.lay_over(shown, &decoders);
+        let named =
+            |ids: &[String]| -> Vec<String> { ids.iter().map(|id| decoders.named(id)).collect() };
+        let (saved, now) = (named(&shown.stored.hidden), named(shown.decoding.hidden()));
+        self.decoding.carry_hidden(&saved, &now);
+        let open = shown.decoding.open_still();
+        self.decoding.open(open.map(|ids| named(&ids)));
+        if shown.decoding.expects_otherwise() {
+            let mut expected = decoders.expected(shown.decoding.expected());
+            let had = decoders.expected(&shown.decoding.expect_saved);
+            let new = |e: &&Expected| !had.contains(e) && !expected.contains(e);
+            let new: Vec<Expected> = self
+                .decoding
+                .expected()
+                .iter()
+                .filter(new)
+                .cloned()
+                .collect();
+            expected.extend(new);
+            self.decoding.expect(expected.clone());
+            self.decoding.expect_written = expected;
+        }
+        if mine != was
+            && let Ok(recipe) = Recipe::from_tables(&decoders.tables)
+        {
+            self.decode(ctx, recipe);
+        }
     }
 
     /// The recording `name` is the first of those merged here.
@@ -110,40 +142,101 @@ impl Capture {
         Some(same.name.clone())
     }
 
-    /// Goes on with the persistence views set up on `shown`, a merge that this one has taken in.
-    fn lay_over(&mut self, shown: &Capture) {
-        let mut both = shown.channels.iter().filter_map(|c| {
-            let now = self.taken_as(shown, &c.name)?;
-            Some((shown.axis_by(&c.name)?, self.axis_by(&now)?))
-        });
-        let Some((from, to)) = both.next() else {
-            return;
-        };
-        let recipe = self.decoding.running();
-        let decoder = |id: &str| recipe.analyses.iter().any(|a| a.id == id);
-        let over = |tables: Vec<Persistence>| {
-            let named = |view| renamed(view, |c| self.taken_as(shown, c), decoder);
+    /// Goes on with the persistence views as the reader had them on `shown`, a merge that this one has
+    /// taken in, whose decoders go by `decoders` here.
+    fn lay_over(&mut self, shown: &Capture, decoders: &Decoders) {
+        let reads = |id: &str| (decoders.tables.iter()).any(|d| d.id == decoders.named(id));
+        let over = |view: &Persistence| {
+            let on = &view.traces.first()?.channel;
+            let align = shown.aligned(on)?;
+            // One that came with its recording is moved with it again.
+            let came = shown.begun.came.iter().any(|(_, id)| *id == view.id);
+            let stays = match came {
+                true => 0,
+                false => carry::rescale(align, shown.timebase, self.timebase),
+            };
+            let mut named = renamed(view, |c| self.taken_as(shown, c), reads)?;
+            decoders.lay(&mut named);
             let laid = Laid {
-                tables: tables.iter().filter_map(named).collect(),
-                on: from,
+                tables: vec![named],
+                on: shown.axis_by(on, align)?,
                 left_out: 0,
             };
-            laid.over(to, self.length)
+            let to = self.axis_by(&self.taken_as(shown, on)?, stays)?;
+            laid.over(to, self.length).pop()
         };
         let was = &shown.folding.lays;
-        let (mine, opened) = (over(was.written()), over(was.opened()));
-        self.folding.lays.resume(Vec::new(), mine);
-        self.folding.lays.open(opened);
-        self.folding.lays.show(shown.folding.shown());
+        let (then, now) = (was.filed(), self.folding.lays.filed().to_vec());
+        let own = |id: &str| now.iter().find(|v| v.id == id).cloned();
+        let mine = was.written();
+        let mine = mine.iter().filter_map(|view| match then.contains(view) {
+            true => own(&view.id),
+            false => over(view),
+        });
+        let new = |v: &&Persistence| then.iter().all(|t| t.id != v.id);
+        let mine = mine.chain(now.iter().filter(new).cloned()).collect();
+        let opened = was.opened().iter().filter_map(over).collect();
+        let lays = &mut self.folding.lays;
+        lays.resume(now, mine);
+        lays.open(opened);
+        lays.show(shown.folding.shown());
     }
 
-    /// The axis this merge shows by where the source of `channel` lies on it.
-    fn axis_by(&self, channel: &str) -> Option<Axis> {
-        let merging = self.stage.merging()?;
-        let input = merging.channels.iter().find(|c| c.name == channel)?.input;
+    /// The persistence views that came with the recordings merged here.
+    fn come_with(&self) -> Vec<(usize, String)> {
+        let views = self.folding.lays.filed().iter();
+        let with = |v: &Persistence| Some((self.input(&v.traces.first()?.channel)?, v.id.clone()));
+        views.filter_map(with).collect()
+    }
+
+    /// Has the persistence views that came along move with their recordings, where the shape has the
+    /// notes by `moves`, as Save has them do: as one on no channel. One set up on the merge stays where
+    /// it shows.
+    pub(super) fn move_views(&mut self, moves: &NoteMoves) {
+        let Some(merging) = self.stage.merging() else {
+            return;
+        };
+        let by = |k: usize| {
+            let own = merging.channels.iter().filter(|c| c.input == k);
+            moves.of(&own.map(|c| c.name.clone()).collect::<Vec<_>>(), None)
+        };
+        let now: Vec<i64> = (0..merging.inputs.len()).map(by).collect();
+        let was = std::mem::replace(&mut self.begun.moved, now.clone());
+        if was == now || self.begun.came.is_empty() {
+            return;
+        }
+        let moved = |mut view: Persistence| {
+            let came = self.begun.came.iter().find(|(_, id)| *id == view.id);
+            if let (Some((k, _)), Some(SpanOf::Ticks { start, end })) = (came, &mut view.span) {
+                let by = now[*k] - was.get(*k).copied().unwrap_or(0);
+                (*start, *end) = (*start + by, *end + by);
+            }
+            view
+        };
+        let lays = &mut self.folding.lays;
+        let filed: Vec<_> = lays.filed().iter().cloned().map(moved).collect();
+        let mine = lays.written().into_iter().map(moved).collect();
+        lays.saved(filed.clone());
+        lays.resume(filed, mine);
+    }
+
+    /// Which of the recordings merged here `channel` came from.
+    fn input(&self, channel: &str) -> Option<usize> {
+        let mut channels = self.stage.merging()?.channels.iter();
+        Some(channels.find(|c| c.name == channel)?.input)
+    }
+
+    /// How far what came with the recording of `channel` is moved here.
+    fn aligned(&self, channel: &str) -> Option<i64> {
+        let moved = self.begun.moved.get(self.input(channel)?);
+        Some(moved.copied().unwrap_or(0))
+    }
+
+    /// The axis this merge shows, by where the source of `channel` lies on it with its recording
+    /// aligned by `align`.
+    fn axis_by(&self, channel: &str, align: i64) -> Option<Axis> {
         let c = self.channels.iter().position(|c| c.name == channel)?;
-        let mapping = self.viewer.recording(|r| r.mapping(c)).ok()?;
-        let align = (self.stage.shaping()).map_or(0, |shaping| shaping.shape.align(input));
+        let mapping = (self.viewer).recording(|r| r.moved(&[])?.mapping(c)).ok()?;
         Some(Axis {
             timebase: self.timebase,
             origin: mapping.origin() + align,
@@ -151,50 +244,18 @@ impl Capture {
         })
     }
 
-    /// The sidecar it shows, its recording's own where no other is over that.
-    fn showing_sidecar(&self) -> Option<Arc<Sidecar>> {
-        let own = || self.viewer.recording(bundled).map(Arc::new);
-        self.annotating.read_sidecar().or_else(own)
-    }
-
-    /// What Save has go along of what is on the recording this merge began with.
-    pub(super) fn on_first(&self) -> Option<OnFirst> {
-        let First { capture, .. } = &**self.begun.first.as_ref()?;
-        let merging = self.stage.merging()?;
-        let names = self.saved_names();
-        let saved = |own: &str, name: &str| {
-            let c = self.channels.iter().position(|c| c.name == name)?;
-            self.saves(c).then(|| (own.to_owned(), names[c].clone()))
-        };
-        let channels = merging.channels.iter().filter(|c| c.input == 0);
-        Some(OnFirst {
-            name: merging.inputs[0].name.clone(),
-            source: capture.source.clone(),
-            sidecar: capture.showing_sidecar(),
-            bundled: capture.annotating.read_sidecar().is_none(),
-            laid: capture.folding.lays.written(),
-            channels: channels.filter_map(|c| saved(&c.own, &c.name)).collect(),
+    /// What the reader made of the decoders this merge opened with, where they're others now.
+    pub(super) fn redone(&self) -> Option<Redone> {
+        let (was, now) = (&self.begun.brought, &self.decoding.recipe);
+        let [before, mine] = [was, now].map(|recipe| self.by_saved_channels(recipe));
+        let own = |id: &String| was.analyses.iter().all(|a| a.id != *id);
+        let own = now.analyses.iter().filter(|a| own(&a.id));
+        let left_out = own.filter(|a| mine.iter().all(|m| m.id != a.id)).count();
+        (was != now).then_some(Redone {
+            was: before,
+            mine,
+            left_out,
         })
-    }
-
-    /// The decoders on this merge for Save, and what it says they are on: the recording they came with,
-    /// or the merge once others are on it.
-    pub(super) fn merge_decoders(&self) -> (Carried, String) {
-        let first = self.begun.first.as_ref();
-        let first = first.filter(|_| self.decoding.recipe == self.begun.brought);
-        let of = first.and(self.stage.merging()).map(|m| &m.inputs[0].name);
-        let of = of.map_or("the merge", String::as_str);
-        (self.decoders_by_saved_name(), of.to_owned())
-    }
-
-    /// What is said under a merge's rows of the notes on its recordings.
-    pub(super) fn coming_along(&self) -> String {
-        let first = self.begun.first.as_ref().zip(self.stage.merging());
-        let on = first.map(|(first, merging)| {
-            let views = first.capture.folding.lays.written().len();
-            (merging.inputs[0].name.as_str(), first.notes(), views)
-        });
-        coming_along(on)
     }
 
     /// What is on this merge has changes that aren't saved.

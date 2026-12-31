@@ -85,11 +85,13 @@ impl Tab {
             }
         }
         // One that opens while an ask waits keeps until it is answered, and while the export form is
-        // open until it closes: they are about the capture shown. So is a Save, until it's done.
-        let saving = self.capture.as_ref().is_some_and(Capture::saving);
+        // open until it closes: they are about the capture shown. So is a Save, until it's done, and a
+        // change to what is on it, which goes along into a merge.
+        let busy = |c: &Capture| c.saving() || c.changing();
+        let busy = self.capture.as_ref().is_some_and(busy);
         if self.leaving.is_none()
             && !self.exporting()
-            && !saving
+            && !busy
             && let Some((opening, done)) = landed(&mut self.opening, |o| &o.result)
         {
             self.land(shared, ctx, opening, done);

@@ -33,7 +33,7 @@
         {"fn":"taken","args":{"names":["a.tickwave","notes.toml"],"shown":true},"expect":{"take":"open","recording":"a.tickwave","sidecar":["notes.toml"]},"note":"With a recording among them, a recording shown changes nothing.","only":"native"},
         {"fn":"taken","args":{"names":["notes.annotations.toml"],"shown":true,"shaped":"capture"},"expect":{"take":"refuse","say":"A capture takes no sidecar: notes on it go in the editor, and Save carries them into the recording."},"note":"Over a capture shaped, whose notes go in its editor, a sidecar dropped alone isn't read.","only":"native"},
         {"fn":"taken","args":{"names":["notes.annotations.toml","notes.swd.jsonl"],"shown":true,"shaped":"capture"},"expect":{"take":"refuse","say":"A capture takes no sidecar: notes on it go in the editor, and Save carries them into the recording."},"note":"Nor with its included files.","only":"native"},
-        {"fn":"taken","args":{"names":["notes.annotations.toml"],"shown":true,"shaped":"merge"},"expect":{"take":"refuse","say":"A merge being made has no annotations to edit: Save it, then edit the recording Save writes."},"note":"Over a merge being made, which has no annotations to edit.","only":"native"},
+        {"fn":"taken","args":{"names":["notes.annotations.toml"],"shown":true,"shaped":"merge"},"expect":{"take":"refuse","say":"A merge being made has its notes as they are: Save it, then edit the recording Save writes."},"note":"Over a merge being made, whose annotations aren't edited.","only":"native"},
         {"fn":"taken","args":{"names":["a.tickwave"],"shown":true,"shaped":"capture"},"expect":{"take":"open","recording":"a.tickwave","sidecar":[]},"note":"A recording opens over a capture shaped as over any.","only":"native"}
       ]
     },

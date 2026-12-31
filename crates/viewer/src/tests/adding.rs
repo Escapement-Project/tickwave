@@ -60,9 +60,9 @@ fn content_id(name: &str) -> String {
 }
 
 /// A recording added to the one shown merges with it: the preview is the CLI's merge of every
-/// channel of both (merged.json), with none of their annotations, named for both; a third, of a
-/// name the merge has, comes in as `name (2)`, its channels named apart by its stem. No note can be
-/// written on the preview, and a drop opens what it drops, as before.
+/// channel of both (merged.json), named for both, and has their notes, which its foot opens; a third,
+/// of a name the merge has, comes in as `name (2)`, its channels named apart by its stem. No note can
+/// be written on the preview, and a drop opens what it drops, as before.
 #[test]
 fn a_recording_added_merges_with_the_one_shown() {
     let ctx = desktop_context();
@@ -92,23 +92,12 @@ fn a_recording_added_merges_with_the_one_shown() {
         .viewer()
         .recording(|r| r.content_id().unwrap().to_string());
     assert_eq!(id, content_id("every channel of both"));
-    let bundled = (capture.viewer()).recording(|r| r.bundled_sidecar(1 << 20).unwrap());
-    assert!(bundled.is_none(), "the preview carries no annotations");
 
-    // The foot has no notes to open: there are none, and none can be written on it.
     open_list(&mut app, List::Notes);
     let said = quiet(&mut app, &ctx);
-    assert!(
-        !app.tab.capture.as_mut().unwrap().shelf_mut().shows(),
-        "{said:?}"
-    );
-    assert!(
-        !said
-            .iter()
-            .any(|(l, _)| l == "New…" || l.ends_with("notes")),
-        "{said:?}"
-    );
-    // Nor does a right click offer a note.
+    let has = |label: &str| said.iter().any(|(l, _)| l == label);
+    assert!(has("5 notes") && !has("New…"), "{said:?}");
+    // A right click offers none either.
     let capture = app.tab.capture.as_mut().unwrap();
     let all = capture.extent().unwrap();
     capture.place_cursors([all.start, all.end]);

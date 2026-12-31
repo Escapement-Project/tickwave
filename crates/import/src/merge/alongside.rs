@@ -1,14 +1,16 @@
 //! What a merge brings along of its inputs' notes, before there is a merge: for a viewer that draws the
 //! recordings on one axis itself, as the page does.
 
+use std::collections::HashMap;
+
 use escapement_tickwave_format::annotations::Citation;
 use escapement_tickwave_format::model::{
     Analog, Channel, ChannelData, Digital, Ratio, Recording, Samples, Shaping, Source, SourceFormat,
 };
-use toml_edit::Item;
+use toml_edit::{Array, Item};
 
 use super::along::{Along, DECODER, GENERATED, OVERLAY, VIEW, WRITTEN, along};
-use super::trim::{Output, Sidecar, bundle, tables, text};
+use super::trim::{Output, Sidecar, bundle, put, tables, text};
 use super::{Error, Input, Layout, Merged, Note, Plan, Settings, encoded, options, plan};
 use crate::convert::Progress;
 
@@ -27,7 +29,7 @@ pub fn alongside<F: Output>(
         mut notes,
         ..
     } = plan(inputs, settings)?;
-    let Along { sidecar, loose } = along(inputs, (&layout, &derived), settings, &[], &mut notes)?;
+    let Along { sidecar, loose } = along(inputs, (&layout, &derived), &[], &mut notes)?;
     let options = options(settings, "merge");
     let header = encoded(empty(&layout, inputs), Vec::new(), options, progress, out)?;
     if let Some(mut sidecar) = sidecar {
@@ -40,31 +42,39 @@ pub fn alongside<F: Output>(
         header,
         notes,
         sidecar: None,
-        places: Vec::new(),
         loose,
     })
 }
 
 /// What `notes`, a merge's or `alongside`'s, count of what comes along of the recordings `names`, for a
-/// reader who adds one to another; empty for nothing. `later` where what a view works out itself shows
-/// only in the recording saved.
-pub fn coming_along(notes: &[Note], names: &[impl AsRef<str>], later: bool) -> String {
-    let (each, waiting) = by_recording(notes, names);
-    if each.is_empty() {
-        return String::new();
+/// reader who adds one to another, and which files stay behind whole; empty for nothing. `later` says
+/// which show only in the recording saved: decoders, shared rows, persistence views.
+pub fn coming_along(notes: &[Note], names: &[impl AsRef<str>], later: [bool; 3]) -> String {
+    let (each, worked) = by_recording(notes, names);
+    let mut says = Vec::new();
+    if !each.is_empty() {
+        says.push(format!("What comes along: {}.", each.join("; ")));
     }
-    let mut says = format!("What comes along: {}.", each.join("; "));
-    let all: usize = waiting.iter().sum();
-    if later && all > 0 {
-        let kinds = waiting
-            .iter()
-            .zip(["decoder", "shared row", "persistence view"]);
-        let kinds = kinds.filter(|(count, _)| **count > 0);
-        let kinds: Vec<String> = kinds.map(|(&count, one)| plural(count, one)).collect();
+    let kinds = ["decoder", "shared row", "persistence view"];
+    let waiting = worked.into_iter().zip(kinds).zip(later);
+    let waiting = waiting.filter(|((count, _), later)| *later && *count > 0);
+    let (counts, kinds): (Vec<usize>, Vec<String>) = waiting
+        .map(|((count, one), _)| (count, plural(count, one)))
+        .unzip();
+    let all: usize = counts.iter().sum();
+    if all > 0 {
         let show = if all == 1 { "shows" } else { "show" };
-        says += &format!(" The {} {show} once you've saved.", listed(&kinds));
+        says.push(format!("The {} {show} once you've saved.", listed(&kinds)));
     }
-    says
+    says.extend(notes.iter().filter_map(|note| {
+        let (file, why) = match note {
+            Note::Unread { file, .. } => (file, "it doesn't read"),
+            Note::OtherRecording { file, .. } => (file, "it was made for another recording"),
+            _ => return None,
+        };
+        Some(format!("Nothing of {file} comes along: {why}."))
+    }));
+    says.join(" ")
 }
 
 /// What `notes`, a merge's, say once it's saved: first what came along of the recordings `names`, then
@@ -171,6 +181,22 @@ fn empty(layout: &Layout, inputs: &[Input]) -> Recording {
 }
 
 impl Sidecar {
+    /// Has the annotations `loose`, which are on no channel, be on those that `layout` has of the input
+    /// each is of.
+    pub(super) fn on_channels(&mut self, loose: &[Vec<String>], layout: &Layout) {
+        let of = (loose.iter().enumerate())
+            .flat_map(|(input, ids)| ids.iter().map(move |id| (id.as_str(), input)));
+        let of: HashMap<&str, usize> = of.collect();
+        tables(self.hand.as_table_mut(), "annotation", |table| {
+            if let Some(&input) = text(table, "id").and_then(|id| of.get(id)) {
+                let own = layout.channels.iter().filter(|c| c.input == input);
+                let own: Array = own.map(|c| c.name.as_str()).collect();
+                put(table, "channels", own.into());
+            }
+            true
+        });
+    }
+
     fn notes_alone(&mut self) {
         let hand = self.hand.as_table_mut();
         let mut decoders = Vec::new();
@@ -213,17 +239,32 @@ mod tests {
         let what = "What comes along: 1,234 notes, 2 decoders and 6 persistence views on a.tickwave; \
                     1 note on b.tickwave.";
         let later = " The decoders and persistence views show once you've saved.";
-        assert_eq!(coming_along(&both, &names, true), format!("{what}{later}"));
-        assert_eq!(coming_along(&both, &names, false), what);
+        let all = [true; 3];
+        assert_eq!(coming_along(&both, &names, all), format!("{what}{later}"));
+        assert_eq!(coming_along(&both, &names, [false; 3]), what);
+        assert_eq!(
+            coming_along(&both, &names, [false, true, true]),
+            format!("{what} The persistence views show once you've saved.")
+        );
         let one = [carried(2, &[(1, DECODER)])];
         let what =
             "What comes along: 1 decoder on b.tickwave. The decoder shows once you've saved.";
-        assert_eq!(coming_along(&one, &names, true), what);
+        assert_eq!(coming_along(&one, &names, all), what);
         assert_eq!(
-            coming_along(&both[2..], &names, true),
+            coming_along(&both[2..], &names, all),
             "What comes along: 1 note on b.tickwave."
         );
-        assert_eq!(coming_along(&both[1..2], &names, true), "");
+        assert_eq!(coming_along(&both[1..2], &names, all), "");
+        let unread = Note::Unread {
+            input: 1,
+            stem: String::new(),
+            file: "a.annotations.toml".into(),
+        };
+        assert_eq!(
+            coming_along(&[unread, both[2].clone()], &names, all),
+            "What comes along: 1 note on b.tickwave. Nothing of a.annotations.toml comes along: it \
+             doesn't read."
+        );
         let came = "What came along: 1,234 notes, 2 decoders and 6 persistence views on a.tickwave; \
                     1 note on b.tickwave.";
         assert_eq!(

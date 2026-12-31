@@ -12,7 +12,6 @@ use escapement_tickwave_desktop::rfd::AsyncFileDialog;
 use escapement_tickwave_egui::view::format::annotations;
 use escapement_tickwave_egui::view::format::header::{ContentId, Header};
 use escapement_tickwave_files::{Staged, same_file};
-use escapement_tickwave_import::convert::{Pass, Progress, Step};
 use escapement_tickwave_import::merge::{self, trim::trim};
 use escapement_tickwave_import::sidecar;
 
@@ -20,6 +19,7 @@ use super::decoded::Known;
 use super::{After, Document, Outcome, check, message};
 use crate::annotation_bundle::{self, Filed, Within};
 use crate::carry::{self, Opens};
+use crate::convert::Progress;
 use crate::folders::filename;
 use crate::merge::stem_of;
 use crate::sidecar::Sidecar;
@@ -273,6 +273,8 @@ impl Document {
         // A copy's file is another than Save's.
         let makes = self.makes.clone().filter(|_| output == Output::Recording);
         let filed = self.on_file().filter(|_| output == Output::Recording);
+        let progress = Progress::new(ctx);
+        let cutting = Arc::clone(&progress);
         self.run(ctx, "write annotations", After::Other, move || {
             let (hand, mut sidecar, said) =
                 opening(&opens, &hand, (&standing, &gone), &home, &header)?;
@@ -308,7 +310,7 @@ impl Document {
                     let held = !annotations::hand_written_holds(&hand).is_empty();
                     let files = (held || !sidecar.files.is_empty())
                         .then(|| sidecar.bundle_files(hand.clone()));
-                    trimmed(&capture, from..to, &path, files, over)
+                    trimmed(&capture, from..to, &path, files, over, &progress)
                 }
                 Output::Recording | Output::RecordingCopy => {
                     let expected = viewer.recording(|r| r.content_id());
@@ -327,6 +329,8 @@ impl Document {
                 }
             }
         });
+        let cuts = matches!(output, Output::Stretch { .. }) && self.pending.is_some();
+        self.cutting = cuts.then_some(cutting);
     }
 }
 
@@ -435,15 +439,6 @@ fn opening(
     Ok((hand, sidecar, said))
 }
 
-/// The editor's worker shows no passes.
-struct Unseen;
-
-impl Progress for Unseen {
-    fn start(&self, _: Pass<'_>, _: u64) -> Step {
-        Arc::new(|_| {})
-    }
-}
-
 /// Writes the ticks `stretch` of the recording `capture` holds, with what of its sidecar `files` lies
 /// there, at `path`; over a file there where `over`.
 fn trimmed(
@@ -452,6 +447,7 @@ fn trimmed(
     path: &Path,
     files: Option<BTreeMap<String, String>>,
     over: bool,
+    progress: &Progress,
 ) -> Result<Outcome, String> {
     if over && same_file(&capture.path(), path) {
         return Err("The stretch can't take the place of the recording it's cut from.".into());
@@ -468,7 +464,10 @@ fn trimmed(
         false => Staged::creating(path),
     };
     let mut out = out.map_err(message)?;
-    let done = trim(&open, stretch, &filename(path), &Unseen, out.file()).map_err(message)?;
+    let done = trim(&open, stretch, &filename(path), progress, out.file()).map_err(message)?;
+    if progress.cancelled() {
+        return Err(message(merge::Error::Stopped));
+    }
     out.place().map_err(message)?;
     let mut said = format!("Saved {}", path.display());
     let notes = |n: usize| format!("{n} annotation{}", if n == 1 { "" } else { "s" });

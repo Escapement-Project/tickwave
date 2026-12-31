@@ -1,7 +1,7 @@
 //! The notes made on a capture and its decoders, and how its view stands, carried into the sidecar
 //! of the recording Save writes from it, as the Open page carries them (site/carry.ts;
-//! testdata/view/carry.json). What is on a merge's first recording is placed in the merge first
-//! (`first`).
+//! testdata/view/carry.json). A merge carries what is on its recordings itself (`import::merge`),
+//! which `on` gives it as the reader has it.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -16,11 +16,13 @@ use escapement_tickwave_format::times::Time;
 
 use crate::capture_words::exact_time;
 
-mod first;
+mod decoders;
 mod laid;
+mod on;
 
-pub use first::{Merge, OnFirst};
+pub use decoders::{Decoders, Redone};
 pub use laid::Laid;
+pub use on::On;
 
 /// A hand-written note on the capture, with its ticks as the file holds them, unmoved.
 #[derive(Clone, Debug)]
@@ -117,22 +119,37 @@ pub struct Opens {
 }
 
 impl Opens {
+    /// Names what it says of decoders as `decoders` does.
+    pub fn go_by(&mut self, decoders: &Decoders) {
+        self.expected = decoders.expected(&self.expected);
+        for id in self.hidden.iter_mut().flatten() {
+            *id = decoders.named(id);
+        }
+        for view in self.laid.iter_mut().flat_map(|laid| &mut laid.tables) {
+            decoders.lay(view);
+        }
+    }
+
     /// As the sidecar of the recording `header` describes stores it, one just written, and what Save
-    /// says of it; None where that opens so with nothing stored. Its channels are in an order of
-    /// their own, which isn't stored where all of them show.
-    pub fn stored(&self, header: &Header) -> Option<(Op, String)> {
+    /// says of it; None where that opens so as it is, which `was` says of a merge's. Its channels are
+    /// in an order of their own, which isn't stored where all of them show.
+    pub fn stored(&self, header: &Header, was: &View) -> Option<(Op, String)> {
         let (mut channels, window) = self.in_order(header);
         if channels.len() == names(header).len() {
             channels.clear();
         }
-        let hidden = self.hidden.clone().filter(|hidden| !hidden.is_empty());
+        let hidden = (self.hidden.clone()).filter(|now| !same(now, &was.hidden_decoders));
         let decoders = hidden.as_ref().map_or(0, Vec::len);
         let opens = opens_text(&channels, window.is_some(), header, decoders);
+        let expected = expected_in(Some(was));
+        let expects = self.expected.len() != expected.len()
+            || !self.expected.iter().all(|e| expected.contains(e));
         let said: Vec<String> = (opens.into_iter())
-            .chain((!self.expected.is_empty()).then(|| EXPECTED.to_owned()))
+            .chain(expects.then(|| EXPECTED.to_owned()))
             .collect();
+        let stands = said.is_empty() && hidden.is_none();
         let op = with_expected(view(channels, window, hidden, header), &self.expected);
-        (!said.is_empty()).then(|| (op, said.join(" ")))
+        (!stands).then(|| (op, said.join(" ")))
     }
 
     /// The channels of the recording `header` describes that are shown, none where they are all of
@@ -162,9 +179,7 @@ impl Opens {
             Some(span).filter(|s| *s != (0..header.length)),
         );
         let now = self.in_order(header);
-        let sorted = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
-        let hidden =
-            (self.hidden.clone()).filter(|now| sorted(now) != sorted(&was.hidden_decoders));
+        let hidden = (self.hidden.clone()).filter(|now| !same(now, &was.hidden_decoders));
         if now == stored && hidden.is_none() {
             return Ok((hand.to_owned(), None));
         }
@@ -191,6 +206,11 @@ impl Opens {
         let to = Axis::of(header.timebase, &header.sources);
         window_in(window, *from, to, header.length)
     }
+}
+
+/// Whether `a` and `b` are the same ids, in whatever order.
+fn same(a: &[String], b: &[String]) -> bool {
+    a.iter().collect::<BTreeSet<_>>() == b.iter().collect()
 }
 
 /// What Save says where it keeps the errors a reader expects.
@@ -334,8 +354,6 @@ pub struct Saved {
     pub from: Axis,
     pub to: Axis,
     pub length: i64,
-    /// Of what notes name, a decoded item or a program's note, what the saved recording has.
-    pub there: Vec<String>,
 }
 
 impl Saved {
@@ -396,11 +414,8 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
     let every = alike(saved.channels.iter().map(|(_, k)| k.moved));
     let mut out = Carried::default();
     for n in notes {
-        if let Some(named) = &n.fields.target {
-            match saved.there.contains(named) {
-                true => out.fields.push(n.fields.clone()),
-                false => out.aliases += 1,
-            }
+        if n.fields.target.is_some() {
+            out.aliases += 1;
             continue;
         }
         let on = n.channels.as_ref().filter(|c| !c.is_empty());
@@ -602,7 +617,6 @@ mod tests {
                 from: axis(&s["from"]),
                 to: axis(&s["to"]),
                 length: s["to"]["length"].as_i64().unwrap(),
-                there: Vec::new(),
             };
             let carried = carry(&notes, &tables, &saved);
             let e = &case["expect"];
@@ -635,7 +649,7 @@ mod tests {
             let name = row["name"].as_str().unwrap();
             let header = recording(row);
             let opens = standing(row, &row["from"]);
-            let (op, said) = opens.stored(&header).unzip();
+            let (op, said) = opens.stored(&header, &View::default()).unzip();
             assert_eq!(said.as_deref(), row["said"].as_str(), "{name}");
             let expected = row["expect"].as_object().map(|e| {
                 let time = |key| {
@@ -751,14 +765,14 @@ mod tests {
         };
         let bytes = include_bytes!("../../../web/fixtures/identify-swd.tickwave").to_vec();
         let header = crate::annotation_bundle::footer(&bytes).unwrap().header;
-        let (op, said) = opens.stored(&header).unwrap();
+        let (op, said) = opens.stored(&header, &View::default()).unwrap();
         assert_eq!(said, EXPECTED);
         let id = &header.content_id;
         let new = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
         let hand = edit::edit(&new, &op).unwrap();
         let view = annotations::view(&hand, &header).unwrap();
         assert_eq!(expected_in(view.as_ref()), expected);
-        assert!(Opens::default().stored(&header).is_none());
+        assert!(Opens::default().stored(&header, &View::default()).is_none());
     }
 
     /// One that opens with a channel taken out opens without it, and else as it did.

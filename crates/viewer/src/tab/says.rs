@@ -97,8 +97,7 @@ impl Tab {
             Some(opens) if opens.address => Some(Way::Stop),
             Some(_) => None,
             None => {
-                let saves =
-                    (self.capture.as_ref()).is_some_and(|c| c.saving() || c.decodes_to_save());
+                let saves = (self.capture.as_ref()).is_some_and(|c| c.saving() || c.writes());
                 saves.then_some(Way::CancelSave)
             }
         }

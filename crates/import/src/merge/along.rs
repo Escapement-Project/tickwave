@@ -19,7 +19,7 @@ use self::cut::{Cut, list, named, rows};
 use self::names::Names;
 use self::own::{Own, Program};
 use super::trim::{Hand, Sidecar, put, tables, text};
-use super::{Error, Input, Layout, Note, Place, Settings, Shared};
+use super::{Error, Input, Layout, Note, Place, Shared};
 
 mod cut;
 mod names;
@@ -107,15 +107,14 @@ struct Part {
 }
 
 impl Part {
-    /// Of `own`, onto an axis that ticks at `timebase`; without the hand-written file's own but its
-    /// roles where `whole` is false.
-    fn of(mut own: Own<'_>, timebase: Ratio, whole: bool, room: &mut Room) -> Result<Self, Error> {
+    /// Of `own`, onto an axis that ticks at `timebase`.
+    fn of(mut own: Own<'_>, timebase: Ratio, room: &mut Room) -> Result<Self, Error> {
         let (mut left, mut notes, mut broken) = (Left::default(), Vec::new(), Vec::new());
         let mut programs = own.generated(&mut left, &mut broken);
         // One that no annotation of comes along may still declare a role that others paint with.
         programs.retain(|p| !p.lines.is_empty() || p.head.contains_key("role"));
         let (input, heads) = (own.input, own.heads());
-        let mut text = own.hand.replace("\r\n", "\n");
+        let text = own.hand.replace("\r\n", "\n");
         let (roles, problems) = annotations::roles(&text, &heads);
         if !problems.is_empty() {
             let (number, stem) = (own.number, &input.stem);
@@ -135,10 +134,6 @@ impl Part {
             says,
             gone: gone.clone(),
         }));
-        if !whole {
-            notes.extend(left_to_the_viewer(&own, &mut hand));
-            text = hand.to_string();
-        }
         let mut cut = Cut {
             hand: Hand::of(&own, &text, timebase),
             own: &own,
@@ -300,45 +295,6 @@ fn kind_of(table: &dyn TableLike) -> Option<String> {
         Anchor::Kind { kind } => Some(kind),
         _ => None,
     }
-}
-
-/// Takes out of `hand`, `own`'s hand-written file, what a viewer puts in the merge itself, and says so.
-// Goes, with `Settings::hand_written`, once both viewers leave that to the merge.
-fn left_to_the_viewer(own: &Own<'_>, hand: &mut DocumentMut) -> Vec<Note> {
-    let mut count = |key: &str| {
-        let mut count = 0;
-        tables(hand, key, |_| {
-            count += 1;
-            false
-        });
-        count
-    };
-    let written = count("annotation");
-    let counts = [
-        ("decode", DECODER),
-        ("overlay", OVERLAY),
-        ("persistence", VIEW),
-    ];
-    let mut counts = Vec::from(counts.map(|(key, what)| (count(key), what)));
-    counts.retain(|(count, _)| *count > 0);
-    hand.remove("view");
-    let (input, stem) = (own.number, own.input.stem.clone());
-    let mut notes = Vec::new();
-    if written > 0 {
-        notes.push(Note::HandWrittenLeftOut {
-            input,
-            stem: stem.clone(),
-            count: written,
-        });
-    }
-    if !counts.is_empty() {
-        notes.push(Note::TablesLeftOut {
-            input,
-            stem,
-            counts,
-        });
-    }
-    notes
 }
 
 /// Leaves behind what would be false of `parts` together: a persistence view taken around each
@@ -537,7 +493,6 @@ pub(super) struct Along {
 pub(super) fn along(
     inputs: &[Input],
     (layout, derived): (&Layout, &[(usize, String, String)]),
-    settings: &Settings,
     shared: &[Shared],
     notes: &mut Vec<Note>,
 ) -> Result<Along, Error> {
@@ -550,12 +505,7 @@ pub(super) fn along(
     let mut parts = Vec::new();
     for input in inputs.iter().enumerate() {
         if let Some(own) = Own::of(input, layout, derived, notes)? {
-            parts.push(Part::of(
-                own,
-                layout.timebase,
-                settings.hand_written,
-                &mut room,
-            )?);
+            parts.push(Part::of(own, layout.timebase, &mut room)?);
         }
     }
     leave_false(&mut parts);

@@ -45,30 +45,6 @@ fn moved(table: &Persistence, from: Axis, to: Axis, length: i64) -> Persistence 
 }
 
 impl Opens {
-    /// Has the views `first`, on the axis `on` of a recording `length` ticks long, before those there
-    /// are: one of these whose id is among them takes another.
-    pub fn lay_before(&mut self, first: Laid, (on, length): (Axis, i64)) {
-        let Some(own) = self.laid.take() else {
-            let any = !first.tables.is_empty() || first.left_out > 0;
-            self.laid = any.then_some(first);
-            return;
-        };
-        let mut all = Laid {
-            tables: first.over(on, length),
-            on,
-            left_out: first.left_out + own.left_out,
-        };
-        for mut view in own.over(on, length) {
-            let taken = |id: &str| all.tables.iter().any(|v| v.id == id);
-            if taken(&view.id) {
-                let mut others = (2..).map(|n| format!("{}-{n}", view.id));
-                view.id = others.find(|id| !taken(id)).unwrap_or_default();
-            }
-            all.tables.push(view);
-        }
-        self.laid = Some(all);
-    }
-
     /// `hand`, the sidecar of the recording `header` describes, with the persistence views there are
     /// now in place of its own, and what Save says of that.
     pub fn laid_in(

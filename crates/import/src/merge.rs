@@ -454,10 +454,10 @@ pub struct Settings {
     /// merged recording then bundles nothing, and `Merged::sidecar` holds its whole sidecar,
     /// tables and carried generator files, to go beside it.
     pub overlay: bool,
-    /// What the inputs' hand-written files hold comes along. A viewer that puts its own there says
-    /// false, and only their roles do.
-    // Goes once both viewers leave that to the merge.
-    pub hand_written: bool,
+    /// For a viewer that shows the merge before it's saved, and moves its channels: a hand-written
+    /// annotation on no channel, which is about all of its recording, is written on the channels of
+    /// that, to go with them.
+    pub preview: bool,
 }
 
 impl Default for Settings {
@@ -474,7 +474,7 @@ impl Default for Settings {
             block_kib: 1024,
             stem: "merged".into(),
             overlay: false,
-            hand_written: true,
+            preview: false,
         }
     }
 }
@@ -499,19 +499,6 @@ pub enum Note {
         input: usize,
         what: &'static str,
         names: Vec<(String, String)>,
-    },
-    /// Hand-written annotations not carried, since `Settings::hand_written` says so.
-    HandWrittenLeftOut {
-        input: usize,
-        stem: String,
-        count: usize,
-    },
-    /// What else a hand-written file holds, which is the input's too: how many of each, by what
-    /// they're called.
-    TablesLeftOut {
-        input: usize,
-        stem: String,
-        counts: Vec<(usize, &'static str)>,
     },
     /// A sidecar file that doesn't read, left out.
     Unread {
@@ -617,20 +604,6 @@ impl std::fmt::Display for Note {
             Note::Renamed { input, what, names } => {
                 write!(f, "input {input}: {}", renamed(what, names))
             }
-            Note::HandWrittenLeftOut { input, stem, count } => write!(
-                f,
-                "input {input} ({stem}): {} left out, since their times are the input's",
-                counted(&[(*count, "hand-written annotation")])
-            ),
-            Note::TablesLeftOut {
-                input,
-                stem,
-                counts,
-            } => write!(
-                f,
-                "input {input} ({stem}): {} left out: add what you need to the merge again",
-                counted(counts)
-            ),
             Note::Unread { input, stem, file } => write!(
                 f,
                 "input {input} ({stem}): its sidecar's {file} does not read, and is left out"
@@ -769,8 +742,6 @@ pub struct Merged {
     /// The merged recording's whole sidecar where it bundles none, to go beside it: each file's
     /// name and text, the hand-written file first. Only `Settings::overlay` gives one.
     pub sidecar: Option<Vec<(String, String)>>,
-    /// Where what lies on each input's axis went; None for one whose sources the axis can't place.
-    pub places: Vec<Option<Places>>,
     /// By input, the ids of its annotations on no channel. They're about all of its recording, which
     /// the merged one no longer says.
     pub loose: Vec<Vec<String>>,
@@ -2428,7 +2399,7 @@ fn apply(layout: &Layout, inputs: Vec<Recording>) -> Recording {
 
 /// Where a merge puts the annotations of one of its inputs: each by its source's own ticks, so it
 /// keeps the edges it marks.
-pub struct Places {
+struct Places {
     /// The input's channels that the merge takes, derived ones included, by their names in it: each
     /// one's source, and the ticks of that the merge moves it by.
     taken: BTreeMap<String, (usize, i64)>,
@@ -2440,8 +2411,8 @@ pub struct Places {
 }
 
 /// An annotation's place in a merge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
+#[derive(Clone, Copy)]
+enum Place {
     /// None of its channels is taken.
     NoChannel,
     /// Before the merged recording's start, or past its end.
@@ -2499,7 +2470,7 @@ impl Places {
     /// Whether the merge keeps the decoded item that `named` cites, of one of `analyses`, by the tick
     /// it's anchored at: those stay a source's own. None where it cites no item of theirs. `analyses`
     /// read the channels by their names in the input.
-    pub fn cites(&self, analyses: &[Analysis], named: &str) -> Option<bool> {
+    fn cites(&self, analyses: &[Analysis], named: &str) -> Option<bool> {
         let cited = Citation::parse(named).ok()?;
         analyses.iter().find(|a| a.id == cited.analysis)?;
         let kept = wire(analyses, cited.analysis).and_then(|wire| self.kept.get(wire));
@@ -2508,7 +2479,7 @@ impl Places {
 
     /// Of an annotation from `start` to `end` on the input's axis, on `channels`, which measures
     /// `measure`.
-    pub fn at<'c>(
+    fn at<'c>(
         &self,
         channels: impl Iterator<Item = &'c str>,
         measure: Option<&str>,
@@ -2562,6 +2533,21 @@ pub fn merge<F: Output>(
     progress: &dyn Progress,
     out: &mut F,
 ) -> Result<Merged, Error> {
+    merge_with(open, settings, progress, out, |_, files| files)
+}
+
+/// A sidecar's files, by name.
+pub type Files = BTreeMap<String, String>;
+
+/// As `merge`, with the sidecar that `edit` makes of the merged recording's header and the files it
+/// would have, None where it would have none.
+pub fn merge_with<F: Output>(
+    open: &dyn Fn() -> Result<Vec<Input>, Error>,
+    settings: &Settings,
+    progress: &dyn Progress,
+    out: &mut F,
+    edit: impl FnOnce(&Header, Option<Files>) -> Option<Files>,
+) -> Result<Merged, Error> {
     let inputs = open()?;
     if inputs.len() < 2 {
         return Err(Error::TooFew(inputs.len()));
@@ -2572,20 +2558,15 @@ pub fn merge<F: Output>(
         mut notes,
         overlays,
     } = plan(&inputs, settings)?;
-    let Along { sidecar, loose } = along(
-        &inputs,
-        (&layout, &derived),
-        settings,
-        &overlays,
-        &mut notes,
-    )?;
-    let places = (inputs.iter().enumerate())
-        .map(|input| Places::of(input, &layout, &derived).ok())
-        .collect();
+    let Along { mut sidecar, loose } = along(&inputs, (&layout, &derived), &overlays, &mut notes)?;
+    if let Some(sidecar) = sidecar.as_mut().filter(|_| settings.preview) {
+        sidecar.on_channels(&loose, &layout);
+    }
     let options = options(settings, "merge");
     let header = written(open, inputs, &mut layout, options, progress, out)?;
     let name = format!("{}.tickwave", settings.stem);
-    let mut files = sidecar.map(|s| s.files(&name, &settings.stem, header.content_id));
+    let files = sidecar.map(|s| s.files(&name, &settings.stem, header.content_id));
+    let mut files = edit(&header, files);
     // With an overlay to write, the whole sidecar goes beside the merged recording.
     if overlays.is_empty()
         && let Some(files) = files.take()
@@ -2601,7 +2582,6 @@ pub fn merge<F: Output>(
         header,
         notes,
         sidecar,
-        places,
         loose,
     })
 }

@@ -55,7 +55,10 @@ impl Capture {
         self.trail = std::mem::take(&mut shown.trail);
         self.carry_view(shown, &places);
         self.carry_sheet(ctx, shown);
-        self.carry_views(shown);
+        // A merge has gone on from them already.
+        if self.stage.merging().is_none() {
+            self.carry_views(shown);
+        }
         if let Some(note) = shown.navigating.navigation.selected_id() {
             self.navigating.navigation.select_id(&note);
         }

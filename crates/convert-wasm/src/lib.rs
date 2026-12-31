@@ -463,7 +463,7 @@ impl MergeRequest {
             block_kib: self.block_kib,
             stem: self.stem.unwrap_or_else(|| "merged".into()),
             overlay: false,
-            hand_written: true,
+            preview: false,
         };
         (self.inputs, settings)
     }
@@ -538,7 +538,7 @@ pub fn alongside(request: &str, names: &str) -> Result<MergedFile, JsError> {
     let merged =
         merge::alongside(&inputs.map_err(js)?, &settings, &Report, &mut out).map_err(js)?;
     let report = AlongsideReport {
-        says: merge::coming_along(&merged.notes, &names, true),
+        says: merge::coming_along(&merged.notes, &names, [true; 3]),
         loose: merged.loose,
     };
     Ok(MergedFile {

@@ -12,7 +12,6 @@ use icu_normalizer::DecomposingNormalizerBorrowed;
 
 use super::Document;
 use crate::carry;
-use crate::moves::GoesBy;
 
 /// How long an id made from a note's words gets, and how long a role's name can be.
 const LONG: usize = 40;
@@ -93,6 +92,9 @@ where
         _ => Some(new(now)),
     }
 }
+
+/// The channels a note is on, and the one it measures.
+pub type GoesBy<'a> = (&'a [String], Option<&'a str>);
 
 /// What a note goes by where the capture's channels are moved.
 pub fn goes_by(note: &Written) -> GoesBy<'_> {

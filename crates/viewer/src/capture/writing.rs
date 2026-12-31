@@ -11,7 +11,7 @@ use escapement_tickwave_egui::shelf::{
 use escapement_tickwave_egui::view::format::annotations::{Annotation, Citation, Role};
 use escapement_tickwave_egui::view::readouts::Measure;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
-use escapement_tickwave_egui::{Cursors, Palette, SelectedItem, WrittenNote};
+use escapement_tickwave_egui::{Cursors, NoteMoves, Palette, SelectedItem, WrittenNote};
 use escapement_tickwave_format::edit::Fields;
 
 use super::Capture;
@@ -625,9 +625,9 @@ impl Capture {
         }
     }
 
-    /// The capture's shape moved its channels by these ticks, none where it moves none: a note goes with
-    /// its channels, as those that are drawn do.
-    pub(super) fn shape_notes(&mut self, moves: Vec<(String, i64)>) {
+    /// Has the list and the note being written go where the capture's shape has the notes, as those that
+    /// are drawn do.
+    pub(super) fn shape_notes(&mut self, moves: NoteMoves) {
         self.navigating.navigation.shaped(&moves);
         let Some(document) = self.annotating.editing.document_mut() else {
             return;

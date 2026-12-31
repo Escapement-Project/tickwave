@@ -543,6 +543,54 @@ fn a_paint_or_a_note_on_several_channels_goes_with_them_once_they_lie_alike() {
     }
 }
 
+/// A note goes with the recording that its channels are of, and by their own moves where those are
+/// alike; of its channels, by those that Save takes, where it takes any.
+#[test]
+fn a_note_goes_with_its_recording_and_by_the_channels_taken() {
+    let (h, _gate) = shaped(fixture().write(), false);
+    let channels = viewer(&h).recording(|r| r.channels().to_vec());
+    let named =
+        |on: &[usize]| -> Vec<String> { on.iter().map(|&c| channels[c].name.clone()).collect() };
+    let mut shape = ShapeState::default();
+    let goes = |shape: &ShapeState, on: &[usize], measure: Option<usize>| {
+        let measure = measure.map(|c| &*channels[c].name);
+        shape.note_moves(&channels).of(&named(on), measure)
+    };
+    assert_eq!(goes(&shape, &[1], None), 0);
+    let two = vec![("one".into(), vec![0, 1]), ("two".into(), vec![2, 3])];
+    shape.set_groups(two);
+    shape.set_align(1, 1000);
+    shape.set_offset(0, 10);
+    shape.set_offset(3, 30);
+    for (on, measure, by) in [
+        (&[0][..], None, 10),
+        (&[0, 1], None, 0),
+        (&[0, 1], Some(0), 10),
+        (&[2], None, 1000),
+        (&[3], None, 1030),
+        (&[2, 3], None, 1000),
+        (&[2, 3], Some(3), 1030),
+        (&[1, 2], None, 0),
+        (&[1, 2], Some(2), 1000),
+        (&[], None, 0),
+    ] {
+        assert_eq!(goes(&shape, on, measure), by, "{on:?} by {measure:?}");
+    }
+    shape.set_left_out(vec![2]);
+    for (on, measure, by) in [
+        (&[2, 3][..], None, 1030),
+        (&[2, 3], Some(2), 1030),
+        (&[1, 2], None, 0),
+        (&[2], None, 1000),
+    ] {
+        assert_eq!(
+            goes(&shape, on, measure),
+            by,
+            "{on:?} by {measure:?}, 2 left out"
+        );
+    }
+}
+
 #[test]
 fn the_probe_reads_no_row_drawn_moved_from_an_answer_read_before_the_move() {
     let (mut h, gate) = shaped(pulsed().write(), false);
