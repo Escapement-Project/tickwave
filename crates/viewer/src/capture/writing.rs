@@ -15,12 +15,11 @@ use escapement_tickwave_egui::{Cursors, NoteMoves, Palette, SelectedItem, Writte
 use escapement_tickwave_format::edit::Fields;
 use escapement_tickwave_words::{of, tr, tr_mark};
 
-use super::Capture;
 use super::measures::{Ask, Measures};
 use super::reworked::Rework;
 use super::right_click::read_by;
+use super::{Capture, Lost};
 use crate::annotation_edit::{Document, Editing, GONE, goes_by, id_from, role_name};
-use crate::leaving::Lost;
 use crate::navigation;
 use crate::question;
 

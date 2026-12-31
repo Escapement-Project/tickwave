@@ -2,7 +2,7 @@
 
 use escapement_tickwave_words::{of, tr, tr_mark};
 
-use crate::capture::Capture;
+use crate::capture::{Capture, Lost};
 use crate::command::Next;
 
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
@@ -29,14 +29,6 @@ pub const LOSE_CAPTURE_ON_OPEN: &str = tr_mark!(
      notes, decoders and persistence views go with it. Open another \
      and lose them?"
 );
-
-/// What of a recording has changes that aren't saved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lost {
-    Annotations,
-    Channels,
-    Both,
-}
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
 pub enum Leave {

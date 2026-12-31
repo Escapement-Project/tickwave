@@ -12,7 +12,6 @@ use super::{Capture, Saved, Stage};
 use crate::annotation_bundle::Filed;
 use crate::annotation_edit::{Document, Editing, Makes};
 use crate::explain::Failure;
-use crate::leaving::Lost;
 use crate::merge::stem_of;
 use crate::sidecar::Agents;
 use crate::source::{Hand, Source};
@@ -32,6 +31,14 @@ pub enum Rework {
 pub struct Refused {
     pub change: Change,
     pub why: String,
+}
+
+/// What of a recording has changes that aren't saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost {
+    Annotations,
+    Channels,
+    Both,
 }
 
 /// What is opening in the place of the recording it was made from, or of the one made from it.

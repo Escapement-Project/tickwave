@@ -72,7 +72,7 @@ pub use self::off::{
     BY_ADDRESS, CAPTURE_SIDECAR, MERGE_UNEDITED, UNFINISHED, UNFINISHED_SIDECAR, UNSAVED,
 };
 pub use self::off::{NO_SETUP, OPENING, Offer, SAVING, Saves, UNREAD};
-pub use self::reworked::{Refused, Rework, Reworking};
+pub use self::reworked::{Lost, Refused, Rework, Reworking};
 use self::right_click::RightClick;
 use self::rows::Rows;
 use self::saving::Saving;
