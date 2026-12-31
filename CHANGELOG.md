@@ -65,6 +65,7 @@
   two recordings use one name, the later one's gets its file's name in front. What has no place in the
   merged recording stays behind, and `merge` says how much that was and why.
 - `merge` takes the sidecar beside a recording before the one inside it, as opening the recording does.
+- `bundle` with very many notes is several times faster on a processor with several cores.
 
 ### Recordings and sidecars
 
@@ -84,6 +85,8 @@
   `Graph::two_levels` shows the form for a digital channel, and `TwoLevels` holds it. `RowWay` has `Digital`
   and `Levels`, and `ShapeState::set_follows` has one channel move with another.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
+- `format`'s `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the
+  annotations how many are done.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
   other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back, and

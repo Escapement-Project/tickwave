@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 
+use escapement_tickwave_format::bundle::bundled_tail_on;
 use escapement_tickwave_format::compress::compress;
 use escapement_tickwave_format::decode::{DecodeError, Footer, from_memory};
 use escapement_tickwave_format::header::{
@@ -19,7 +20,7 @@ use escapement_tickwave_format::record::{self, Kind};
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::repair::{RepairError, Repairer};
 use escapement_tickwave_format::writer::{
-    Bundle, Finish, WriteError, WriteOptions, Writer, generator_file,
+    Bundle, Finish, Threads, WriteError, WriteOptions, Writer, generator_file,
 };
 
 fn digital(name: &str) -> DeclaredChannel {
@@ -1025,6 +1026,56 @@ fn a_bundled_generator_files_first_line_is_its_carried_head_or_else_its_own_with
              \"recording_id\":\"{id}\",\"role\":[{{\"name\":\"host\"}}],\"zz\":1}}\n"
         )
     );
+}
+
+/// Bundling says how many of its parts are done after each, in their order whichever thread was first,
+/// writes the same bytes on any threads, and ends where it's told to.
+#[test]
+fn bundling_goes_part_by_part_and_gives_the_same_bytes_on_any_threads() {
+    let file = finished(Writer::new(declaration(), options()).unwrap(), 1000);
+    let footer = Footer::parse_file(&file).unwrap();
+    let at = footer.trailer.footer_offset as usize;
+    let record = &file[at..at + footer.trailer.footer_len as usize];
+    let label = "x".repeat(1000);
+    let id = footer.header.content_id;
+    let generated = |of: &str| -> String {
+        let item = |k: i32| format!(r#"{{"id":"{of}/{k}","start":{k},"label":"{label}"}}"#);
+        generator_file(of, None, id, &(0..300).map(item).collect::<Vec<_>>())
+    };
+    let hand = format!(
+        "format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\ninclude = [\"rec.a.jsonl\", \"rec.b.jsonl\"]\n"
+    );
+    let files: BTreeMap<String, String> = [
+        ("rec.annotations.toml".into(), hand),
+        ("rec.a.jsonl".into(), generated("a")),
+        ("rec.b.jsonl".into(), generated("b")),
+    ]
+    .into();
+    let bundled = |threads, stop: usize| {
+        let mut passes = Vec::new();
+        let passed = |done, all| {
+            passes.push((done, all));
+            match done == stop {
+                true => Err(DecodeError::Zstd("stopped".into())),
+                false => Ok(()),
+            }
+        };
+        let (files, fetch) = (files.clone(), from_memory(&file));
+        let tail = bundled_tail_on(record, &footer, files, 3, threads, fetch, passed);
+        let tail = tail.map(|tail| format!("{tail:?}"));
+        (tail.map_err(|e| e.to_string()), passes)
+    };
+    let (alone, passes) = bundled(Threads::Caller, usize::MAX);
+    let all = passes[0].1;
+    assert!(all > 6, "{all} parts");
+    let each: Vec<_> = (0..=all).map(|done| (done, all)).collect();
+    assert_eq!(passes, each);
+    assert_eq!(bundled(Threads::Pool, usize::MAX), (alone, each.clone()));
+    for threads in [Threads::Caller, Threads::Pool] {
+        let (tail, passes) = bundled(threads, 2);
+        assert!(tail.unwrap_err().contains("stopped"));
+        assert_eq!(passes, each[..3]);
+    }
 }
 
 /// FORMAT.md, "Annotations": the bundle holds a generator's file's first line alone, with its

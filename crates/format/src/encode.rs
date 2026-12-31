@@ -118,11 +118,7 @@ impl Default for Options {
         Self {
             level: 19,
             block_bytes: 1 << 20,
-            threads: if cfg!(target_family = "wasm") {
-                Threads::Caller
-            } else {
-                Threads::Pool
-            },
+            threads: Threads::usual(),
             title: None,
             meta: BTreeMap::new(),
             converter: None,
