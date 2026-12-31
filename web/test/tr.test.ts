@@ -3,7 +3,7 @@
 
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { inEnglish, of, spoken, tr, trIn, trMark, trN, type Language } from "../src/tr.ts";
+import { inEnglish, of, spoken, tr, trIn, trMark, trN, trParts, type Language } from "../src/tr.ts";
 
 const RUSSIAN: Language = {
   language: "ru",
@@ -30,6 +30,7 @@ test("a text is said in the language, or in English where that has none", () => 
   speaks(RUSSIAN);
   assert.deepEqual([of(LATER), read(), ...low()], ["Закрыть окно", "no such file (a.tickwave)", "Low", "Низкий"]);
   assert.deepEqual([0, 1, 2, 21].map(edges), ["0 фронтов", "1 фронт", "2 фронта", "21 фронт"]);
+  assert.deepEqual(trParts("{file}: {why}"), [{ name: "why" }, { text: " (" }, { name: "file" }, { text: ")" }]);
   const hidden = (n: number) => trN(n, "{n} hidden", { n });
   assert.deepEqual([1, 2].map(hidden), ["скрыта 1", "скрыто 2"], "the same in English for any count");
   assert.deepEqual(inEnglish(() => [of(LATER), edges(2)]), [LATER, "2 edges"]);

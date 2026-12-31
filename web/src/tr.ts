@@ -99,6 +99,13 @@ export function trN(n: number, one: string, second: string | Readonly<Record<str
   return filled(words[rules[1].select(n)] ?? words.other ?? other, given);
 }
 
+/** The parts of a text whose names stand for more than words, such as an element, in the order that the
+ * language has them. */
+export function trParts<S extends string>(english: Literal<S>): ({ readonly text: string } | { readonly name: Names<S> })[] {
+  const parts = of(english).split(/\{(\w+)\}/);
+  return parts.map((part, i) => (i % 2 === 1 ? { name: part as Names<S> } : { text: part })).filter((part) => !("text" in part && part.text === ""));
+}
+
 /** Marks English that is said later, by `of`, as a table's: it is as it stands. */
 export const trMark = <S extends string>(english: Literal<S>): S => english;
 

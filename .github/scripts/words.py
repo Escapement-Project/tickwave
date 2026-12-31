@@ -29,7 +29,7 @@ TOKEN = re.compile(
     re.S | re.X,
 )
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}
-CALL = re.compile(r"\b(tr|tr_in|tr_n|tr_mark|tr_parts|trIn|trN|trMark)(!?)\s*\(\s*$")
+CALL = re.compile(r"\b(tr|tr_in|tr_n|tr_mark|tr_parts|trIn|trN|trMark|trParts)(!?)\s*\(\s*$")
 
 
 def plain(text):
