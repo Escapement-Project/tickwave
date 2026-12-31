@@ -441,6 +441,15 @@ fn one_in_a_capture_being_set_up_lies_as_its_channel_does() {
     let (rx, _) = list(&mut app).channel_named("RX").unwrap();
     let shape = &list(&mut app).shape;
     assert_eq!((shape.offset(rx), shape.keep(rx)), (7, Some(30..150)));
+    let stand = list(&mut app).stand();
+    let own = stand
+        .rows
+        .iter()
+        .map(|r| (&*r.source, r.offset, r.keep.clone()));
+    let own: Vec<_> = own.collect();
+    // So that Undo has the one channel to say.
+    let alone = [("V", 7, Some(30..150)), ("RX", 0, None), ("D", 0, None)];
+    assert_eq!(own, alone);
     let grips = nodes(&mut app, &ctx);
     let grip = |name: &str| {
         grips

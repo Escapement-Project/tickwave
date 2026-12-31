@@ -1,18 +1,23 @@
 //! The list as it stands, taken for a step of Undo and put back from one.
 
+use std::ops::Range;
+
 use super::{Head, Row, Shaping, kept_own};
 use crate::setup_stand::{HeadStand, RowStand, SetupStand};
 
 impl Shaping {
     pub fn stand(&self) -> SetupStand {
-        let row = |row: &Row| RowStand {
-            channel: row.channel,
-            source: row.source.clone(),
-            take: row.take,
-            name: row.name.clone(),
-            unit: row.unit.clone(),
-            offset: self.shape.offset(row.channel),
-            keep: kept_own(&self.shape, row.channel),
+        let row = |row: &Row| {
+            let (offset, keep) = self.lies(row);
+            RowStand {
+                channel: row.channel,
+                source: row.source.clone(),
+                take: row.take,
+                name: row.name.clone(),
+                unit: row.unit.clone(),
+                offset,
+                keep,
+            }
         };
         let head = |(g, _): (usize, &Head)| HeadStand {
             align: self.shape.align(g),
@@ -29,13 +34,24 @@ impl Shaping {
         }
     }
 
+    /// How far the channel of `row` is moved, and what it keeps, on its own ticks: neither for one worked
+    /// out from others, which lies as they do.
+    fn lies(&self, row: &Row) -> (i64, Option<Range<i64>>) {
+        match row.derived {
+            Some(_) => (0, None),
+            None => (
+                self.shape.offset(row.channel),
+                kept_own(&self.shape, row.channel),
+            ),
+        }
+    }
+
     /// Whether it stands as `stand`, asked in every frame.
     pub fn stands_as(&self, stand: &SetupStand) -> bool {
         let row = |(is, row): (&Row, &RowStand)| {
             is.channel == row.channel
                 && (is.take, &is.name, &is.unit) == (row.take, &row.name, &row.unit)
-                && self.shape.offset(is.channel) == row.offset
-                && kept_own(&self.shape, is.channel) == row.keep
+                && self.lies(is) == (row.offset, row.keep.clone())
         };
         let head = |(g, head): (usize, &HeadStand)| {
             self.shape.align(g) == head.align
