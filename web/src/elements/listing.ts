@@ -3,6 +3,7 @@
 
 import type { Analyses, AnalysisInfo } from "../decode/protocol.ts";
 import { LENGTHS_NAME } from "../render/lengths.ts";
+import type { Name } from "../render/names.ts";
 import { NAME_IN, NAME_X, type ListRow, type RowList } from "../render/listed.ts";
 import { depthOf, rowsOf, topsOf, wiresOf, without, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
 import type { RecordingInfo } from "../source.ts";
@@ -19,12 +20,12 @@ const OVER_COLUMN = 10;
 
 /** What the rows are made from. Channels are by their place in the recording. */
 export interface Listing {
-  /** The channels with a row, in order, and what the row is named: an overlaid row's is its first
+  /** The channels with a row, in order, and what the row is called: an overlaid row's is its first
    * trace's. */
-  readonly channels: ReadonlyMap<number, string>;
-  /** Every name in the recording, by place, and what a channel shows under. */
+  readonly channels: ReadonlyMap<number, Name>;
+  /** Every name in the recording, by place, and what a channel is called. */
   readonly info: Pick<RecordingInfo, "channels">;
-  readonly shown: (channel: number) => string;
+  readonly called: (channel: number) => Name;
   /** The group each channel is of, where the view shapes a merge. */
   readonly groups: ReadonlyMap<number, string>;
   readonly analyses: Analyses | null;
@@ -157,7 +158,8 @@ function putLevels(rows: ListRow[], { of, under, instead }: NonNullable<Listing[
   const at = (channel: number | null) => rows.findIndex(({ row }) => "channel" in row && row.channel === channel);
   const [was, trace] = [at(instead), at(under)];
   if (was < 0 && trace < 0) return;
-  const line = { ...rows[was < 0 ? trace : was], row: { kind: "levels", of } as const, name: "", beside: "", depth: null, folds: false };
+  const { whole: _, ...stood } = rows[was < 0 ? trace : was];
+  const line = { ...stood, row: { kind: "levels", of } as const, name: "", beside: "", depth: null, folds: false };
   if (was < 0) rows.splice(trace + 1, 0, line);
   else rows.splice(was, 1, line);
 }
@@ -190,11 +192,16 @@ function listed(from: Listing, row: ViewRow, { of, top, own, reads, depths, alon
   const decoders = from.analyses?.analyses ?? [];
   const inTree = own.length > 1 && "group" in top;
   const base = { row, of, beside: "", depth: inTree ? 0 : null, folds: false, place: null };
-  if (row.kind === "channel" || row.kind === "wire") return { ...base, name: from.channels.get(row.channel)! };
+  const names = (channels: readonly number[], by: string) => (["shown", "whole"] as const).map((is) => channels.map((c) => from.called(c)[is]).join(by));
+  if (row.kind === "channel" || row.kind === "wire") {
+    const { shown, whole } = from.channels.get(row.channel)!;
+    return { ...base, name: shown, whole: { name: whole } };
+  }
   if (row.kind === "more") {
     if (row.analyses.length === 0) return { ...base, name: "Fewer", folds: true };
     const count = row.analyses.length + row.wires.length;
-    return { ...base, name: `${count} more`, beside: [...row.wires.map(from.shown), ...row.analyses.map((k) => decoders[k].label)].join(", "), folds: true };
+    const [beside, whole] = names(row.wires, ", ").map((wires) => [...(wires === "" ? [] : [wires]), ...row.analyses.map((k) => decoders[k].label)].join(", "));
+    return { ...base, name: `${count} more`, beside, whole: { beside: whole }, folds: true };
   }
   const a = decoders[row.analysis];
   // None where those it stands on are left out of its rows.
@@ -206,7 +213,7 @@ function listed(from: Listing, row: ViewRow, { of, top, own, reads, depths, alon
   const inside = a.listed.length > 1 || a.listed.some(([, , , bits]) => bits !== null);
   const wiresShow = own.some((r) => r.kind === "wire");
   const shut = !from.open.has(a.id) && row.analysis !== citing;
-  const under = a.reads === null ? (wiresShow ? "" : reads[row.analysis].map(from.shown).join(" ")) : `on ${decoders[a.reads].label}`;
-  return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), folds: row.analysis !== citing && (inside || (alone && !from.wires)), place };
+  const [under, whole] = a.reads === null ? names(wiresShow ? [] : reads[row.analysis], " ") : [`on ${decoders[a.reads].label}`];
+  return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), ...(shut && { whole: { beside: whole } }), folds: row.analysis !== citing && (inside || (alone && !from.wires)), place };
 }
 

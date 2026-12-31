@@ -155,12 +155,12 @@ pub struct Session {
 
 /// What the find looks for, and where: in one analysis, by its id, which a change of the others
 /// leaves it, or in every one; and in a span of the axis, or the whole capture. `notes` is where
-/// each note starts whose words match.
+/// each note starts and ends whose words match.
 struct Looking {
     analysis: Option<String>,
     span: Option<Range<i64>>,
     query: Query,
-    notes: Vec<i64>,
+    notes: Vec<(i64, i64)>,
 }
 
 /// How many rows settle the stretch that the small traces of a list share (`Stretch::of`).
@@ -995,16 +995,16 @@ impl Session {
 
     /// Finds what `typed` spells among the items of the analysis `id`, or of every one, over `span`
     /// or the whole capture, in place of what it looked for before; or nothing where it spells no
-    /// word, or the decode no longer holds the analysis. `notes` is where each note starts on the
-    /// axis whose words `typed` matches (`Query::matches`), for its rows to hold them too. Whether
-    /// it looks for anything. It reads what the worker has fetched for it (`search_plan`,
+    /// word, or the decode no longer holds the analysis. `notes` is where each note starts and ends
+    /// on the axis whose words `typed` matches (`Query::matches`), for its rows to hold them too.
+    /// Whether it looks for anything. It reads what the worker has fetched for it (`search_plan`,
     /// `search_on`), a piece at a time, and starts over with any change of a decode it reads.
     pub fn find(
         &mut self,
         id: Option<&str>,
         span: Option<Range<i64>>,
         typed: &str,
-        notes: Vec<i64>,
+        notes: Vec<(i64, i64)>,
     ) -> bool {
         self.looking = Query::parse(typed).map(|query| Looking {
             analysis: id.map(str::to_owned),
@@ -1030,7 +1030,7 @@ impl Session {
             return;
         }
         let axis = (l.span.clone()).unwrap_or(0..self.running.recording.length());
-        let (query, notes) = (l.query.clone(), l.notes.clone());
+        let (query, notes) = (l.query.clone(), l.notes.iter().map(|n| n.0).collect());
         self.running.find_matches(query, k.flatten(), axis, notes);
     }
 
@@ -1268,7 +1268,7 @@ impl Session {
     }
 
     /// Where each row that `found` gives of the search `which` starts on the axis, in their order,
-    /// and then where each ends: where it starts, for a note or an item whose end isn't known.
+    /// and then where each ends: where it starts, for an item whose end isn't known.
     pub fn found_spans(&self, which: SearchFor, narrowed: &Narrowed) -> Vec<f64> {
         let r = &self.running;
         let Some(s) = r.search(which) else {
@@ -1280,7 +1280,7 @@ impl Session {
                 let axis = |t| r.lanes[k].map.axis_saturating(t);
                 Some((axis(m.start), axis(m.end.unwrap_or(m.start))))
             }
-            Hit::Note(n) => notes.get(n).map(|&t| (t, t)),
+            Hit::Note(n) => notes.get(n).copied(),
         };
         let group = narrowed.group.clone().map(Common::from);
         spans(hits(s, group.as_ref(), narrowed).into_iter().filter_map(at))

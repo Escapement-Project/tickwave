@@ -21,6 +21,7 @@ import {
   traceDash,
   wholes,
 } from "../render/overlay.ts";
+import type { Name } from "../render/names.ts";
 import { AXIS_HEIGHT, flagsOf, heldAt } from "../render/marks.ts";
 import { INSET, PersistencePlot, type PersistPlace, type PersistSaid, type PersistTrace } from "../render/persistence.ts";
 import { KEY_SWATCH, leastSpan } from "../render/plot.ts";
@@ -102,9 +103,9 @@ export interface PersistenceHost {
   shaped(): boolean;
   /** The table `id` names; null where there is none. */
   table(id: string): TableShown | null;
-  /** What `table` is of, in words. */
+  /** What `table` is of, in words, with its channels' whole names. */
   called(table: DeclaredPersistence): string;
-  shownName(channel: string): string;
+  nameOf(channel: string): Name;
   /** The reader moved the window of a table they set up. */
   looked(around: Ticks): void;
   /** Whether what the table takes of the recording is under the pointer, still to change. */
@@ -641,7 +642,7 @@ export class PersistenceView {
     this.#plot.rows = rows(digital, unavailable);
     this.#plot.scale = table.scale ?? "shared";
     const analog = table.traces.filter((_, k) => !digital[k] && !unavailable[k]);
-    this.#plot.label = table.label ?? analog.map((t) => this.#host.shownName(t.channel)).join(" / ");
+    this.#plot.label = table.label ?? analog.map((t) => this.#host.nameOf(t.channel).shown).join(" / ");
     this.#plot.around = { start: table.around[0], end: table.around[1] };
     this.#rangeWholes(l);
     this.#plot.traces = this.#traces(l, this.#rangesShown());
@@ -690,7 +691,7 @@ export class PersistenceView {
       const c = l.info.channels.find((ch) => ch.name === t.channel);
       return {
         channel: t.channel,
-        name: this.#host.shownName(t.channel),
+        name: this.#host.nameOf(t.channel).shown,
         colour: p ? traceColour(p, t.series ? p.seriesColour(t.series) : null, t.colour, placeOf(k)) : "",
         dash: traceDash(t.dash, placeOf(k), (name) => p?.dashToken(name) ?? null),
         unit: c?.kind === "analog" ? c.unit : null,
@@ -1048,7 +1049,7 @@ export class PersistenceView {
     if (state?.refused) return state.refused;
     if (state?.failed) return `the decode failed: ${state.failed}`;
     // A channel this version can't read: an anchor on it has no occurrence.
-    if (anchor.by === "edge" && this.#unavailable(anchor.channel)) return unreadableWords(this.#host.shownName(anchor.channel));
+    if (anchor.by === "edge" && this.#unavailable(anchor.channel)) return unreadableWords(this.#host.nameOf(anchor.channel).shown);
     return state ? state.waiting : this.#before;
   }
 
@@ -1105,7 +1106,7 @@ export class PersistenceView {
     // A trace on such a channel draws nothing, and has a line of its own.
     for (const t of table.traces) {
       if (!this.#unavailable(t.channel)) continue;
-      const said = unavailableWords(this.#host.shownName(t.channel));
+      const said = unavailableWords(this.#host.nameOf(t.channel).shown);
       items.push(Object.assign(document.createElement("span"), { textContent: said }));
       wide.push(said);
       lines.push(said);
@@ -1421,8 +1422,9 @@ export class PersistenceView {
       const tr = this.#plot.traces[k];
       return tr.range && tr.unit !== null ? formatMarksSaid(tr.range.hi, tr.range.lo, tr.range.place, tr.unit) : "";
     };
-    const names = this.#plot.head === null ? this.#plot.label : t.ks.map((k) => this.#plot.traces[k].name).join(" / ");
-    const says = this.#plot.scale === "shared" ? said(t.ks[0]) : t.ks.map((k) => `${this.#plot.traces[k].name} ${said(k)}`).join(", ");
+    const whole = (k: number) => this.#host.nameOf(this.#plot.traces[k].channel).whole;
+    const names = (this.#plot.head === null ? this.#table?.label : null) ?? t.ks.map(whole).join(" / ");
+    const says = this.#plot.scale === "shared" ? said(t.ks[0]) : t.ks.map((k) => `${whole(k)} ${said(k)}`).join(", ");
     const keys = " Up and down move it, plus and minus zoom it, Enter fits it to what the fold shows, Home shows the whole range.";
     s.setAttribute("aria-label", `Scale of ${names}${says ? `, ${says}` : ""}.${keys}`);
   }

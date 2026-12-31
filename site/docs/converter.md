@@ -152,7 +152,9 @@ tickwave convert vcd dump.vcd --channel top.dut.clk=CLK \
 ```
 
 Only the digital signals go in, and a bus goes in as a channel for each of its bits. A recording
-holds at most 4,096 channels, so from a large dump you name the ones you want.
+holds at most 4,096 channels, so from a large dump you name the ones you want. A signal you don't
+rename keeps its whole path in the recording, and the viewer [leaves out the scopes that all of them
+share](viewer.md#whats-on-the-screen).
 
 Where a signal is neither 0 nor 1, such as the `x` a simulator starts with or a `z`, its level is
 unknown, and its row has a gap there. VHDL's weak `L` and `H` count as 0 and 1.
@@ -344,7 +346,7 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
   whichever way it sets off.
 - **Trim the capture** by dragging the thick bar at either end of the strip. It catches on edges, and
   Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
-  takes back the last trim.
+  takes back the last trim, and [Ctrl+Z](viewer.md#undo-and-redo) the changes before it too.
 - **Trim to A and B** by putting [the two cursors](viewer.md#between-two-points) around what you want
   to keep, then pressing the scissors between their flags. Press them again to put back what was
   there.

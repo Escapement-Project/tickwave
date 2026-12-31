@@ -73,12 +73,13 @@ canvas { display: block; }
 .readout .clear { margin: -6px -4px -6px auto; padding: 6px 4px; border: 0; background: none; font: inherit;
   color: var(--ink, CanvasText); text-decoration: underline; text-underline-offset: .2em; cursor: pointer; }
 .readout .clear:focus-visible { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: -2px; border-radius: 4px; }
-.hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+.hint { display: flex; align-items: center; justify-content: center;
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
   width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; text-align: center;
   padding: 6px 12px; border-radius: 6px; background: var(--ink, CanvasText); color: var(--page, Canvas);
   font-size: 13px; opacity: 0; transition: opacity .15s; }
 .hint.shown { opacity: 1; }
-.hint button { margin: -3px -6px -3px 10px; color: inherit; border-color: currentColor; pointer-events: auto; }
+.hint button { flex: none; margin: -3px -6px -3px 10px; color: inherit; border-color: currentColor; pointer-events: auto; }
 .hint:not(.shown) button { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { .hint { transition: none; } }
 /* What a print has in place of all of it (view.ts's #toPaper), whole on one sheet. */

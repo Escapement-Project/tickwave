@@ -50,12 +50,13 @@ impl Capture {
     /// The analog channels that a digital one can be made from, in the order of the rows, each by its
     /// name in the recording: none in a merge.
     pub(super) fn analogs(&self) -> Vec<Choice> {
-        let named = self.named();
+        let names = self.names();
         let can = self.rows.order.iter().filter(|&&c| self.is_analog(c));
         can.map(|&c| Choice {
             key: self.channels[c].name.clone(),
-            name: named[c].name.clone(),
-            unit: named[c].unit.clone(),
+            name: names.of(c).whole.to_owned(),
+            shown: names.of(c).shown.to_owned(),
+            unit: self.unit(c).to_owned(),
             added: false,
         })
         .collect()
@@ -81,14 +82,19 @@ impl Capture {
     /// What digital channel `made` was made from, in words.
     pub(super) fn levels_say(&self, made: usize) -> Option<String> {
         let (of, levels) = self.levels_of(made)?;
-        let from = self.named()[of].name.clone();
+        let from = self.shown_as(of);
         Some(self.made_at("", from, (of, levels)).about())
+    }
+
+    /// The unit of `channel`: the one typed for it, else its own.
+    fn unit(&self, channel: usize) -> &str {
+        let typed = self.stage.shaping().and_then(|s| s.unit_of(channel));
+        typed.unwrap_or(&self.channels[channel].unit)
     }
 
     /// The channel `name` made at `levels` from the channel `of`, which goes by `from`.
     fn made_at(&self, name: &str, from: String, (of, levels): (usize, [f64; 2])) -> Derive {
-        let typed = self.stage.shaping().and_then(|s| s.unit_of(of));
-        let [low, high] = read(levels, typed.unwrap_or(&self.channels[of].unit));
+        let [low, high] = read(levels, self.unit(of));
         Derive {
             name: name.to_owned(),
             rule: Rule::Levels { from, low, high },
@@ -97,10 +103,7 @@ impl Capture {
 
     /// Opens the form for a digital channel from `of`, which gets a row where it has none.
     pub(super) fn digital_from(&mut self, ctx: &Context, of: usize) {
-        let name = digital_name(
-            &self.named()[of].name,
-            self.called().iter().map(String::as_str),
-        );
+        let name = digital_name(&self.shown_as(of), self.called().iter().map(String::as_str));
         self.show_form(ctx, TwoLevels::new(of, name));
     }
 
@@ -109,7 +112,7 @@ impl Capture {
         let Some((of, levels)) = self.levels_of(made) else {
             return;
         };
-        let name = self.named()[made].name.clone();
+        let name = self.saved_names().swap_remove(made);
         self.show_form(ctx, TwoLevels::new(of, name).changes(made, levels));
     }
 

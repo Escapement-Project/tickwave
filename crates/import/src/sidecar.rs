@@ -96,20 +96,54 @@ pub fn take_agents(included: &mut [(String, String)]) -> Vec<(String, usize)> {
     taken
 }
 
-/// Takes the note `id`, as `<source>/<id>`, out of the files `included`. Whether one had it.
-pub fn take_note(included: &mut [(String, String)], id: &str) -> bool {
-    let Some((source, own)) = id.split_once('/') else {
-        return false;
-    };
+/// A note taken out of a generator's file (`take_note`), which `put_note` puts back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TakenNote {
+    /// As `<source>/<id>`.
+    pub id: String,
+    file: String,
+    /// Its line, and the place that had.
+    at: usize,
+    line: String,
+}
+
+/// Takes the note `id`, as `<source>/<id>`, out of the files `included`; None where none has it.
+pub fn take_note(included: &mut [(String, String)], id: &str) -> Option<TakenNote> {
+    let (source, own) = id.split_once('/')?;
     let of = |(_, text): &&mut (String, String)| generator_source(text).as_deref() == Some(source);
-    let Some((_, text)) = included.iter_mut().find(of) else {
-        return false;
+    let (file, text) = included.iter_mut().find(of)?;
+    let (at, line) = line_of(text, own)?;
+    let taken = TakenNote {
+        id: id.to_owned(),
+        file: file.clone(),
+        at,
+        line: line.to_owned(),
     };
-    let Some((line, _)) = line_of(text, own) else {
-        return false;
+    *text = with_line(text, at, "");
+    Some(taken)
+}
+
+/// Puts `note` back in its file and its place, where that is among those `included` and has no note of
+/// its id by now.
+pub fn put_note(included: &mut [(String, String)], note: &TakenNote) {
+    let Some((_, text)) = included.iter_mut().find(|(name, _)| *name == note.file) else {
+        return;
     };
-    *text = with_line(text, line, "");
-    true
+    let own = note.id.split_once('/').map_or("", |(_, own)| own);
+    if line_of(text, own).is_some() {
+        return;
+    }
+    let mut lines: Vec<String> = (text.split_inclusive('\n').map(str::to_owned)).collect();
+    lines.insert(note.at.min(lines.len()), note.line.clone());
+    // The last line may end without a line break, and be the last no more.
+    let last = lines.len() - 1;
+    for line in lines[..last]
+        .iter_mut()
+        .filter(|line| !line.ends_with('\n'))
+    {
+        line.push('\n');
+    }
+    *text = lines.concat();
 }
 
 /// The lines of a generator's file: a blank one is none.
@@ -176,14 +210,43 @@ mod tests {
         let (name, text) = generated("agent", &["a", "b"]);
         let text = text.replacen("\n", "\n\n", 1);
         let mut files = [generated("swd", &["b"]), (name, text.clone())];
-        assert!(take_note(&mut files, "agent/b"));
+        assert!(take_note(&mut files, "agent/b").is_some());
         assert_eq!(files[0], generated("swd", &["b"]));
         assert_eq!(files[1].1, text.replace("{\"id\":\"b\",\"start\":1}\n", ""));
         let was = files.clone();
         for none in ["agent/b", "agent-uart/a", "a", "agent"] {
-            assert!(!take_note(&mut files, none), "{none}");
+            assert!(take_note(&mut files, none).is_none(), "{none}");
         }
         assert_eq!(files, was);
+    }
+
+    /// A note put back is where it was, byte for byte, the last one too; and once its program has written
+    /// the file anew, by then without it or with it, in the file as that is.
+    #[test]
+    fn a_note_taken_out_is_put_back_in_its_place() {
+        let (name, text) = generated("agent", &["a", "b", "c"]);
+        for text in [text.replacen("\n", "\n\n", 1), text.trim_end().to_owned()] {
+            for id in ["agent/a", "agent/b", "agent/c"] {
+                let was = [generated("swd", &["a"]), (name.clone(), text.clone())];
+                let mut files = was.clone();
+                let taken = take_note(&mut files, id).unwrap();
+                assert_ne!(files, was);
+                put_note(&mut files, &taken);
+                assert_eq!(files, was, "{id}");
+                put_note(&mut files, &taken);
+                assert_eq!(files, was, "{id} is there already");
+            }
+        }
+        let taken = take_note(&mut [(name.clone(), text.clone())], "agent/c").unwrap();
+        let mut files = [(
+            name.clone(),
+            generated("agent", &["d"]).1.trim_end().to_owned(),
+        )];
+        put_note(&mut files, &taken);
+        assert_eq!(files[0].1, generated("agent", &["d", "c"]).1);
+        let mut other = [generated("swd", &["a"])];
+        put_note(&mut other, &taken);
+        assert_eq!(other[0], generated("swd", &["a"]), "its file is gone");
     }
 
     fn names(read: &Read) -> Vec<&str> {

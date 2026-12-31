@@ -7,7 +7,7 @@ import type { RecordingInfo, TickwaveView } from "tickwave";
 import { zoomKey } from "../web/src/elements/base.ts";
 import { deepActiveElement } from "../web/src/elements/dom.ts";
 import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
-import { CORNER, type CornerOwn, type CornerView, type ViewStands } from "../web/src/elements/corner.ts";
+import { CORNER, type CornerOwn, type CornerView, type RowsStand, type Sight, type ViewStands } from "../web/src/elements/corner.ts";
 import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
 import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
@@ -83,6 +83,20 @@ export interface CornerHost {
   details(): readonly (readonly [string, string])[];
   /** Another name was typed for the recording to make. */
   named(): void;
+  /** The reader is about to change which rows there are, or where. */
+  arranges(): void;
+  /** What can be taken back, and made again. */
+  readonly undo: Undoes;
+}
+
+/** A field that has an undo of its own, for what is typed there. */
+const TYPED = "textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=file])";
+
+/** Undo, in words for its entries: null where there is nothing. */
+export interface Undoes {
+  readonly back: string | null;
+  readonly forth: string | null;
+  turn(forth: boolean): void;
 }
 
 const DECODED = "It then opens with its decoding done";
@@ -90,7 +104,7 @@ const DECODED = "It then opens with its decoding done";
 export class RecordingCorner {
   readonly #host: CornerHost;
   readonly #holder = byId("corner");
-  readonly #own = { name: byId("corner-name"), send: byId("corner-send"), noted: () => this.#noted(), progressed: () => this.#settings.follow() };
+  readonly #own = { name: byId("corner-name"), send: byId("corner-send"), noted: () => this.#noted(), progressed: () => this.#settings.follow(), arranges: () => this.#host.arranges() };
   readonly #name = byId("name");
   readonly #as = byId<HTMLInputElement>("save-as");
   readonly #save = byId<HTMLButtonElement>("save");
@@ -133,6 +147,12 @@ export class RecordingCorner {
       if (e.key !== "," || !(e.ctrlKey || e.metaKey) || e.altKey || !this.#view || deepActiveElement()?.closest("dialog[open]")) return;
       e.preventDefault();
       this.#openSettings();
+    });
+    document.addEventListener("keydown", (e) => {
+      const at = deepActiveElement();
+      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.altKey || !this.#view || at?.closest("dialog[open]") || at?.matches(TYPED)) return;
+      e.preventDefault();
+      host.undo.turn(e.shiftKey);
     });
     addEventListener("beforeprint", () => this.#toPaper());
     this.#name.addEventListener("click", () => this.about.toggle());
@@ -294,6 +314,31 @@ export class RecordingCorner {
     this.#view?.digital(name);
   }
 
+  /** The rows, and the view's other calls for Undo, as `CornerView` has them. */
+  get arranged(): RowsStand | null {
+    return this.#view?.arranged() ?? null;
+  }
+
+  arrange(to: RowsStand): void {
+    this.#view?.arrange(to);
+  }
+
+  async landed(): Promise<void> {
+    await this.#view?.landed();
+  }
+
+  see(what: Sight): void {
+    this.#view?.see(what);
+  }
+
+  took(said: Parameters<CornerView["took"]>[0]): void {
+    this.#view?.took(said);
+  }
+
+  decoderName(decoder: string, version: number): string {
+    return this.#view?.decoderName(decoder, version) ?? decoder;
+  }
+
   get pictures(): CapturePictures | null {
     return this.#view?.pictures ?? null;
   }
@@ -358,6 +403,11 @@ export class RecordingCorner {
     if (this.about.open) this.#fillDetails();
   }
 
+  /** What can be undone is another. */
+  undoes(): void {
+    if (this.about.open) this.#noted();
+  }
+
   /** What the name or Send dropped down before the notes were read says them too: under the name never
    * under a press, which would lose its entry. */
   #noted(): void {
@@ -385,10 +435,23 @@ export class RecordingCorner {
     putEntries(byId("entries"), [
       this.#host.entries(),
       [own(e?.note, "addnote")],
-      [own(e?.reset, "reset"), own(e?.settings, "sliders")],
+      [this.#turns(false, phone), this.#turns(true, phone), own(e?.reset, "reset"), own(e?.settings, "sliders")],
       [own(e?.picture, "wave"), own(e?.export, "copy"), ...(phone ? [] : [{ label: "Print", icon: "text", run: () => print() } as const, own(e?.keys, "keyboard")])],
       [{ label: "Settings…", icon: "setup", ...(phone ? {} : { keys: `${zoomKey()} ,` }), run: () => this.#settings.sheet.show() }],
     ], () => this.about.shut(true));
+  }
+
+  /** What Undo takes back, or with `forth` Redo makes again. */
+  #turns(forth: boolean, phone: boolean): Entry {
+    const { undo } = this.#host;
+    const [name, says] = forth ? ["Redo", undo.forth] : ["Undo", undo.back];
+    return {
+      label: says === null ? name : `${name}: ${says}`,
+      icon: forth ? "redo" : "undo",
+      disabled: says === null,
+      ...(!phone && { keys: `${zoomKey()} ${forth ? "⇧ " : ""}Z` }),
+      run: () => undo.turn(forth),
+    };
   }
 
   #fillDetails(): void {

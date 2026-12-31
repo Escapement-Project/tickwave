@@ -211,12 +211,16 @@ it found.
 To see several analog channels against each other, [put them in one row](viewer.md#channels-in-one-row):
 take a row by its grip and let it go over the middle of another, which has a dashed line round it while
 you're there. Each has its name on a line of its own, with a × after it that gives the channel its row back.
-A channel's name and its menu have both as well. If it wasn't what you wanted, press Undo over the foot in
-the next few seconds. In a merge, or a capture you haven't saved yet, save it first.
+A channel's name and its menu have both as well. If it wasn't what you wanted, press Undo over the foot, or
+Ctrl+Z. In a merge, or a capture you haven't saved yet, save it first.
 
 The decoders and your notes are at the foot, under the plot. Press one for its list. What you click there,
 or on the plot, shows on a card beside the list. If the window is too narrow for both, the card takes the
 list's place, and the arrow at its top brings the list back. Drag the bar over them to give them more room.
+
+[Undo and redo](viewer.md#undo-and-redo) are as on the page, with the same keys, and each tab has its own.
+On a recording that's still being written, you can take back what you did to it too. Once it's finished,
+the notes and decoders you added stay, and Undo goes on with your rows and persistence views.
 
 What the app has to say stands in a box beside the name, over the plot: what's still loading, what went
 wrong, where a copy went. If there's something you can do about it, the button for that is in the box.

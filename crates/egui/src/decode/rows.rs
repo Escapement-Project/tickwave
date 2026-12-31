@@ -5,6 +5,7 @@
 use crate::cells::{self, Cell};
 use crate::column::{self, ListedRow, Listing, Moment};
 use crate::graph::{HeldRow, HeldRows, RowAt, clipped};
+use crate::layout::Name;
 use crate::palette::Palette;
 use crate::rows::ordered;
 use crate::track::Places;
@@ -136,8 +137,8 @@ impl Of<'_> {
         present::rows::wires(self.recipe, host.name(id), host.definition(id), place)
     }
 
-    pub(super) fn name(&self, channel: usize) -> &str {
-        crate::layout::shown_name(self.names, self.facts, channel)
+    pub(super) fn name(&self, channel: usize) -> Name<'_> {
+        Name::of(self.names, self.facts, channel)
     }
 
     /// The analyses of `stack` as `present::rows` takes them, their wires by the channels' places
@@ -220,7 +221,10 @@ pub(super) fn listed(
     let mut out = Listed::default();
     for (block, top) in tops(channels.len(), &analyses).iter().enumerate() {
         let (name, moved) = match top {
-            Top::Channel(c) => (of.name(channels[*c]).to_owned(), vec![channels[*c]]),
+            Top::Channel(c) => {
+                let name = of.name(channels[*c]).whole;
+                (name.to_owned(), vec![channels[*c]])
+            }
             Top::Group(all) => {
                 let roots = all.iter().filter(|&&a| analyses[a].over.is_none());
                 let names: Vec<&str> = roots.map(|&a| r.lanes[stack[a]].name.as_str()).collect();
@@ -320,6 +324,13 @@ fn held(r: &Running, row: &Row) -> ListedRow {
     ListedRow::Held { height, key }
 }
 
+fn row_at((_, row): (&Row, &HeldRow)) -> RowAt {
+    RowAt {
+        at: row.rect.y_range(),
+        kept: row.kept,
+    }
+}
+
 /// The rows of a listing where the graph laid them, as a decode draws in them.
 pub(super) struct Laid<'a> {
     pub(super) listed: &'a Listed,
@@ -398,11 +409,12 @@ impl Laid<'_> {
         let draws =
             |r: &Row| matches!(r, Row::Decoder { row, .. } | Row::Track { row, .. } if *row == own);
         let mut rows = self.of(k).filter(|(row, _)| draws(row));
-        let (_, row) = rows.next().or_else(|| self.of(k).next())?;
-        Some(RowAt {
-            at: row.rect.y_range(),
-            kept: row.kept,
-        })
+        rows.next().map(row_at).or_else(|| self.first_of(k))
+    }
+
+    /// Where the first row of analysis `k` lies.
+    pub(super) fn first_of(&self, k: usize) -> Option<RowAt> {
+        self.of(k).next().map(row_at)
     }
 
     /// What the reader does on the plot over the rows of analysis `id`, its lane `k`.
@@ -576,7 +588,7 @@ fn beside(of: &Of<'_>, k: usize, opened: Option<usize>, wired: bool) -> String {
         (None, None) if wired => String::new(),
         (None, None) => {
             let wires = of.wires(k);
-            let names: Vec<&str> = wires.iter().map(|&c| of.name(c)).collect();
+            let names: Vec<&str> = wires.iter().map(|&c| of.name(c).shown).collect();
             names.join(" ")
         }
     }

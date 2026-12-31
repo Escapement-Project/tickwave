@@ -2,6 +2,7 @@
 // (escapement-tickwave-import's `derive`, which says whether the figures make one).
 
 import type { Derive } from "../web/src/convert/protocol.ts";
+import type { Name } from "../web/src/render/names.ts";
 import type { Channel } from "../web/src/source.ts";
 import { levelsAbout } from "../web/src/two-levels.ts";
 
@@ -40,7 +41,7 @@ export type Make = "current" | "power" | "difference" | "digital";
  * is worked out itself: only power takes a sensor's reading, and a digital one takes any. */
 export interface Choice {
   readonly key: string;
-  readonly name: string;
+  readonly name: Name;
   readonly unit: string;
   readonly added: boolean;
 }

@@ -16,6 +16,7 @@ use std::sync::{Arc, Weak};
 use escapement_tickwave_format::decode::{DecodeError, Footer};
 use escapement_tickwave_format::header::{AnalogCoding, ChannelKind as HeaderKind};
 use escapement_tickwave_format::samples::Values;
+use escapement_tickwave_present::figures::{Figure, STARTS, order_names};
 use escapement_tickwave_view::columns::{SAMPLES_PER_RUN, fill_runs};
 use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
 use escapement_tickwave_view::{
@@ -102,7 +103,7 @@ pub(crate) fn open(footer: Footer, len: u64, max_decoded: usize) -> (view::Recor
     (rec, held)
 }
 
-fn not_here(e: &Error) -> bool {
+pub(crate) fn not_here(e: &Error) -> bool {
     matches!(e, Error::Io(e) if e.kind() == io::ErrorKind::WouldBlock)
 }
 
@@ -484,10 +485,11 @@ impl Recording {
     }
 
     /// What a readout's line calls analog or derived channel `channel`'s statistics, in the line's
-    /// order, and its integral's unit; undefined for any other channel.
+    /// order, and its integral's unit; the figures a list has a choice of beside its rows, and the two
+    /// orders by the last of them; undefined for any other channel.
     #[wasm_bindgen(
         js_name = statisticsNames,
-        unchecked_return_type = "{ names: string[]; unit: string } | undefined"
+        unchecked_return_type = "{ names: string[]; unit: string; figures: string[]; orders: [string, string] } | undefined"
     )]
     pub fn statistics_names(&self, channel: usize) -> JsValue {
         let channels = self.view.channels();
@@ -498,8 +500,18 @@ impl Recording {
             return JsValue::UNDEFINED;
         };
         let (names, unit) = view::statistics_names(&c.unit);
-        let names: Array = names.into_iter().map(JsValue::from).collect();
-        object([("names", names.into()), ("unit", unit.into())])
+        let words = Figure::ALL.map(|f| f.word(&c.unit));
+        let figures = [STARTS].into_iter().chain(words);
+        let list = |all: &mut dyn Iterator<Item = JsValue>| all.collect::<Array>().into();
+        object([
+            ("names", list(&mut names.into_iter().map(JsValue::from))),
+            ("unit", unit.into()),
+            ("figures", list(&mut figures.map(JsValue::from))),
+            (
+                "orders",
+                list(&mut order_names(&c.unit).into_iter().map(JsValue::from)),
+            ),
+        ])
     }
 
     /// Analog or derived channel `channel`'s statistics over `[start, end)`, widened to whole

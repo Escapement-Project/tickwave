@@ -20,6 +20,8 @@ export interface ListRow {
   readonly name: string;
   /** After its name in quiet ink while it has the room: a decoder's wires, or what it stands on. */
   readonly beside: string;
+  /** The two with their channels' names whole, where they have any. */
+  readonly whole?: { readonly name?: string; readonly beside?: string };
   /** How far in the tree under one set of wires it stands; null outside one. */
   readonly depth: number | null;
   /** Whether a control before its name folds it. */

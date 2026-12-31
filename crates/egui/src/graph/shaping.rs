@@ -19,7 +19,7 @@ use super::{Frame, Graph, Memory, ShapeChange, ShapeState};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
-use crate::layout::{Head, Layout, View, shown_name};
+use crate::layout::{Head, Layout, View, whole_name};
 use crate::met::Met;
 use crate::rows::Row;
 use crate::two_clocks::Lie;
@@ -735,7 +735,7 @@ impl Graph<'_> {
         let offset = self.offset(c);
         let rect = Self::grip_rect(layout, row.rect);
         let label = || {
-            let name = shown_name(self.names, facts, c);
+            let name = whole_name(self.names, facts, c);
             grip_label(name, offset, facts.timebase, Self::step(held, c), false)
         };
         let g = grip_widget(ui, rect, f.id.with(("grip", c)), label);
@@ -856,7 +856,7 @@ impl Graph<'_> {
                 End::Start => "Start",
                 End::End => "End",
             };
-            let name = shown_name(self.names, facts, c);
+            let name = whole_name(self.names, facts, c);
             WidgetInfo::slider(
                 true,
                 at as f64,

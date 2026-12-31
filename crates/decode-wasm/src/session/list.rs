@@ -508,11 +508,11 @@ impl Session {
         self.running.drop_rows();
     }
 
-    /// The rows read since the last call as a file has them, `{text, rows, share}`, where `share` is
-    /// the part of them all that is read, and 1 where these are the last; null where none are being
-    /// read, as once a change of the decode let them go. A line each: of an item its columns as
-    /// `Row::header` names them, and of text when it starts, what it says, and "!" where some of it
-    /// is in doubt.
+    /// The rows read since the last call as a file has them, `{text, rows, spans, share}`, where
+    /// `share` is the part of them all that is read, and 1 where these are the last; null where none
+    /// are being read, as once a change of the decode let them go. A line each: of an item its
+    /// columns as `Row::header` names them, with where on the axis it starts and ends in `spans`;
+    /// and of text when it starts, what it says, and "!" where some of it is in doubt.
     pub fn take_all(&mut self) -> Json {
         let taken = self.running.take_rows();
         let Some(((store, share), whole)) = taken.zip(self.whole.as_mut()) else {
@@ -525,6 +525,7 @@ impl Session {
         };
         let tb = r.recording.timebase();
         let over = share == 1.0;
+        let mut spans: Vec<i64> = vec![];
         let out: Vec<String> = if let Some(lines) = &mut whole.lines {
             let of = store.items().values().filter(|i| i.id.kind == lines.kind());
             let of: Vec<&Item> = of.collect();
@@ -543,7 +544,10 @@ impl Session {
             let items = store.items();
             let row = |id| {
                 let (schema, labels, map) = (&whole.schema, &lane.labels, &lane.map);
-                let row = Row::of(schema, labels, items, items.get(id)?, map, tb, whole.kinds);
+                let item = items.get(id)?;
+                let ends = [item.start, item.end.unwrap_or(item.start)];
+                spans.extend(ends.map(|t| map.axis_saturating(t)));
+                let row = Row::of(schema, labels, items, item, map, tb, whole.kinds);
                 Some(row.tabbed() + "\n")
             };
             shown.rows(0..shown.len()).iter().filter_map(row).collect()
@@ -551,7 +555,7 @@ impl Session {
         if over {
             self.whole = None;
         }
-        json!({"text": out.concat(), "rows": out.len(), "share": share})
+        json!({"text": out.concat(), "rows": out.len(), "spans": spans, "share": share})
     }
 }
 

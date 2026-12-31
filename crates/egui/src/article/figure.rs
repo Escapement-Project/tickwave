@@ -16,7 +16,7 @@ use escapement_tickwave_view::scale::{Rounded, rounded};
 use super::reads::{Figure, Says};
 use super::stands::said;
 use super::{Article, Linked};
-use crate::cells::{cut, cut_name, ring};
+use crate::cells::{cut, cut_name, ring, whole_name};
 use crate::decode::aside::row_of;
 use crate::decode::stretch::{Drawn as Of, Stretch, drove, noted};
 use crate::decode::{Decode, Phase, Running, decoder_tall, row_in};
@@ -130,7 +130,7 @@ impl Laid {
         let channels = viewer.recording(|r| shown_of(r, note));
         let row = |c: usize| Row {
             channel: Some(c),
-            name: facts.channels[c].name.clone(),
+            name: facts.shown[c].clone(),
             tall: match facts.channels[c].kind {
                 ChannelKind::Digital => WIRE,
                 _ => ANALOG,
@@ -580,10 +580,22 @@ fn name(
 ) {
     let painter = ui.painter();
     let right = rect.left() - GAP;
-    let (galley, _) = cut_name(painter, &row.name, &p.labels, p.ink_2, right - left);
-    let up = galley.size().y / 2.0;
-    painter.galley(pos2(left, rect.center().y - up), galley, p.ink_2);
-    let (Some(scale), Some(c)) = (scale, row.channel) else {
+    let (galley, was_cut) = cut_name(painter, &row.name, &p.labels, p.ink_2, right - left);
+    let at = Align2::LEFT_CENTER.anchor_size(pos2(left, rect.center().y), galley.size());
+    painter.galley(at.min, galley, p.ink_2);
+    let Some(c) = row.channel else {
+        return;
+    };
+    let whole = &facts.channels[c].name;
+    if was_cut || row.name != *whole {
+        whole_name(
+            ui,
+            at,
+            ("tickwave figure name", rect.top().to_bits(), c),
+            whole,
+        );
+    }
+    let Some(scale) = scale else {
         return;
     };
     let ends = [(scale.hi, rect.top(), 0.0), (scale.lo, rect.bottom(), 1.0)];

@@ -33,6 +33,8 @@ mod live;
 #[cfg(feature = "decode")]
 mod measure;
 mod met;
+#[cfg(feature = "decode")]
+mod names;
 mod notes;
 mod overview;
 mod persist_controls;

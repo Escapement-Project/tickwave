@@ -57,7 +57,7 @@ runTable("persistence-setup", {
   wires: (a) => views(a).ask({ show: null }).wires,
   kinds: (a) => views(a).ask({ show: null }).kinds.map(text),
   rows: (a) => views(a).rows(anchor(a.at)),
-  every: (a) => views(a).every(anchor(a.at)),
+  every: (a) => views(a).every(anchor(a.at), a.whole),
   many: (a) => views(a).many(anchor(a.at), a.n),
   named: (a) => views(a, [a.table]).ask({ show: null }).views[0].name,
   besides: (a) => views(a, [a.table]).ask({ show: a.table.id }).besides,

@@ -5,9 +5,10 @@
 // multiple. Every input starts at tick 0; a view shaping the preview moves each one by its
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
+import type { TotalsAsk, TotalsReading } from "./pairs.ts";
 import type { Cycles, CyclesAsk } from "./readouts.ts";
 import type { Grid } from "./render/columns.ts";
-import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, placedTrace, product, tickOf, type Channel, type Crossing, type CrossingTrace, type DigitalChannel, type Edges, type Gap, type Level, type Overview, type Ratio, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
+import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, placedTrace, product, spansBy, tickOf, type Channel, type Crossing, type CrossingTrace, type DigitalChannel, type Edges, type Gap, type Level, type Overview, type Ratio, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -127,7 +128,7 @@ export class MergedSource implements Source {
   readonly #names: readonly string[];
   readonly #ratios: readonly Ratio[];
   readonly #timebase: Ratio;
-  readonly #info: RecordingInfo;
+  #info: RecordingInfo;
 
   constructor(inputs: readonly MergeInput[]) {
     if (inputs.length === 0) throw new RangeError("a merge needs an input");
@@ -151,6 +152,11 @@ export class MergedSource implements Source {
 
   get mergedInfo(): RecordingInfo {
     return this.#info;
+  }
+
+  /** The names its channels show under (`RecordingInfo.shown`), which the page has to ask for. */
+  set shown(shown: readonly string[]) {
+    this.#info = { ...this.#info, shown };
   }
 
   #merged(): RecordingInfo {
@@ -274,6 +280,26 @@ export class MergedSource implements Source {
   statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     const { source, c, s, e } = this.#sampled(channel, start, end);
     return source.statistics!(c, s, e, atMost, signal);
+  }
+
+  figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+    const { source, c, spans: own } = this.#sampledIn(channel, spans);
+    return source.figures!(c, figure, own, atMost, signal);
+  }
+
+  /** Of stretches alone: there are no pairs here. */
+  totals(ask: TotalsAsk): Promise<TotalsReading> {
+    const { source, c, spans } = this.#sampledIn(ask.channel, ask.over as Float64Array);
+    return source.totals!({ ...ask, channel: c, over: spans });
+  }
+
+  #sampledIn(channel: number, spans: Float64Array): { source: Source; c: number; spans: Float64Array } {
+    const { input, channel: c } = this.#origins[channel];
+    const own = spansBy(spans, (start, end) => {
+      const { s, e } = this.#sampled(channel, start, end);
+      return [s, e];
+    });
+    return { source: this.#inputs[input].source, c, spans: own };
   }
 
   /** As `statistics` takes the same time: its times are in the source's ticks, which a merge leaves

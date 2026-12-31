@@ -395,7 +395,7 @@ fn event(press: Press) -> Event {
         Press::Alt(key) => (key, Modifiers::ALT),
         Press::Command(key) => (key, ctrl),
         Press::Ctrl(key) => (key, ctrl),
-        Press::CtrlShift(key) => (key, ctrl | Modifiers::SHIFT),
+        Press::CommandShift(key) | Press::CtrlShift(key) => (key, ctrl | Modifiers::SHIFT),
         Press::Typed(c) => return Event::Text(c.into()),
     };
     held(key, modifiers)
@@ -422,6 +422,15 @@ fn scene(place: Place, press: Press) -> Scene {
             Scene::new(ctx, app, Some(dir))
         }
         ANYWHERE if press == crate::keys::FOLLOW => Scene::followed(),
+        ANYWHERE if [crate::keys::UNDO, crate::keys::REDO].contains(&press) => {
+            let mut scene = Scene::merging().at(any("Move SWDIO,"));
+            scene.press_key(Key::ArrowUp);
+            if press == crate::keys::REDO {
+                scene.send(event(crate::keys::UNDO));
+                scene.still();
+            }
+            scene
+        }
         ANYWHERE if matches!(press, Press::Ctrl(Key::Tab) | Press::CtrlShift(Key::Tab)) => {
             Scene::tabbed(3)
         }
@@ -763,7 +772,7 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
             Press::Shift(k) => k == key && !ctrl && !alt && shift,
             Press::Alt(k) => k == key && alt && !ctrl && !shift,
             Press::Command(k) | Press::Ctrl(k) => k == key && ctrl && !alt && !shift,
-            Press::CtrlShift(k) => k == key && ctrl && !alt && shift,
+            Press::CommandShift(k) | Press::CtrlShift(k) => k == key && ctrl && !alt && shift,
             Press::Typed(_) => false,
         })
 }

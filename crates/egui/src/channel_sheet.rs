@@ -10,6 +10,7 @@ use escapement_tickwave_view::readouts::format_count;
 
 use crate::graph::{Place, Placing, Share, Shown};
 use crate::icons::Mark;
+use crate::layout::{Name, Names};
 use crate::palette::Palette;
 use crate::pictures::Pictures;
 use crate::sheet::{Back, Entry, Sheet, group};
@@ -33,10 +34,11 @@ const TAKES_OUT: &str = "It's worked out from other channels, which stay as they
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct ChannelRow<'r> {
-    /// What the row is called.
+    /// What the row is called, and that with its channels' whole names.
     pub name: Cow<'r, str>,
-    /// Its channels, an overlaid row's in its order, each with the name it shows under.
-    pub channels: Vec<(usize, &'r str)>,
+    pub whole: Cow<'r, str>,
+    /// Its channels, an overlaid row's in its order, each with its name.
+    pub channels: Vec<(usize, Name<'r>)>,
     /// Where it stands among the others.
     pub place: Option<&'r Place>,
     /// Whether no other row shows, so that it can't be hidden.
@@ -48,8 +50,9 @@ pub struct ChannelRow<'r> {
     /// Whether a row of how long each pulse lasts is under it (`Lengths::shows`); None where it can
     /// have none.
     pub lengths: Option<bool>,
-    /// What there are several of in it to lay over one another: "every rise of SCL" (`Lays::every`).
-    pub every: Option<String>,
+    /// What there are several of in it to lay over one another: "every rise of SCL" (`Lays::every`), by
+    /// the name the channel shows under and by its whole one.
+    pub every: Option<[String; 2]>,
     /// For a channel worked out from others: whether it can be taken out of the recording, or why not
     /// now. None for one that is recorded.
     pub out: Option<Result<(), &'r str>>,
@@ -95,6 +98,9 @@ pub enum RowWay {
 pub struct RowEntry<'r> {
     pub mark: Mark,
     pub words: Cow<'r, str>,
+    /// Those words with a channel's whole name, where they have a shorter one: said in their place, and
+    /// shown on hover.
+    pub whole: Option<String>,
     /// What it does where its words don't say.
     pub says: Option<Cow<'r, str>>,
     /// None where it can't be done now.
@@ -106,14 +112,23 @@ pub struct RowEntry<'r> {
 }
 
 impl<'r> ChannelRow<'r> {
-    /// The row that shows `channel` in the graph that drew `shown`, each channel under the name `named`
-    /// has for it. None where it has no row, or only a decoder's that it is folded away under.
-    pub fn of(shown: &'r Shown, channel: usize, named: impl Fn(usize) -> &'r str) -> Option<Self> {
+    /// The row that shows `channel` in the graph that drew `shown`, each channel by its name in `names`
+    /// (`Viewer::names`). None where it has no row, or only a decoder's that it is folded away under.
+    pub fn of(shown: &'r Shown, channel: usize, names: &'r Names) -> Option<Self> {
         let overlaid = shown.column.overlaid.iter();
         let overlaid = overlaid.into_iter().find(|(_, of)| of.contains(&channel));
         let (name, channels) = match overlaid {
             Some((label, of)) => (label.as_str(), of.clone()),
-            None => (named(channel), vec![channel]),
+            None => (names.of(channel).shown, vec![channel]),
+        };
+        let joined = |by: fn(Name<'r>) -> &'r str| {
+            let of = channels.iter().map(|&c| by(names.of(c)));
+            of.collect::<Vec<_>>().join(" / ")
+        };
+        // One with a label of its own has no name to shorten.
+        let whole = match joined(|n| n.shown) == name {
+            true => joined(|n| n.whole).into(),
+            false => name.into(),
         };
         let shows = |c: &usize| channels.contains(c);
         if !shown
@@ -125,10 +140,11 @@ impl<'r> ChannelRow<'r> {
         }
         Some(Self {
             name: name.into(),
+            whole,
             place: shown.place_of(channel),
             only: shown.channels.iter().all(|(c, _)| shows(c)),
-            shares: shares(&shown.column.analog, &channels, &named),
-            channels: channels.into_iter().map(|c| (c, named(c))).collect(),
+            shares: shares(&shown.column.analog, &channels, names),
+            channels: channels.into_iter().map(|c| (c, names.of(c))).collect(),
             zoomed: None,
             lengths: None,
             every: None,
@@ -157,9 +173,9 @@ impl<'r> ChannelRow<'r> {
                 ..RowEntry::new(Mark::Lasts, words, RowWay::Lengths(!has))
             }
         });
-        let lay = self.every.as_ref().map(|every| RowEntry {
-            words: format!("Lay {every} over the others").into(),
-            ..RowEntry::new(Mark::Laid, "", RowWay::Lay)
+        let lay = self.every.as_ref().map(|every| {
+            let [words, whole] = (every.each_ref()).map(|e| format!("Lay {e} over the others"));
+            RowEntry::naming(Mark::Laid, [words, whole], RowWay::Lay)
         });
         let hide = RowEntry {
             way: (!self.only).then_some(RowWay::Hide),
@@ -182,10 +198,10 @@ impl<'r> ChannelRow<'r> {
         });
         let rest = placed(self.place).chain([hide]).chain(change).chain(out);
         let digital = self.digital.map(|can| {
-            let of = |(channel, name): &(usize, &str)| {
-                let entry = RowEntry::new(Mark::Levels, "", RowWay::Digital(*channel));
-                let words = format!("Digital from {name}\u{2026}").into();
-                may(RowEntry { words, ..entry }, can)
+            let of = |&(channel, Name { shown, whole }): &(usize, Name<'_>)| {
+                let words = [shown, whole].map(|name| format!("Digital from {name}\u{2026}"));
+                let entry = RowEntry::naming(Mark::Levels, words, RowWay::Digital(channel));
+                may(entry, can)
             };
             self.channels.iter().map(of).collect()
         });
@@ -207,29 +223,32 @@ impl<'r> ChannelRow<'r> {
 
 /// For the row of `channels` among the `analog` ones: to be in one row with the nearest over it and
 /// under it, and each channel but its first out of it.
-fn shares<'r>(
-    analog: &'r [(String, usize)],
-    channels: &[usize],
-    named: impl Fn(usize) -> &'r str,
-) -> Vec<RowEntry<'r>> {
+fn shares<'r>(analog: &[(String, usize)], channels: &[usize], names: &Names) -> Vec<RowEntry<'r>> {
+    let both = |c: usize| {
+        let Name { shown, whole } = names.of(c);
+        [shown, whole]
+    };
     let Some(at) = analog.iter().position(|(_, c)| channels.contains(c)) else {
         return Vec::new();
     };
     let near = [at.checked_sub(1), Some(at + 1)].into_iter().flatten();
     let near = near.filter_map(|k| analog.get(k)).map(|(name, onto)| {
         let (from, onto) = (analog[at].1, *onto);
-        let words = format!("Put it in one row with {name}");
+        // An overlaid row goes by its own label.
+        let named = if name == names.of(onto).shown {
+            both(onto)
+        } else {
+            [&**name; 2]
+        };
+        let words = named.map(|name| format!("Put it in one row with {name}"));
         (Mark::Together, words, Share::Join { from, onto })
     });
     let out = channels.iter().skip(1).map(|&c| {
-        let words = format!("Give {} a row of its own", named(c));
+        let words = both(c).map(|name| format!("Give {name} a row of its own"));
         (Mark::Apart, words, Share::Split(c))
     });
     (near.chain(out))
-        .map(|(mark, words, share)| RowEntry {
-            words: words.into(),
-            ..RowEntry::new(mark, "", RowWay::Share(share))
-        })
+        .map(|(mark, words, share)| RowEntry::naming(mark, words, RowWay::Share(share)))
         .collect()
 }
 
@@ -265,6 +284,7 @@ impl RowEntry<'_> {
         Self {
             mark,
             words: words.into(),
+            whole: None,
             says: None,
             way: Some(way),
             off: None,
@@ -272,9 +292,19 @@ impl RowEntry<'_> {
         }
     }
 
+    /// One whose words have a channel's name in them, as shown and whole.
+    fn naming(mark: Mark, [words, whole]: [String; 2], way: RowWay) -> Self {
+        Self {
+            whole: (whole != words).then_some(whole),
+            words: words.into(),
+            ..Self::new(mark, "", way)
+        }
+    }
+
     /// Lays it out in a sheet. Whether it was pressed.
     fn show(&self, ui: &mut Ui, p: &Palette) -> bool {
         let entry = Entry::new(self.mark, &self.words)
+            .whole(self.whole.as_deref())
             .says(self.says.as_deref())
             .off(self.off)
             .waits(self.way.is_none() && self.off.is_none());
@@ -366,14 +396,15 @@ impl Open {
         ui: &mut Ui,
         p: &Palette,
         viewer: &Viewer,
-        ((channel, shown), row): ((usize, &str), &ChannelRow<'_>),
+        ((channel, name), row): ((usize, Name<'_>), &ChannelRow<'_>),
     ) {
         let facts = viewer.facts();
         let Some(of) = facts.channels.get(channel) else {
             return;
         };
-        let named = (row.channels.len() > 1 || shown != row.name).then(|| shown.to_owned());
-        let recorded = (shown != of.name).then(|| format!("recorded as {}", of.name));
+        let named = row.channels.len() > 1 || name.whole != row.name;
+        let named = named.then(|| name.whole.to_owned());
+        let recorded = (name.whole != of.name).then(|| format!("recorded as {}", of.name));
         let said: Vec<String> = named.into_iter().chain(recorded).collect();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = UNDER;

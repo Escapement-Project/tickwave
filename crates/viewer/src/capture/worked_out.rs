@@ -154,7 +154,8 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping() {
             return shaping.choices();
         }
-        let choice = |c: &ChannelInfo| {
+        let names = self.names();
+        let choice = |(at, c): (usize, &ChannelInfo)| {
             let added = match &c.kind {
                 ChannelKind::Analog => false,
                 // Of one channel, as a sensor's reading is.
@@ -164,11 +165,13 @@ impl Capture {
             (!c.unit.is_empty()).then(|| Choice {
                 key: c.name.clone(),
                 name: c.name.clone(),
+                shown: names.of(at).shown.to_owned(),
                 unit: c.unit.clone(),
                 added,
             })
         };
-        self.channels.iter().filter_map(choice).collect()
+        let channels = self.channels.iter().enumerate();
+        channels.filter_map(choice).collect()
     }
 }
 

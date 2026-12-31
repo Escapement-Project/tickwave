@@ -221,7 +221,7 @@ export type DecodeRequest =
    * read, as once a change of the decode let them go. */
   | { id: number; op: "listAll"; key: string; go: "begin" | "on" | "stop" }
   /** Finds what `typed` spells among the items of every analysis, in place of what the session
-   * looked for before, its rows holding the notes that match too, each by where it starts: whether
+   * looked for before, its rows holding the notes that match too, where each starts and ends: whether
    * it looks for anything, as it doesn't for text of no word. The progress pushes say how it goes
    * on (`Finding`), with any change of the decode too, which has it start over. */
   | { id: number; op: "find"; key: string; typed: string; notes: readonly number[] }
@@ -538,6 +538,8 @@ export interface Keeps {
 export interface RowsRead {
   readonly text: string;
   readonly rows: number;
+  /** Where each starts and ends, of items; none of text. */
+  readonly spans: ArrayLike<number>;
   readonly share: number;
 }
 

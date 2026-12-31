@@ -22,6 +22,7 @@ impl Shaping {
             .map(|r| Choice {
                 key: r.source.clone(),
                 name: r.called().to_owned(),
+                shown: self.shown(r).to_owned(),
                 unit: r.unit.trim().to_owned(),
                 added: r.derived.is_some(),
             })

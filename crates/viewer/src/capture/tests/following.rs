@@ -347,6 +347,56 @@ fn discard_takes_back_what_the_reader_put_on_it() {
     }
 }
 
+/// Each change is a step while it's written, as on any recording. Finished, its notes are in another
+/// text, so of the steps the rows' are left.
+#[test]
+fn steps_go_back_and_forth_while_it_is_written() {
+    let mut w = Written::new();
+    w.annotations();
+    w.mark("sync", 7_000);
+    w.note("Mine", 1_000_000);
+    assert_eq!(w.ways(), [Some("note added"), None]);
+    let ctx = w.ctx.clone();
+    // What is pressed to add one.
+    w.whole(vec![pressed_with(egui::Key::F30, egui::Modifiers::NONE)]);
+    w.decode_with(&ctx, Recipe::parse(UART).unwrap());
+    w.quiet();
+    assert_eq!(w.ways(), [Some("decoder added"), None]);
+    let rows = w.rows();
+    w.shelf.open(None);
+    w.shuts();
+    super::sharing::by_menu(&mut w, "V", "Hide it");
+    let hidden = w.rows();
+    assert_ne!(hidden, rows);
+    w.recorder.as_mut().unwrap().write(2_000);
+    w.mark("more", 9_000);
+    w.has(&[MARK, "recorder/more", "mine"]);
+    assert_eq!(w.ways(), [Some("row hidden"), None], "not what came");
+
+    w.turns(false);
+    assert_eq!(w.rows(), rows);
+    w.turns(false);
+    assert!(w.decoding.running().analyses.is_empty());
+    w.turns(false);
+    w.has(&[MARK, "recorder/more"]);
+    assert_eq!(w.ways(), [None, Some("note added")]);
+    for _ in 0..3 {
+        w.turns(true);
+    }
+    w.has(&[MARK, "recorder/more", "mine"]);
+    assert_eq!(w.decoding.running().analyses.len(), 1);
+    assert_eq!(w.rows(), hidden);
+
+    w.finish(None);
+    w.finished();
+    w.quiet();
+    assert_eq!(w.ways(), [Some("row hidden"), None]);
+    w.turns(false);
+    assert_eq!((w.rows(), w.ways()[0]), (rows, None));
+    w.has(&[MARK, "recorder/more", "mine"]);
+    assert_eq!(w.decoding.running().analyses.len(), 1);
+}
+
 /// The decoder the reader hid is hidden in the finished recording, one with decoders of its own too,
 /// and so is what that hides.
 #[test]
@@ -444,7 +494,7 @@ fn a_view_grows_with_the_recording_and_stays_once_it_is_finished() {
     assert_eq!(super::persistence::folded_whole(&mut w).window, zoomed);
     w.press("Take this view away");
     w.press("Undo");
-    assert_eq!(w.folding.shown(), Some(&*id));
+    w.until("it back", |s| s.folding.shown() == Some(&*id));
     w.until("the sidecar", |s| s.to_save() == Ok(Saves::Notes));
     w.press("Save");
     w.until("the save", |s| {

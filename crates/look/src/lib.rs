@@ -3,7 +3,7 @@
 //!
 //! [`look`] reads a recording's stored channels twice each, an analog one three times, and keeps no list
 //! of edges, so its memory doesn't grow with the recording. [`beside`] then tells whose edges a set of
-//! places lies beside.
+//! places lies beside. [`names`] says what a view calls the channels.
 //!
 //! [`Crossings`] reads the digital channel that two levels give of an analog one, by the rule in
 //! [`thresholds`].
@@ -20,6 +20,7 @@ mod follows;
 mod lasts;
 mod lengths;
 mod levels;
+pub mod names;
 mod pieces;
 mod rests;
 mod room;

@@ -3,12 +3,13 @@
 
 use eframe::egui::{Button, Context, Response, Ui};
 use escapement_tickwave_egui::controls::menu_item;
+use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
-use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_egui::{
-    ChannelRow, ChannelSheet, Graph, Palette, Placing, RowWay, ShapeChange, Shown, Y,
+    ChannelRow, ChannelSheet, Graph, Names, Palette, Placing, RowWay, ShapeChange, Shown, Y,
 };
 use escapement_tickwave_import::merge::worked::Change;
+use escapement_tickwave_present::persistence::By;
 
 use super::Capture;
 use super::right_click::heading;
@@ -39,8 +40,8 @@ impl Capture {
     pub(super) fn channel_sheet(&mut self, ctx: &Context, palette: &Palette) {
         let open = self.at_names.sheet.channel();
         let open = open.filter(|_| self.folding.shown().is_none());
-        let drawn = open.and_then(|c| Some((c, self.plotted()?, self.named().into_owned())));
-        let row = (drawn.as_ref()).and_then(|(c, shown, named)| self.row(shown, named, *c, None));
+        let drawn = open.and_then(|c| Some((c, self.plotted()?, self.names())));
+        let row = (drawn.as_ref()).and_then(|(c, shown, names)| self.row(shown, names, *c, None));
         let is = row.as_ref().map(|row| &row.is);
         let asked = (self.at_names.sheet).show(ctx, palette, &self.viewer, is);
         if let Some((way, row)) = asked.zip(row) {
@@ -53,16 +54,16 @@ impl Capture {
         self.at_names.plot.as_ref().and_then(Graph::shown)
     }
 
-    /// The row that shows `channel` in the graph that drew `shown`, by the names in `named`, with what
+    /// The row that shows `channel` in the graph that drew `shown`, by its name in `names`, with what
     /// can be done with it as it is asked for at `tick`.
     fn row<'r>(
         &mut self,
         shown: &'r Shown,
-        named: &'r [ChannelInfo],
+        names: &'r Names,
         channel: usize,
         tick: Option<i64>,
     ) -> Option<Row<'r>> {
-        let mut is = ChannelRow::of(shown, channel, |c| &named[c].name)?;
+        let mut is = ChannelRow::of(shown, channel, names)?;
         let of = |c: usize| is.channels.iter().any(|(o, _)| *o == c);
         let mut traces = (self.rows.traces.iter())
             .filter(|t| of(t.channel))
@@ -76,7 +77,8 @@ impl Capture {
         let edge = lays.near(&self.viewer, &info.name, tick);
         if info.kind == ChannelKind::Digital {
             is.lengths = Some(self.lengths.shows(channel));
-            is.every = lays.offers(&edge).then(|| lays.every(&edge));
+            let every = |by| lays.every(&edge, by);
+            is.every = (lays.offers(&edge)).then(|| [By::Shown, By::Whole].map(every));
         }
         let can = self.works.off.map_or(Ok(()), Err);
         is.digital = (is.channels.iter().all(|(c, _)| self.is_analog(*c))).then_some(can);
@@ -136,11 +138,11 @@ impl Capture {
     /// The entries of the row that shows `channel`, under its name, asked for at `tick`: those of its
     /// sheet, after what a capture being set up has for it.
     pub(super) fn row_items(&mut self, ui: &mut Ui, channel: usize, tick: Option<i64>) {
-        let named = self.named().into_owned();
+        let names = self.names();
         let shown = self.plotted();
-        let row = (shown.as_ref()).and_then(|shown| self.row(shown, &named, channel, tick));
+        let row = (shown.as_ref()).and_then(|shown| self.row(shown, &names, channel, tick));
         let Some(row) = row else { return };
-        heading(ui, &row.is.name);
+        heading(ui, &row.is.name, &row.is.whole);
         let idle = !self.saving();
         if let Some(shaping) = self.stage.shaping_mut() {
             if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {

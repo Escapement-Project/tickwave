@@ -15,6 +15,7 @@ import { findEdge, knownSpan } from "../probe.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, type Hit, type Row, type RowRange } from "../render/plot.ts";
+import { Names } from "../render/names.ts";
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
 import { moveEach, overlaysIn } from "../render/overlay.ts";
@@ -34,7 +35,7 @@ import { CHANGING } from "./changing.ts";
 import type { NoteOf, NoteShown } from "./card.ts";
 import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.ts";
 import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
-import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type ViewStands, type Ways } from "./corner.ts";
+import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type RowsStand, type Sight, type ViewStands, type Ways } from "./corner.ts";
 import { Decoding } from "./decoding.ts";
 import { deepActiveElement, download, el, intoSight, scroller } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
@@ -391,12 +392,14 @@ export class TickwaveView extends TickwaveElement {
       return (this.#loaded?.info.channels ?? []).map((c) => c.name).filter((name) => given?.includes(name) !== false);
     },
     stored: () => this.#leftOut(),
+    changes: () => this.#tools?.corner.arranges(),
     changed: (shown) => this.#hiddenChanged(shown),
   });
   /** The decoders with no row, by id. */
   readonly #hiddenDecoders = new Hidden({
     all: () => this.#decoding.decode?.analyses?.analyses.map((a) => a.id) ?? [],
     stored: () => this.#loaded?.annotations.declared.view?.hidden_decoders ?? [],
+    changes: () => this.#tools?.corner.arranges(),
     changed: () => this.#layout(true),
   });
   /** The box the pointer is on. */
@@ -628,7 +631,6 @@ export class TickwaveView extends TickwaveElement {
       info: () => this.#loaded?.info ?? null,
       writer: () => this.#tools?.writer ?? null,
       can: () => this.#persistence.id === null,
-      say: (text, ms, undo) => this.#say(text, ms, undo),
       fail: (e) => this.fail(e),
     });
     this.#rows = new RowsList({
@@ -659,6 +661,7 @@ export class TickwaveView extends TickwaveElement {
       sharing: this.#sharing,
       head: this.#head,
       pointer: () => this.#prober.pointer,
+      changes: () => this.#tools?.corner.arranges(),
       layout: () => this.#layout(true),
     });
     this.#over = new Over(this.root, {
@@ -782,8 +785,8 @@ export class TickwaveView extends TickwaveElement {
       decode: () => this.#decoding.decode,
       shaped: () => this.#editor.shaped.length > 0,
       table: (id) => this.#lays.table(id),
-      called: (table) => table.label ?? this.#lays.every(table.anchor),
-      shownName: (name) => this.#plot.shownName({ name }),
+      called: (table) => table.label ?? this.#lays.every(table.anchor, true),
+      nameOf: (name) => this.#plot.names.of(name),
       looked: (around) => this.#lays.looked(around),
       dragged: () => this.#tools?.strip.held === true,
       fitKey: () => this.#folds.fit() && this.#persistence.sized(),
@@ -822,8 +825,8 @@ export class TickwaveView extends TickwaveElement {
       notes: () => this.#loaded?.annotations.list ?? [],
       readNotes: () => this.#readNotes(),
       decode: () => this.#decoding.decode,
-      shownName: (name) => this.#plot.shownName({ name }),
-      called: (table, several) => this.#calledIn(table, several),
+      nameOf: (name) => this.#plot.names.of(name),
+      called: (table, several, whole) => this.#calledIn(table, several, whole),
       shown: () => this.#persistence.id,
       show: (id) => this.#showPersistence(id),
       moved: () => {
@@ -832,7 +835,7 @@ export class TickwaveView extends TickwaveElement {
       },
       said: () => this.#laysSaid(),
       stretch: () => (this.#persistence.id === null && this.selection ? [this.selection.start, this.selection.end] : null),
-      say: (text, ms, undo) => this.#say(text, ms, undo),
+      say: (text, ms) => this.#say(text, ms),
       fail: (e) => this.fail(e),
     });
     this.#resize = new ResizeObserver(() => this.#sized());
@@ -1033,17 +1036,18 @@ export class TickwaveView extends TickwaveElement {
    * the sidecar's annotations, the decoders' inputs and the events keep the recorded name, but for
    * `tickwave-summary`, which gives the summary's facts, and `persistences` and
    * `tickwave-persistences`, whose labels name channels as shown. A name left empty, or set to the
-   * recorded one, shows the recorded one.
+   * recorded one, takes the name given away: the channel shows without the scopes that all of its
+   * recording's share.
    */
   get names(): Record<string, string> {
-    return Object.fromEntries(this.#plot.shownNames);
+    return Object.fromEntries(this.#plot.names.given);
   }
 
   set names(v: Record<string, string>) {
-    const shown = new Map(Object.entries(v || {}).filter(([k, n]) => typeof n === "string" && n !== "" && n !== k));
-    const was = this.#plot.shownNames;
-    if (shown.size === was.size && [...shown].every(([k, n]) => was.get(k) === n)) return;
-    this.#plot.shownNames = shown;
+    const { names } = this.#plot;
+    const given = new Map(Object.entries(v || {}).filter(([k, n]) => typeof n === "string" && n !== "" && n !== k));
+    if (given.size === names.given.size && [...given].every(([k, n]) => names.given.get(k) === n)) return;
+    names.given = given;
     this.#renderSummary();
     this.#tools?.setup.decoders.refresh();
     this.#decoding.namesChanged();
@@ -1487,8 +1491,10 @@ export class TickwaveView extends TickwaveElement {
     const pending = info !== null && this.#storedPending(src, info);
     const read = this.#storedRead?.key === this.#storedKey(src) ? this.#storedRead.view : null;
     const stored = this.#loaded?.annotations.declared.view ?? read;
-    const facts = info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsOpened(stored)).indices, this.#plot.shownNames) : [];
-    const factsText = facts.map(([, text]) => text).join("; ");
+    const names = new Names(info, this.#plot.names.given);
+    const factsBy = (named: ReadonlyMap<string, string>) => (info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsOpened(stored)).indices, named) : []);
+    const facts = factsBy(names.shown);
+    const [factsText, wholeFacts] = [facts, factsBy(names.given)].map((f) => f.map(([, text]) => text).join("; "));
     // Only when they change: new fallback text in a slot with nothing assigned is a slotchange,
     // which renders the summary again.
     if (this.#titleSlot.textContent !== title) this.#titleSlot.textContent = title;
@@ -1497,6 +1503,7 @@ export class TickwaveView extends TickwaveElement {
         ...facts.flatMap(([name, text], i) => [...(i > 0 ? [part("fact-separator", "; ")] : []), part(`fact ${name}`, text)]),
       );
     }
+    this.#factsSlot.parentElement!.title = wholeFacts === factsText ? "" : wholeFacts;
     const pageTitle = slotted(this.#titleSlot);
     // A page with several views has several of these buttons: each names its recording.
     this.#toggle.setAttribute("aria-label", `${action} ${pageTitle ?? title}`);
@@ -1506,11 +1513,12 @@ export class TickwaveView extends TickwaveElement {
       return;
     }
     let matches = true;
-    for (const [what, page, own] of [
-      ["title", pageTitle, whole],
-      ["facts", slotted(this.#factsSlot), factsText],
+    // A page may write its channels' names whole as well.
+    for (const [what, page, own, other] of [
+      ["title", pageTitle, whole, whole],
+      ["facts", slotted(this.#factsSlot), factsText, wholeFacts],
     ] as const) {
-      if (page === null || page === collapse(own)) continue;
+      if (page === null || page === collapse(own) || page === collapse(other)) continue;
       matches = false;
       const warning = `tickwave-view${this.id ? `#${this.id}` : ""} src="${this.getAttribute("src")}": the page's ${what} "${page}" ${what === "title" ? "differs" : "differ"} from the recording's, "${shownTitle(own)}"`;
       if (!this.#warned.has(warning)) {
@@ -1712,16 +1720,21 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** What view `table` is taken at: "every rise of SCL", or `several`, "SCL rises". */
-  #calledIn(table: DeclaredPersistence, several: boolean): string {
-    return this.#takenAt(table, several) ?? tableLabel(table, (channel) => this.#plot.shownName({ name: channel }));
+  #calledIn(table: DeclaredPersistence, several: boolean, whole = false): string {
+    return this.#takenAt(table, several, whole) ?? tableLabel(table, (channel) => this.#nameAs(channel, whole));
   }
 
-  /** The same, or null of one whose page has its own loader: for that there are no words. */
-  #takenAt(table: DeclaredPersistence, several: boolean): string | null {
+  /** What the channel recorded as `name` is called, as it shows or `whole`. */
+  #nameAs(name: string, whole: boolean): string {
+    return this.#plot.names.of(name)[whole ? "whole" : "shown"];
+  }
+
+  /** What `#calledIn` says, or null of one whose page has its own loader: for that there are no words. */
+  #takenAt(table: DeclaredPersistence, several: boolean, whole = false): string | null {
     const { persistences, called } = this.#loaded!.annotations.declared;
     const said = called[persistences.indexOf(table)]?.[several ? 2 : 0];
     const channel = table.anchor.by === "edge" ? table.anchor.channel : "";
-    return said?.replace("\ufffc", () => this.#plot.shownName({ name: channel })) ?? null;
+    return said?.replace("\ufffc", () => this.#nameAs(channel, whole)) ?? null;
   }
 
   /** What lays every rise of channel `c` over the others, or every fall where the edge nearest the
@@ -1791,7 +1804,7 @@ export class TickwaveView extends TickwaveElement {
     return this.#decoding.useRecording(id, on);
   }
 
-  [CHANGING](): Promise<void> {
+  [CHANGING](): Promise<unknown> | null {
     return this.#decoding.changing();
   }
 
@@ -2193,7 +2206,7 @@ export class TickwaveView extends TickwaveElement {
       s.classList.toggle("fitted", this.#valuesFit);
       const keys = this.#valuesFit ? "" : " Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, and again goes back, Home shows the whole range.";
       const says = this.#scaleSays(r);
-      s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r)}${says ? `, ${says}` : ""}.${keys}`);
+      s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r).whole}${says ? `, ${says}` : ""}.${keys}`);
     });
     for (const s of this.#scales.splice(l.rows.length)) s?.remove();
   }
@@ -2210,7 +2223,7 @@ export class TickwaveView extends TickwaveElement {
     return o.traces
       .flatMap((t) => {
         const said = t.range && labels(t.range, unit(t.track));
-        return said ? [`${this.#plot.shownName(t.track.channel)} ${said}`] : [];
+        return said ? [`${this.#plot.wholeName(t.track.channel)} ${said}`] : [];
       })
       .join(", ");
   }
@@ -2759,6 +2772,36 @@ export class TickwaveView extends TickwaveElement {
     if (to.mine !== mine) void this.#decoding.readerChange((d) => d.useRecordingAll(!to.mine));
   }
 
+  #arranged(): RowsStand {
+    const { order, kept } = this.#rows.stand;
+    return { hidden: this.#hidden.names, decoders: this.#hiddenDecoders.listed, kept, order, shown: this.#rows.shown };
+  }
+
+  #arrange({ hidden, decoders, kept, order, shown }: RowsStand): void {
+    this.#hidden.only(hidden);
+    this.#hiddenDecoders.only(decoders);
+    this.#rows.arrange(order, kept);
+    this.update();
+    // The stored view may be another than it was, with another order of its own. A capture's is the page's.
+    if (!this.shaping && this.#rows.shown.join("\n") !== shown.join("\n")) this.#rows.arrange(shown, kept);
+    this.#layout(true);
+  }
+
+  #see(what: Sight): void {
+    if (this.#persistence.id !== null) this.#lays.show(null);
+    if ("decoder" in what) return this.#rows.bringDecoder(what.decoder);
+    const note = "note" in what ? this.#noteAt(what.note) : null;
+    const [start, end] = note ? [note.start, note.end ?? note.start] : (("stretch" in what && what.stretch) || [null, null]);
+    if (start !== null) this.#bring(start, end!);
+    if ("channel" in what) this.#rows.bringChannel(this.#loaded!.info.channels.findIndex((c) => c.name === what.channel));
+  }
+
+  /** The window over `start` to `end`, where it shows nothing of that. */
+  #bring(start: number, end: number): void {
+    const w = this.#plot.target;
+    if (end < w.start || start > w.end) this.#decoding.bringIntoView(start, end);
+  }
+
   /** The view as another page can show it, on the ticks of `start` to `end`, for the clipboard. */
   #forPage({ start, end }: { start: number; end: number }): MenuItem {
     return {
@@ -2931,13 +2974,13 @@ export class TickwaveView extends TickwaveElement {
       fail: (e) => this.fail(e),
     };
     const offer = new LayOffer({ lays: this.#lays, pictures: new LayPictures(pictured), fail: (e) => this.fail(e) });
-    const line = new LaysLine(this.#lays, (name) => this.#plot.shownName({ name }));
+    const line = new LaysLine(this.#lays, (name) => this.#plot.names.of(name));
     const laidRows = new LaysRows(this.#lays, {
       root: this.root,
       plotBox: this.#plotBox,
       pictures: new LayPictures(pictured),
       plot: () => this.#persistence.plot,
-      shownName: (name) => this.#plot.shownName({ name }),
+      nameOf: (name) => this.#plot.names.of(name),
     });
     this.#crosses.append(laidRows.crosses);
     // What sets views up is on its way before the press.
@@ -3008,15 +3051,21 @@ export class TickwaveView extends TickwaveElement {
         opens: () => (this.#loaded && this.#annotated ? { shown: this.#rows.shown, window: wholeTicks(this.#plot.target), stored: this.#loaded.annotations.declared.view } : null),
         hiddenDecoders: () => this.#hiddenDecoders.listed,
         hideDecoders: (ids) => {
-          this.#hiddenDecoders.stand = { shown: [], hid: ids };
+          this.#hiddenDecoders.only(ids);
           this.#layout(true);
         },
+        arranged: () => (this.#loaded ? this.#arranged() : null),
+        arrange: (to) => this.#arrange(to),
+        landed: () => this.#annotationsIn(),
+        see: (what) => this.#see(what),
+        took: (said) => (said ? this.#say(said.text, 8000, said.undo) : this.#unsayUndo()),
+        decoderName: (decoder, version) => this.#decoding.decode?.analyses?.decoders.find((d) => d.name === decoder && d.version === version)?.label ?? null,
       }),
       shelf,
       setup,
       writer,
       keys: new KeysList(this.root, () => ({ wheel: this.#wheel, settings: this.#ways !== null })),
-      stands: new Stands({ now: () => this.#standNow(), saved: () => this.#standSaved(), stand: (to) => this.#standAt(to) }),
+      stands: new Stands({ now: () => this.#standNow(), saved: () => this.#standSaved(), stand: (to) => (this.#tools!.corner.arranges(), this.#standAt(to)) }),
       handles: new RowHandles({ plot: this.#plot, plotBox: this.#plotBox, head: this.#head, layout: () => this.#layout(true), hideProbe: () => this.#prober.hide() }),
       levels,
       capture,
@@ -3159,7 +3208,7 @@ export class TickwaveView extends TickwaveElement {
       beside: () => {
         const { palette } = this.#plot;
         const l = this.#loaded;
-        return l && palette && { source: l.source, info: l.info, palette, name: (i) => this.#plot.shownName(l.info.channels[i]) };
+        return l && palette && { source: l.source, info: l.info, palette, name: (i) => this.#plot.names.of(l.info.channels[i].name) };
       },
       notes: () => (this.#loaded ? this.#decoding.annotationsOf(this.#loaded).list : []),
       readNotes: () => this.#readNotes(),
@@ -3171,7 +3220,7 @@ export class TickwaveView extends TickwaveElement {
       editNote: (id) => this.#tools?.writer.edit(id),
       removeNote: (id) => void this.#tools?.writer.remove(id),
       leaving: (then) => this.#leaving(then),
-      channels: () => (info()?.channels ?? []).map((c) => this.#plot.shownName(c)),
+      channels: () => (info()?.channels ?? []).map((c) => this.#plot.names.of(c.name)),
       selected: () => this.#decoding.selectedFull,
       noted: () => (shelf.noted ? this.#plot.focus : null),
       goToNote: (id) => this.#openNote(id),
@@ -3185,7 +3234,7 @@ export class TickwaveView extends TickwaveElement {
       marksName: () => (this.selection ? "A to B" : this.#plot.cursors.a !== null ? "At A" : null),
       pairs: {
         loaded: () => this.#loaded,
-        name: (i) => this.#plot.shownName(info()!.channels[i]),
+        name: (i) => this.#plot.names.of(info()!.channels[i].name),
         drawn: () => this.#digital.map((t) => t.index),
         pointed: () => this.#pointedWire(),
         shape: () => {
@@ -3237,7 +3286,7 @@ export class TickwaveView extends TickwaveElement {
       wiresOf: (k) => this.#decoding.wiresOf(k),
       shelf: () => shelf,
       time: (tick) => formatInterval(tick, this.#loaded!.info.timebase, readingStep(this.#loaded!.info)),
-      shownName: (name) => this.#plot.shownNames.get(name) ?? name,
+      nameOf: (name) => this.#plot.names.of(name),
       look: (role) => {
         const look = typeof role === "string" ? this.#plot.lookOf(role) : roleLook(this.#plot.palette!, [role], role.name);
         return look && { look, line: this.#plot.palette!.lineWeight };
@@ -3245,10 +3294,7 @@ export class TickwaveView extends TickwaveElement {
       marks: () => ({ ...this.#plot.cursors }),
       setMarks: (m) => this.#setMarks(m),
       takeMarksAway: () => this.#takeMarksAway(),
-      see: (start, end) => {
-        const w = this.#plot.target;
-        if (end < w.start || start > w.end) this.#decoding.bringIntoView(start, end);
-      },
+      see: (start, end) => this.#bring(start, end),
       movedBy: (channels) => this.#editor.movedBy(channels),
       figure: async ({ channel, what }, start, end) => {
         const l = this.#loaded!;
@@ -3978,39 +4024,53 @@ export class TickwaveView extends TickwaveElement {
     this.#say(`Click the plot and scroll to zoom${what ? ` ${what}` : ""}, or ${zoomKey()} + scroll`, 1600);
   }
 
-  /** `text` over the plot, a line, for `ms`, with a button to `undo` what it says. */
+  /** `text` over the plot, a line, for `ms`, with a button to `undo` what it says: one that has it stays
+   * as long where another line hasn't. */
   #say(text: string, ms = 2000, undo?: () => void): void {
     const hint = this.root.querySelector(".hint") as HTMLElement;
+    if (!undo && this.#undoes) return;
     hint.textContent = text;
     hint.ariaHidden = String(!undo);
     hint.classList.add("shown");
-    const hide = () => {
-      if (this.root.activeElement && hint.contains(this.root.activeElement)) this.#plotBox.focus({ preventScroll: true });
-      hint.classList.remove("shown");
-    };
     clearTimeout(this.#hintTimer);
-    this.#hintTimer = window.setTimeout(hide, ms);
+    this.#hintTimer = window.setTimeout(() => this.#hideHint(), ms);
     if (!undo) return;
     const b = el("button", null, "Undo");
     b.type = "button";
     b.title = `${text}. Undo`;
     ownGestures(b);
     b.addEventListener("click", () => {
-      clearTimeout(this.#hintTimer);
-      hide();
+      this.#hideHint();
       undo();
     });
     hint.append(b);
-    // What was pressed for it is gone.
-    b.focus({ preventScroll: true });
+    // What was pressed for it may be gone. A field that is being left has the focus nowhere until this is done.
+    setTimeout(() => {
+      const at = deepActiveElement();
+      if (at === document.body || at?.checkVisibility() !== true) b.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  /** Whether the plot says something with an Undo beside it. */
+  get #undoes(): boolean {
+    return this.root.querySelector(".hint.shown > button") !== null;
+  }
+
+  #unsayUndo(): void {
+    if (this.#undoes) this.#hideHint();
+  }
+
+  #hideHint(): void {
+    const hint = this.root.querySelector(".hint") as HTMLElement;
+    clearTimeout(this.#hintTimer);
+    if (this.root.activeElement && hint.contains(this.root.activeElement)) this.#plotBox.focus({ preventScroll: true });
+    hint.classList.remove("shown");
   }
 
   /** Takes `text` off the plot where it shows. */
   #unsay(text: string): void {
     const hint = this.root.querySelector(".hint") as HTMLElement;
-    if (hint.textContent !== text || !hint.classList.contains("shown")) return;
-    clearTimeout(this.#hintTimer);
-    hint.classList.remove("shown");
+    if (hint.textContent === text && hint.classList.contains("shown")) this.#hideHint();
   }
 
   #hover(x: number, y: number): void {

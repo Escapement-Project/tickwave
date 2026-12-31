@@ -6,7 +6,7 @@ import type { TickwaveView } from "tickwave";
 import type { DeclaredPersistence } from "../web/src/annotations.ts";
 import type { LaidTable } from "../web/src/convert/protocol.ts";
 import { Laid, loadLaid, renamed } from "../web/src/convert/persistences.ts";
-import { LAYING, type Laying, type LayingPage, type Stand } from "../web/src/elements/laying.ts";
+import { LAYING, type Kept, type Laying, type LayingPage, type Stand } from "../web/src/elements/laying.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { laidOver, laidText, type Axis, type Saved } from "./carry.ts";
 
@@ -18,8 +18,9 @@ export class LaidViews {
   #laid: Laid | null = null;
   #stand: Stand | null = null;
 
-  /** Those of the recording in `view`; `changed` hears when there is something to save, or no more. */
-  constructor(view: TickwaveView, changed: () => void) {
+  /** Those of the recording in `view`. `unsaved` hears when there is something to save, or no more, and
+   * `others` whenever they may be others. */
+  constructor(view: TickwaveView, hears: { unsaved(): void; others(): void }) {
     this.#view = view as Lays;
     this.#laying = this.#view[LAYING]({
       load: async () => {
@@ -29,7 +30,8 @@ export class LaidViews {
       changed: (stand) => {
         const was = this.unsaved;
         this.#stand = stand;
-        if (this.unsaved !== was) changed();
+        if (this.unsaved !== was) hears.unsaved();
+        hears.others();
       },
     });
   }
@@ -41,6 +43,18 @@ export class LaidViews {
 
   has(id: string): boolean {
     return this.#stand?.views.some((v) => v.table.id === id) ?? false;
+  }
+
+  /** The views, each to be kept for `putBack`; null while the window of the one that shows is to come. */
+  kept(): readonly Kept[] | null {
+    if (this.#stand?.views.some((v) => v.waits && v.table.id === this.#stand!.shown)) return null;
+    return this.#laid?.kept() ?? [];
+  }
+
+  /** They are as `then` has them, which a change that left them as `left` came after. */
+  putBack(then: readonly Kept[], left: readonly Kept[]): void {
+    this.#laid?.ask({ putBack: [then.map((k) => k.view), left.map((k) => k.view.table.id)] });
+    this.#laying.follow();
   }
 
   /** What gives the hand-written file `hand` these views, for an edit's `persistence`; null for

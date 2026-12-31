@@ -8,7 +8,7 @@ import { NAME_X } from "../render/listed.ts";
 import { el, keep } from "./dom.ts";
 import { byFinger } from "./finger.ts";
 import { icon } from "./icons.ts";
-import type { Sharing } from "./sharing.ts";
+import { ownRow, type Sharing } from "./sharing.ts";
 
 export const TRACE_NAMES_CSS = `.row-name > .traces { left: 0; width: 100%; height: 0; pointer-events: none; }
 .traces > div { position: absolute; left: 0; width: 100%; height: 0; }
@@ -45,8 +45,8 @@ export class TraceNames {
     const pressed = (k: number) => right !== null && k > 0;
     const names = !this.#host.article() && !byFinger();
     const outs = sharing.can && !byFinger();
-    const says = traces.map(({ track }, k) => [track.index, plot.shownName(track.channel), names || pressed(k), pressed(k), outs && k > 0]);
-    keep(this.el, says, (k) => this.#line(traces[k].track.index, plot.shownName(traces[k].track.channel), { name: names || pressed(k), scales: pressed(k), out: outs && k > 0 }));
+    const says = traces.map(({ track }, k) => [track.index, plot.wholeName(track.channel), names || pressed(k), pressed(k), outs && k > 0]);
+    keep(this.el, says, (k) => this.#line(traces[k].track.index, plot.wholeName(traces[k].track.channel), { name: names || pressed(k), scales: pressed(k), out: outs && k > 0 }));
     if (!lines) return;
     const { from, to } = plot.traceNames(r);
     for (const [k, y] of lines.traces.entries()) {
@@ -81,7 +81,7 @@ export class TraceNames {
     } else if (named) {
       button("trace-name", "trace-name", name, `${name}: its scale and place`, (b) => this.#host.edit({ channel }, () => b)).setAttribute("aria-haspopup", "dialog");
     }
-    if (out) button("trace-out", "trace-out", `Give ${name} a row of its own`, `Give ${name} a row of its own`, () => sharing.share(channel, null)).append(icon("close"));
+    if (out) button("trace-out", "trace-out", ownRow(name), ownRow(name), () => sharing.share(channel, null)).append(icon("close"));
     return line;
   }
 }

@@ -121,7 +121,7 @@ pub(super) fn press_own(app: &mut App, ctx: &Context, own: &str) {
 
 /// Where the node lies that `is` finds, where there is one, once it lies still: the rows move with the
 /// window's size, and as the shelf opens under them.
-fn place(
+pub(super) fn place(
     app: &mut App,
     ctx: &Context,
     is: impl Fn(&crate::testing::Node) -> bool,

@@ -111,6 +111,11 @@ test("the bin on an agent's note takes its line out of the recording saved, and 
 
   await takeOut(view, "agent-uart/spike");
   await expect(many(view)).toHaveText("3");
+  await page.keyboard.press("Control+z");
+  await expect(many(view)).toHaveText("4");
+  await expect(save).toBeHidden();
+  await page.keyboard.press("Control+Shift+Z");
+  await expect(many(view)).toHaveText("3");
   page.once("dialog", (d) => void d.accept());
   await fromPageMenu(page, "stage", "Discard the changes");
   // What was saved stays out.

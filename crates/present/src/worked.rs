@@ -73,6 +73,8 @@ pub struct Choice {
     /// What it goes by, whatever its name.
     pub key: String,
     pub name: String,
+    /// The name it shows under, which `name` ends in where it's the longer.
+    pub shown: String,
     /// Empty where nobody has said it.
     pub unit: String,
     /// It is a sensor's reading, worked out itself, which only a power takes.
@@ -145,6 +147,7 @@ mod tests {
                     let choice = |c: &Value| Choice {
                         key: text(c, "key"),
                         name: text(c, "name"),
+                        shown: text(c, "name"),
                         unit: text(c, "unit"),
                         added: c["added"].as_bool().unwrap(),
                     };

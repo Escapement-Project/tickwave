@@ -26,8 +26,10 @@ flowchart BT
     viewing["viewing<br/>what an open viewer shows"] --> view
     look["look<br/>what a recording holds"] --> view
     egui["egui<br/>native renderer"] --> present
+    egui --> look
     egui --> desktop
     render["render<br/>SVG and PNG"] --> present
+    render --> look
     viewer["viewer<br/>desktop app"] --> egui
     viewer --> import
     viewer --> decoders
@@ -36,7 +38,7 @@ flowchart BT
     cli --> render
     cli --> decoders
     cli --> viewing
-    wasm["wasm"] --> view
+    wasm["wasm"] --> look
     convertwasm["convert-wasm"] --> import
     convertwasm --> present
     convertwasm --> decoders
@@ -56,8 +58,9 @@ flowchart BT
   readouts, the time axis, and persistence views. It draws nothing.
 - **`look`** tells what a whole recording holds in a few statements, for a reader who hasn't seen it:
   what each channel does, which follows which, and what is unlike the rest. A rule that can't tell
-  says nothing. It also has the rule by which `import` makes a digital channel from an analog one, and
-  reads what a channel made by it would show.
+  says nothing. It also gives the name each channel shows under, for a dump whose wires share scopes. It
+  has the rule by which `import` makes a digital channel from an analog one, and reads what a channel made
+  by it would show.
 - **`decode`** is the contract a protocol decoder keeps, and the host that runs decoders. `decoders`
   has the reference ones. [`DECODING.md`](DECODING.md) explains both.
 - **`present`** decides what a view says of decoded items: labels, the rows and the text of its lists,

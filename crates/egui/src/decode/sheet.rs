@@ -9,7 +9,7 @@ use escapement_tickwave_present::decoding::{Change, Lane};
 use super::{
     Decode, DecodeState, Inner, Phase, Reselect, Running, carry, tab_added, why_none_shown,
 };
-use crate::decoders::{Configured, Decoders, OtherRows, RowAsk, Stack};
+use crate::decoders::{Configured, Decoders, OtherRows, RowAsk, ShownNames, Stack};
 use crate::palette::Palette;
 use crate::viewer::Viewer;
 
@@ -107,15 +107,12 @@ impl Decode {
                 ..
             } => {
                 let facts = viewer.facts();
-                let names = others.names.iter();
-                let names =
-                    names.filter_map(|&(c, n)| Some((facts.channels.get(c)?.name.as_str(), n)));
-                let shown: Vec<(&str, &str)> = names.collect();
+                let names = ShownNames::new(others.names, &facts);
                 let stack = Stack {
-                    analyses: configured(r, recipe, recorded, &shown),
+                    analyses: configured(r, recipe, recorded, &names),
                     registry: &registry,
                     channels: &r.channels,
-                    shown: &shown,
+                    names: &names,
                     settled,
                     refused: refused.as_deref(),
                     cited: r.cited_lines(),
@@ -184,6 +181,36 @@ impl Decode {
             drop(g);
             self.changed(state, afresh, carried, made);
         }
+    }
+
+    /// Has the decode have the analyses of `to` in place of its own, for a host that takes a change of
+    /// the reader's back. One that is alike in both goes on as it is; one that can't be bound leaves them
+    /// all as they are, and the sheet says why.
+    pub fn take_recipe(&self, state: &mut DecodeState, to: &Recipe) {
+        let mut g = self.lock();
+        if !matches!(g.phase, Phase::Running(_)) {
+            drop(g);
+            return self.rebuild(to.clone(), false);
+        }
+        let Inner {
+            phase: Phase::Running(r),
+            recipe,
+            refused,
+            ..
+        } = &mut *g
+        else {
+            return;
+        };
+        let carried = carry(r, &state.chosen);
+        let had = recipe.clone();
+        let afresh = r.take_recipe(recipe, to, refused, &self.registry());
+        let made = refused.is_none() && afresh.is_none() && *recipe != had;
+        if made {
+            g.mine = None;
+            g.shown = None;
+        }
+        drop(g);
+        self.changed(state, afresh, carried, made);
     }
 
     /// Has the decode make `change`; why it was refused is in `Inner::refused`.
@@ -293,12 +320,12 @@ pub struct Settings {
     pub can_switch: bool,
 }
 
-/// The analyses of `r`, bound from `recipe`, as a form shows them, their channels as they are `shown`.
+/// The analyses of `r`, bound from `recipe`, as a form shows them, their channels under `names`.
 fn configured<'a>(
     r: &'a Running,
     recipe: &'a Recipe,
     recorded: &Recipe,
-    shown: &[(&str, &str)],
+    names: &ShownNames<'_>,
 ) -> Vec<Configured<'a>> {
     let one = |(k, lane): (usize, &'a Lane)| {
         let id = r.host.name(lane.id);
@@ -317,7 +344,12 @@ fn configured<'a>(
             items: r.items(k),
             record: r.recorded(k),
             record_said: r.recorded_plainly(k),
-            why_none: why_none_shown(inputs, &r.channels, shown, |c| r.edges_of(c)),
+            why_none: why_none_shown(
+                inputs,
+                &r.channels,
+                |c| names.of(c).shown,
+                |c| r.edges_of(c),
+            ),
             recorded: r.settings_in_bound(k, recorded),
         }
     };

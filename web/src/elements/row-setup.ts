@@ -92,7 +92,7 @@ export class RowSetup {
       cannot: () => decoding.cannot,
       rank,
       load: loadDecoders,
-      names: () => plot.shownNames,
+      names: plot.names,
       hidden: () => hidden.names,
       show: (...names) => hidden.show(...names),
       hiddenDecoders: () => {
@@ -114,6 +114,7 @@ export class RowSetup {
     });
     this.#channel = new ChannelForm({
       row: (c) => this.#rowOf(c),
+      wholeName: (c) => plot.wholeName(c),
       shownName: (c) => plot.shownName(c),
       edges: async (c) => {
         const l = host.loaded()!;
@@ -158,8 +159,10 @@ export class RowSetup {
   #levelsOf({ index, channel }: Track): ChannelRow["levels"] {
     const levels = this.#host.levels();
     if (!levels?.can(index)) return [];
-    const label = channel.kind === "analog" ? `Digital from ${this.#host.plot.shownName(channel)}…` : "Change its levels…";
-    return [{ label, run: () => levels.open(index) }];
+    const run = () => levels.open(index);
+    if (channel.kind !== "analog") return [{ label: "Change its levels…", run }];
+    const { shown, whole } = this.#host.plot.names.of(channel.name);
+    return [{ label: `Digital from ${shown}…`, whole: `Digital from ${whole}…`, run }];
   }
 
   #rowOf(c: number): ChannelRow | null {
@@ -220,7 +223,7 @@ export class RowSetup {
     const { lengths } = r;
     if (lengths) items.push({ label: lengthsWords(lengths.on), run: () => lengths.show(!lengths.on) });
     items.push(...r.levels.map((l) => ({ ...l, made: (e: HTMLElement) => e.append(icon("levels")) })));
-    items.push(...r.shares.map(({ label, run }) => ({ label, run })));
+    items.push(...r.shares.map(({ label, whole, run }) => ({ label, whole, run })));
     const lay = this.#host.lay(index, x);
     if (lay) items.push(lay);
     items.push(...placeEntries(r.place, () => {}));

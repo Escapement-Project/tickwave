@@ -4,13 +4,15 @@ use std::ops::Range;
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Align2, Color32, Id, Key, Label, Layout, Painter, Pos2, Rect, Response, Role,
+    Align, Align2, Color32, Id, Key, Label, Layout, Painter, Pos2, Rect, Response, RichText, Role,
     ScrollArea, Sense, Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::Span;
+use escapement_tickwave_present::figures::{Figure, STARTS};
 use escapement_tickwave_view::readouts::format_interval;
 
 use super::act::Act;
+use super::figured::{Figures, words};
 use super::icons;
 use super::long::{self, Goal, Long, Part, Reel, Rolled, Units};
 use super::pairs::Listing;
@@ -19,7 +21,7 @@ use super::trace::{self, STEP, Traces, WIDE, WIDEST};
 use super::{Did, SIDE, Scene, placed};
 use crate::controls::region;
 use crate::keys::{self, KEYS, Press};
-use crate::palette::Palette;
+use crate::pick::{self, Choice, Pick};
 
 /// How tall a row is.
 pub(super) const ROW: f32 = 27.0;
@@ -30,8 +32,6 @@ const AFTER: f32 = 7.0;
 /// than it has to be.
 pub(super) const TRACED: f32 = 460.0;
 const WORDS: f32 = 360.0;
-/// What the figure beside a row's trace is.
-const FIGURED: &str = "as it starts";
 
 /// How a list was last drawn.
 #[derive(Clone, Default)]
@@ -204,9 +204,11 @@ impl Columns {
         let long = (listing.widest(scene).into_iter()).map(|says| width(says, font));
         let ends = words + long.fold(0.0, f32::max);
         let room = match traces {
-            [one] => (one.widest(scene).into_iter())
-                .map(|v| width(v, &p.figures).max(width(FIGURED.to_owned(), &p.labels)) + GAP)
-                .fold(0.0, f32::max),
+            [one] => {
+                let widest = one.widest(scene).into_iter().map(|v| width(v, &p.figures));
+                let heads = heads_wide(ui, scene, one).ceil();
+                widest.reduce(f32::max).map_or(0.0, |w| w.max(heads) + GAP)
+            }
             _ => 0.0,
         };
         let value = ends + room;
@@ -222,19 +224,57 @@ impl Columns {
         }
     }
 
-    /// Says what the figures beside the traces are, in a `line` over them as wide as the rows. Where
-    /// its room starts, which it keeps while there are none.
-    pub fn heads(&self, ui: &mut Ui, p: &Palette, line: Rect) -> f32 {
-        let says = (ui.painter()).layout_no_wrap(FIGURED.to_owned(), p.labels.clone(), p.ink_2);
+    /// Says what the figures beside `traces` are, in a `line` over them as wide as the rows: a choice
+    /// where their channel has others. Where its room starts, which it keeps while there are none.
+    pub fn heads(
+        &self,
+        ui: &mut Ui,
+        (scene, line): (&Scene<'_>, Rect),
+        (traces, figures): (&Traces, &Figures),
+        did: &mut Did,
+    ) -> f32 {
         let right = line.left() + self.value;
-        let at = line.with_max_x(right).with_min_x(right - says.size().x);
-        if self.trace.is_some() && self.value - self.ends > GAP {
-            let layout = Layout::right_to_left(Align::Center);
-            let mut ui = ui.new_child(placed(ui, at, "as it starts").layout(layout));
-            ui.add(Label::new(says).extend());
+        let wide = heads_wide(ui, scene, traces);
+        let at = line.with_max_x(right).with_min_x(right - wide);
+        if self.trace.is_none() || self.value - self.ends <= GAP {
+            return at.left();
+        }
+        let layout = Layout::right_to_left(Align::Center);
+        let ui = &mut ui.new_child(placed(ui, at, "figure").layout(layout));
+        let Some(words) = words(scene.facts, traces.of()) else {
+            let says = RichText::new(STARTS).font(scene.p.labels.clone());
+            ui.add(Label::new(says.color(scene.p.ink_2)).extend());
+            return at.left();
+        };
+        let choices = words.map(Choice::new);
+        let now = figures.place();
+        let id = ui.scope_id().with("choice");
+        let choose = Pick::new(id, words[now], "Figure", &choices);
+        let (button, taken) = pick::pick(ui, scene.p, &choose.width(wide).current(now));
+        icons::named(&button, &format!("Figure: {}", words[now]));
+        button.on_hover_text("What the figure beside each trace is");
+        if let Some(k) = taken {
+            let figure = k.checked_sub(1).map(|k| Figure::ALL[k]);
+            did.acts.push(Act::Figure(figure));
         }
         at.left()
     }
+}
+
+/// How wide it is that says what the figures beside `traces` are, whichever is chosen.
+fn heads_wide(ui: &Ui, scene: &Scene<'_>, traces: &Traces) -> f32 {
+    if let Some(words) = words(scene.facts, traces.of()) {
+        return pick::width(ui, &words.map(str::to_owned));
+    }
+    let (font, ink) = (scene.p.labels.clone(), scene.p.ink_2);
+    let says = (ui.painter()).layout_no_wrap(STARTS.to_owned(), font, ink);
+    says.size().x
+}
+
+/// What stands beside a list's rows: the small traces of a channel or of two, and what it was there.
+pub(super) struct Beside<'b> {
+    pub traces: &'b mut [Traces],
+    pub figures: &'b mut Figures,
 }
 
 /// The colours of a row.
@@ -473,13 +513,13 @@ impl Boxed<'_> {
         ui: &mut Ui,
         view: &mut View,
         scene: &Scene<'_>,
-        traces: &mut [Traces],
+        beside: &mut Beside<'_>,
         did: &mut Did,
     ) -> f32 {
         let total = self.rows.len();
         let needs = total as f32 * ROW;
         if let Some((long, part)) = &self.long {
-            self.rolls(ui, view, scene, traces, did, (long, part.as_ref()));
+            self.rolls(ui, view, scene, beside, did, (long, part.as_ref()));
             return needs;
         }
         if total == 0 {
@@ -525,7 +565,7 @@ impl Boxed<'_> {
                 menu,
             };
             let out = scroll.show_rows(ui, ROW, total, |ui, range| {
-                self.drawn(ui, range, &mut stand, scene, traces, did);
+                self.drawn(ui, range, &mut stand, scene, beside, did);
             });
             stand.names(ui, id);
             active = stand.active;
@@ -552,12 +592,12 @@ impl Boxed<'_> {
         range: Range<usize>,
         stand: &mut Stand,
         scene: &Scene<'_>,
-        traces: &mut [Traces],
+        beside: &mut Beside<'_>,
         did: &mut Did,
     ) {
         for (k, w) in self.rows.written(range, scene, self.kinds) {
             let on = (self.on == Some(w.key), stand.active == Some(k));
-            let r = self.row(ui, &w, on, scene, traces, &mut did.lit);
+            let r = self.row(ui, &w, on, scene, beside, &mut did.lit);
             if r.clicked() || r.secondary_clicked() {
                 (stand.active, stand.pressed) = (Some(k), true);
             }
@@ -579,7 +619,7 @@ impl Boxed<'_> {
         ui: &mut Ui,
         view: &mut View,
         scene: &Scene<'_>,
-        traces: &mut [Traces],
+        beside: &mut Beside<'_>,
         did: &mut Did,
         (long, part): (&Long, Option<&Part>),
     ) {
@@ -629,7 +669,7 @@ impl Boxed<'_> {
                 (long, part),
                 &units,
                 &mut |ui, rolled| match rolled {
-                    Rolled::There(k) => self.drawn(ui, k..k + 1, &mut stand, scene, traces, did),
+                    Rolled::There(k) => self.drawn(ui, k..k + 1, &mut stand, scene, beside, did),
                     Rolled::Counted(time) => {
                         long::counted(ui, scene, SIDE + icons::ROOM + AFTER, time)
                     }
@@ -696,25 +736,19 @@ impl Boxed<'_> {
         w: &Written,
         (selected, active): (bool, bool),
         scene: &Scene<'_>,
-        traces: &mut [Traces],
+        Beside { traces, figures }: &mut Beside<'_>,
         lit: &mut Option<Span>,
     ) -> Response {
         let (p, at) = (scene.p, self.columns);
         let size = vec2(ui.available_width(), ROW);
         let (rect, response) = ui.allocate_exact_size(size, Sense::CLICK);
-        let value = match (at.trace, &*traces) {
-            (Some(_), [one]) => one.value(w.span.start, scene),
+        let trace = at.trace.filter(|_| !w.row.time.is_empty());
+        let value = match (trace, &**traces) {
+            (Some(_), [one]) => (figures.value(&w.span, scene.facts))
+                .unwrap_or_else(|| one.value(w.span.start, scene)),
             _ => None,
         };
-        let named = match (&value, w.waits) {
-            (_, true) => format!("{}, not found yet", w.row.line().trim_start()),
-            (Some(value), _) => format!("{}  {value}", w.row.line()),
-            (None, _) => w.row.line(),
-        };
-        let named = match &w.past {
-            Some(over) => format!("{named}, {over}"),
-            None => named,
-        };
+        let named = w.said(value.as_deref());
         response.widget_info(|| WidgetInfo::labeled(Role::ListBoxOption, true, named.trim()));
         (ui.ctx()).accesskit_node_builder(response.id, |n| n.set_selected(selected));
         if response.hovered() {
@@ -725,7 +759,7 @@ impl Boxed<'_> {
         let ink = Inks::of(scene, ui, &painter, rect, (selected, washed));
         let y = rect.center().y;
         let x = |dx: f32| pos2(rect.left() + dx, y);
-        let (figures, labels) = (p.figures.clone(), p.labels.clone());
+        let (digits, labels) = (p.figures.clone(), p.labels.clone());
         let mark = if w.mark == icons::Mark::Error || w.past.is_some() {
             ink.fault
         } else {
@@ -737,7 +771,7 @@ impl Boxed<'_> {
             time,
             Align2::LEFT_CENTER,
             &w.row.time,
-            figures.clone(),
+            digits.clone(),
             ink.quiet,
         );
         if let (Some(k), Some(dx)) = (&w.row.kind, at.kind) {
@@ -755,20 +789,24 @@ impl Boxed<'_> {
             (_, Some(_)) => ink.fault,
             _ => ink.words,
         };
-        let font = if w.figure { figures.clone() } else { labels };
-        let mut job = LayoutJob::simple_singleline(w.row.label.clone(), font, words);
+        let font = if w.figure { digits.clone() } else { labels };
+        let says = w.short.as_ref().unwrap_or(&w.row.label);
+        let mut job = LayoutJob::simple_singleline(says.clone(), font, words);
         job.wrap = TextWrapping::truncate_at_width((ends - x(at.words).x).max(0.0));
         let label = painter.layout_job(job);
         painter.galley(x(at.words) - vec2(0.0, label.size().y / 2.0), label, words);
-        if let Some((from, to)) = at.trace.filter(|_| !w.row.time.is_empty()) {
+        if let Some((from, to)) = trace {
             if let Some(value) = value {
-                painter.text(x(at.value), Align2::RIGHT_CENTER, value, figures, ink.words);
+                painter.text(x(at.value), Align2::RIGHT_CENTER, value, digits, ink.words);
             }
             let left = rect.left();
             let at = rect.with_min_x(left + from).with_max_x(left + to);
             trace::draw(ui, at, traces, (&w.span, scene));
         }
-        response
+        match w.short {
+            Some(_) => response.on_hover_text(&w.row.label),
+            None => response,
+        }
     }
 }
 

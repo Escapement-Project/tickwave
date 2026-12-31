@@ -25,10 +25,11 @@ impl Capture {
             .filter(hides)
             .filter_map(now)
             .collect();
-        let shows = listed.iter().copied().filter(|c| !hidden.contains(c));
-        let shows: Vec<usize> = shows.collect();
         let rest = (0..self.channels.len()).filter(|c| !listed.contains(c));
-        let order = listed.iter().copied().chain(rest).collect();
+        let order: Vec<usize> = listed.iter().copied().chain(rest).collect();
+        let had = |c: &usize| listed.contains(c) || places.contains(&Some(*c));
+        let shows = (order.iter().copied()).filter(|c| had(c) && !hidden.contains(c));
+        let shows: Vec<usize> = shows.collect();
         let mut rows = Rows::new(&self.channels, order, &shows, self.rows.scale);
         for was in &shown.rows.traces {
             let trace = (rows.traces.iter_mut()).find(|t| Some(t.channel) == now(was.channel));

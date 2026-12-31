@@ -72,6 +72,7 @@ pub enum Press {
     Alt(Key),
     /// With Ctrl, or Cmd on a Mac.
     Command(Key),
+    CommandShift(Key),
     /// With Ctrl on a Mac too, as the keys that go from tab to tab are everywhere.
     Ctrl(Key),
     CtrlShift(Key),
@@ -95,6 +96,9 @@ impl Press {
             Press::Shift(k) => k == key && plain && held.shift,
             Press::Alt(k) => k == key && held.matches_exact(Modifiers::ALT),
             Press::Command(k) => k == key && held.matches_exact(Modifiers::COMMAND),
+            Press::CommandShift(k) => {
+                k == key && held.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT)
+            }
             Press::Ctrl(k) => k == key && ctrl && !held.shift,
             Press::CtrlShift(k) => k == key && ctrl && held.shift,
             Press::Typed(_) => false,
@@ -122,6 +126,7 @@ impl Press {
             Press::Shift(key) => format!("Shift+{}", name(key)),
             Press::Alt(key) => held(Modifiers::ALT, key),
             Press::Command(key) => held(Modifiers::COMMAND, key),
+            Press::CommandShift(key) => held(Modifiers::COMMAND | Modifiers::SHIFT, key),
             Press::Ctrl(key) => held(Modifiers::CTRL, key),
             Press::CtrlShift(key) => held(Modifiers::CTRL | Modifiers::SHIFT, key),
             Press::Typed(c) => c.into(),

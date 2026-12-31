@@ -27,10 +27,11 @@ pub fn before(ui: &Ui, host: &mut Host) -> Option<Option<usize>> {
     let of = host.sheeted.as_mut()?;
     let viewer = host.viewer.as_ref()?;
     let shown = host.shown.clone();
+    let names = viewer.names(&host.names);
     let row = (of.sheet.channel().filter(|c| of.gone != Some(*c)))
         .zip(shown.as_ref())
         .and_then(|(c, shown)| {
-            let mut row = ChannelRow::of(shown, c, |c| NAMES[c])?;
+            let mut row = ChannelRow::of(shown, c, &names)?;
             let mut traces = host.traces.iter().filter(|t| t.channel == c);
             row.zoomed = traces.next().map(|t| t.y != Y::Whole);
             if let Some(can) = of.can {
@@ -247,7 +248,7 @@ fn a_rows_entries_are_what_it_can_do_in_one_order() {
     let mut h = sheeted(None);
     let can = |row: &mut ChannelRow<'_>| {
         row.lengths = Some(row.name == "EN");
-        row.every = Some(format!("every rise of {}", row.name));
+        row.every = Some([&row.name, &row.whole].map(|name| format!("every rise of {name}")));
         row.out = Some(Err("A note is on it"));
         row.only = true;
     };
@@ -268,7 +269,8 @@ fn a_rows_entries_are_what_it_can_do_in_one_order() {
     // Nothing is under it.
     let offs = ["Move down", "Hide it", "Take it out"];
     let shown = drawn(&h);
-    let mut row = ChannelRow::of(&shown, EN, |c| NAMES[c]).unwrap();
+    let names = h.state().viewer.as_ref().unwrap().names(&[]);
+    let mut row = ChannelRow::of(&shown, EN, &names).unwrap();
     can(&mut row);
     let mut none = row.entries().concat();
     none.retain(|entry| entry.way.is_none());

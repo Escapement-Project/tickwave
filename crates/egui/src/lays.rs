@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use egui::TextureHandle;
 use escapement_tickwave_present::persistence::{
-    Anchor, Channel, Decoder, Holds, Noted, USUAL_OF, Usual, View, Views,
+    Anchor, By, Channel, Decoder, Holds, Noted, USUAL_OF, Usual, View, Views,
 };
 use escapement_tickwave_view::format::annotations::persistence::{
     Edge, Persistence as Table, SpanOf,
@@ -22,7 +22,7 @@ use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairReader};
 use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
 
-use crate::layout::shown_name;
+use crate::layout::Name;
 use crate::viewer::{Alone, Facts, Folding, Viewer, insist};
 use crate::{Cursors, ViewState, Window};
 use marks::Marks;
@@ -83,8 +83,6 @@ struct Counted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LaySaid {
-    /// The view of this name was taken away: `Lays::undo` brings it back.
-    TakenAway(String),
     /// A recording's file holds no more views.
     Full,
 }
@@ -250,13 +248,13 @@ impl Lays {
     }
 
     /// What a view taken at `at` is at: "every rise of SCL".
-    pub fn every(&self, at: &Anchor) -> String {
-        self.holds.every(at)
+    pub fn every(&self, at: &Anchor, by: By) -> String {
+        self.holds.every(at, by)
     }
 
     /// What a picture of the view that shows says it is: "At every rise of SCL".
-    pub fn said(&self) -> Option<String> {
-        Some(self.holds.said(self.table()?))
+    pub fn said(&self, by: By) -> Option<String> {
+        Some(self.holds.said(self.table()?, by))
     }
 
     /// The id of the view that shows, None for the timeline.
@@ -289,7 +287,7 @@ impl Lays {
 
     /// What the view that shows, or that a press goes to, is called, and how many it took, None where
     /// the recording has come to hold others since.
-    pub fn named(&self) -> Option<(String, Option<u64>)> {
+    pub fn named(&self, by: By) -> Option<(String, Option<u64>)> {
         let table = &self.views.latest()?.table;
         let counted = self.counted.get(&table.id);
         let stands = |c: &&Counted| {
@@ -298,8 +296,8 @@ impl Lays {
         };
         let count = counted.filter(stands).map(|c| c.n);
         let name = match (&table.label, count) {
-            (None, Some(n)) => self.holds.many(&table.anchor, n),
-            _ => self.holds.named(table),
+            (None, Some(n)) => self.holds.many(&table.anchor, n, by),
+            _ => self.holds.named(table, by),
         };
         Some((name, count))
     }
@@ -332,15 +330,31 @@ impl Lays {
 
     /// Takes the view that shows away, for the timeline.
     pub fn take_away(&mut self) {
-        if let Some(gone) = self.views.take_away() {
-            let name = self.holds.named(&gone.table);
-            self.said = Some(LaySaid::TakenAway(name));
-        }
+        self.views.take_away();
     }
 
-    /// Puts the view taken away last back in its place, and shows it.
-    pub fn undo(&mut self) {
-        self.views.undo();
+    /// Every view as the reader has it now, for `put_back`; None while the window of the one that shows
+    /// is to come.
+    pub fn kept(&self) -> Option<&[View]> {
+        let waits = self.views.shown().is_some_and(View::waits);
+        (!waits).then(|| self.views.list())
+    }
+
+    /// Has the views that a change left as `left` be as they were before it, `then`; any opened since
+    /// stay. One that comes back, or is as it was again, is shown.
+    pub fn put_back(&mut self, then: &[View], left: &[View]) {
+        let left: Vec<String> = left.iter().map(|v| v.table.id.clone()).collect();
+        self.views.put_back(then.to_vec(), &left);
+    }
+
+    /// What `view` is called, for a sentence that says what became of it.
+    pub fn called(&self, view: &View) -> String {
+        self.holds.named(&view.table, By::Shown)
+    }
+
+    /// Whether `view` isn't as the file has it, or as it opened where the file has none.
+    pub fn changed(&self, view: &View) -> bool {
+        self.views.changed(view)
     }
 
     /// What the host is to say of what the reader did last. Given once.
@@ -677,9 +691,11 @@ fn channels(viewer: &Viewer, facts: &Facts, names: &[(usize, &str)]) -> Vec<Chan
     let all = facts.channels.iter().enumerate();
     let channel = |(c, info): (usize, &ChannelInfo)| {
         let digital = matches!(info.kind, ChannelKind::Digital);
+        let name = Name::of(names, facts, c);
         Channel {
             name: info.name.clone(),
-            shown: shown_name(names, facts, c).to_owned(),
+            shown: name.shown.to_owned(),
+            whole: name.is_short().then(|| name.whole.to_owned()),
             digital,
             unit: (!digital).then(|| info.unit.clone()),
             edges: edges(c),

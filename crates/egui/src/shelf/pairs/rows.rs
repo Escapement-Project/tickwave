@@ -22,13 +22,26 @@ pub(super) enum Order {
     Time,
     Longest,
     Shortest,
+    /// By what the channel beside them comes to over each: `figures::Totals` has them so, and where
+    /// it hasn't, they lie in order of time.
+    Most,
+    Least,
 }
 
 impl Order {
+    /// Those by the total: whether the most of it comes first.
+    pub fn most_first(self) -> Option<bool> {
+        match self {
+            Self::Most => Some(true),
+            Self::Least => Some(false),
+            _ => None,
+        }
+    }
+
     /// Of pairs that last as long, the earliest is first.
     pub fn sort(self, of: &mut [Pair]) {
         match self {
-            Self::Time => of.sort_unstable_by_key(|p| p.from),
+            Self::Time | Self::Most | Self::Least => of.sort_unstable_by_key(|p| p.from),
             Self::Longest => of.sort_unstable_by_key(|p| (std::cmp::Reverse(p.ticks), p.from)),
             Self::Shortest => of.sort_unstable_by_key(|p| (p.ticks, p.from)),
         }
@@ -141,9 +154,8 @@ impl Listing {
     /// What is as wide as any row says: whichever those are, so that no column moves as more come.
     pub fn widest(&self, of: &Scene<'_>) -> Vec<String> {
         if self.of_edges() {
-            let listed = of.listed();
             let says = |end: &PairEnd| {
-                [true, false].map(|sure| alone(listed(end.channel), end.kind, sure))
+                [true, false].map(|sure| alone(of.channel(end.channel), end.kind, sure))
             };
             return self.ends.iter().flat_map(says).collect();
         }
@@ -198,11 +210,13 @@ impl Listing {
             One::Edge { end, .. } => *end,
         };
         let past = matches!(one, One::Pair(p) if self.is_past(p, of.timebase));
-        let label = match one {
-            One::Pair(p) => self.unit.format(p.ticks, of.timebase),
+        let (label, short) = match one {
+            One::Pair(p) => (self.unit.format(p.ticks, of.timebase), None),
             One::Edge { end, sure, .. } => {
                 let end = self.ends[*end];
-                alone(of.listed()(end.channel), end.kind, *sure)
+                let says = |name: &str| alone(name, end.kind, *sure);
+                let name = of.named(end.channel);
+                (says(name.whole), name.is_short().then(|| says(name.shown)))
             }
         };
         Written {
@@ -215,6 +229,7 @@ impl Listing {
                 label,
                 marked: false,
             },
+            short,
             span: at,
             lights: None,
             waits: false,
@@ -228,7 +243,7 @@ impl Listing {
     pub fn text(&self, of: &Scene<'_>) -> String {
         let named = |k: usize| {
             let end = self.ends[k];
-            format!("{} {}", of.channel(end.channel), end.kind.word())
+            format!("{} {}", of.whole(end.channel), end.kind.word())
         };
         let past = (self.limit.as_ref())
             .map(|l| format!("{} {}", self.side.word(), l.says.replace('\u{a0}', " ")));
@@ -256,7 +271,7 @@ impl Listing {
                 }
                 One::Edge { at, end: k, sure } => {
                     let end = self.ends[*k];
-                    let says = alone(of.channel(end.channel), end.kind, *sure);
+                    let says = alone(of.whole(end.channel), end.kind, *sure);
                     format!("{}\t{says}", self.ms(*at, *k, of))
                 }
             });
@@ -283,7 +298,8 @@ pub(super) fn tally(
         let lead = match order {
             _ if in_time => "the first ",
             Order::Longest => "the longest ",
-            _ => "the shortest ",
+            Order::Shortest => "the shortest ",
+            _ => "the first ",
         };
         return (lead, figure(held as u64), format!(" of {}", figure(count)));
     }
@@ -316,7 +332,7 @@ pub(super) fn listed(
     }
     let Some((side, _)) = past else {
         return Some(match order {
-            Order::Time => first.to_vec(),
+            Order::Time | Order::Most | Order::Least => first.to_vec(),
             Order::Longest => pairs.longest.clone(),
             Order::Shortest => pairs.shortest.clone(),
         });

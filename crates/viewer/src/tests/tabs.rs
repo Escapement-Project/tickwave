@@ -18,7 +18,7 @@ const CTRL: Modifiers = Modifiers {
 };
 
 /// A window with the fixtures `names` open, each in its tab, the last in front.
-fn window(names: &[&str]) -> (Context, App) {
+pub(super) fn window(names: &[&str]) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
     for name in names {

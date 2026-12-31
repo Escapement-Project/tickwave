@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { listOf, type Listing } from "../src/elements/listing.ts";
 import { rowId } from "../src/render/listed.ts";
+import type { Name } from "../src/render/names.ts";
 import type { Analyses, AnalysisInfo } from "../src/decode/protocol.ts";
 
 /** An analysis `id` of rows named `rows`, whose first draws its parts on the wire where `wires`
@@ -34,13 +35,13 @@ const analyses = {
   order: [0, 1, 2],
 } as unknown as Analyses;
 
-const shown = (c: number) => (names[c] === "LED" ? "lamp" : names[c]);
-const channels = (...of: number[]) => new Map(of.map((c) => [c, shown(c)]));
+const called = (c: number): Name => ({ shown: names[c] === "LED" ? "lamp" : names[c], whole: `top.${names[c]}` });
+const channels = (...of: number[]) => new Map(of.map((c) => [c, called(c)]));
 
 const listing = (over: Partial<Listing> = {}): Listing => ({
   channels: channels(0, 1, 2, 3),
   info: { channels: names.map((name) => ({ name })) } as unknown as Listing["info"],
-  shown,
+  called,
   groups: new Map(),
   analyses,
   given: null,
@@ -79,10 +80,19 @@ test("the form for a digital channel stands under its trace, or in the place of 
   const made = (levels: Listing["levels"]) => listOf(listing({ levels })).list.rows.map((r) => (r.row.kind === "levels" ? `form of ${r.row.of}` : r.name));
   const rows = ["CLK", "OUT", "IN", "SPI", "FLASH", "CLOCK", "lamp"];
   assert.deepEqual(made({ of: LED, under: LED, instead: null }), [...rows, "form of 1"]);
+  assert.equal(listOf(listing({ levels: { of: LED, under: LED, instead: null } })).list.rows.at(-1)!.whole, undefined, "its name is its field's to say");
   // OUT is a wire of SPI's here, whose own row the form takes.
   assert.deepEqual(made({ of: LED, under: LED, instead: 2 }), ["CLK", "form of 1", ...rows.slice(2)]);
   const without = listing({ channels: channels(0, 1, 3), analyses: null, levels: { of: LED, under: LED, instead: 2 } });
   assert.deepEqual(listOf(without).list.rows.map((r) => r.row.kind), ["channel", "channel", "levels", "channel"], "one with no row has the form under the trace");
+});
+
+test("a row says its channels' whole names beside those it draws", () => {
+  const whole = (from: Listing) => listOf(from).list.rows.map((r) => r.whole ?? null);
+  const alone = { ...analyses, analyses: analyses.analyses.slice(0, 1), order: [0] };
+  assert.deepEqual(whole(listing({ analyses: null })), ["CLK", "LED", "OUT", "IN"].map((n) => ({ name: `top.${n}` })));
+  assert.deepEqual(whole(listing({ analyses: alone }))[0], { beside: "top.CLK top.OUT top.IN" });
+  assert.deepEqual(whole(listing({ analyses: alone, open: new Set(["spi"]) }))[0], null);
 });
 
 test("decoders that share a wire stand under one set of wires, each with what it reads", () => {
@@ -111,7 +121,7 @@ test("a decoder alone on its wires is one row, its wires after its name in its p
   assert.deepEqual(said(listing({ analyses: alone })), ["SPI: CLK OUT IN", "lamp"]);
   assert.deepEqual(said(listing({ analyses: alone, open: new Set(["spi"]) })), ["SPI: bytes", "CLK", "OUT", "IN", "notes", "bits", "lamp"]);
   // An overlaid row's label names the row, and not the wire.
-  const overlaid = channels(0, 1, 2, 3).set(0, "Rails");
+  const overlaid = channels(0, 1, 2, 3).set(0, { shown: "Rails", whole: "Rails" });
   assert.deepEqual(said(listing({ analyses: alone, channels: overlaid })), ["SPI: CLK OUT IN", "lamp"]);
   assert.deepEqual(said(listing({ analyses: null, channels: overlaid })), ["Rails", "lamp", "OUT", "IN"]);
   // An article shows the wires at rest, so there is nothing to say after the name.

@@ -26,6 +26,8 @@
 //! - `new_role`: the looks for a role that a reader adds.
 //! - `cells`: what a card reads an item by, each value at its stretch of time.
 //! - `moment`: what the other decoders found while an item lasted.
+//! - `figures`: the figure beside each row of a list, of an analog channel over the row's stretch, and
+//!   what all the rows come to together.
 //! - `levels`: the two levels an analog channel's rises and falls are timed between.
 //! - `pairs` and `spread`: what a view says of the time between two wires, how it draws how those
 //!   times spread, and the limit a reader holds them against.
@@ -46,6 +48,7 @@ use escapement_tickwave_decode::{Closed, Item, Schema, Status, Value};
 pub mod cells;
 pub mod decoding;
 mod density;
+pub mod figures;
 pub mod find;
 mod index;
 pub mod keep;
