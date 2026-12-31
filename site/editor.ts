@@ -21,6 +21,7 @@ import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
 import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
+import { download as offer } from "../web/src/elements/dom.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
 import type { Note, Opening } from "./carry.ts";
 import { shared, type FileStand } from "./changes.ts";
@@ -268,6 +269,11 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     [text, hand, opens, resolved, decodeTables] = [next.text, next.hand, wholeView(next.view), whole.annotations, whole.analyses ?? []];
     [overlays, laid, roles] = [whole.overlays, whole.persistences, whole.roles];
   }
+  /** Reads the text `from`, and holds what that says. */
+  async function takes(from: string): Promise<void> {
+    const next = await worker.run(from, null);
+    has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));
+  }
   const views = new LaidViews(view, { unsaved: () => tell.changed(), others: () => tell.laid() });
   /** What it holds, for one to say what a change of it was. */
   const stand = (): FileStand => ({ text: text ?? "", notes: hand, tables: decodeTables, opens, gone: gone.map((id) => ({ id, label: resolved.find((a) => a.id === id)?.label ?? undefined })) });
@@ -341,17 +347,14 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       // A recording that carries its sidecar: its hand-written file, whose includes it carries too.
       const bundled = from === null && info.bundled === true ? await bundledSidecar(sidecar.src) : null;
       if (bundled) from = bundled.text;
-      from ??= await begun();
-      const read = await worker.run(from, null);
-      has(read, await readSidecar(sidecar.src, read.text, sidecar.annotations));
+      await takes(from ?? (await begun()));
       // A new file is a change until it is saved; one read from its place or the bundle is not.
-      saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? read.text : null;
+      saved = (sidecar.annotations || sidecar.file || bundled) && !sidecar.written ? text : null;
       savedHolds = saved === null ? nothing : holds();
       came = { text: saved, ...savedHolds };
       const { again } = sidecar;
       if (again) {
-        const made = await worker.run(again.text, null);
-        has(made, await readSidecar(sidecar.src, made.text, sidecar.annotations));
+        await takes(again.text);
         // One saved without them has none to take out.
         without(again.gone.filter((id) => resolved.some((a) => a.id === id)));
       }
@@ -451,8 +454,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
 
   async function putBack(turn: ((text: string) => string) | null, out: readonly string[] | null): Promise<void> {
     if (turn) {
-      const next = await worker.run(turn(text!), null);
-      has(next, await readSidecar(sidecar.src, next.text, sidecar.annotations));
+      await takes(turn(text!));
       views.saved(laid);
       view.annotationsText = text;
     }
@@ -648,11 +650,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const w = await writes(so);
     if (!w) return;
     const beside = (await sidecar.inside?.(w.body)) ?? [];
-    for (const f of [new File([w.body], ownName, { type: "application/toml" }), ...beside]) {
-      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(f), download: f.name });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 0);
-    }
+    offer(ownName, new Blob([w.body], { type: "application/toml" }));
+    for (const f of beside) offer(f.name, f);
     // Where it has a place beside the recording, a copy elsewhere leaves that as it was. What went
     // from an agent's file isn't in this one.
     if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${[ownName, ...beside.map((f) => f.name)].join(", ")}`, so);

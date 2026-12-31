@@ -139,13 +139,12 @@ export class FileForm {
     this.#word("Cancel");
     this.#go.focus();
     this.draw();
-    const into = this.#dialog.getRootNode() as ShadowRoot;
     try {
       this.#step("Fetching", 0);
       this.#file ??= await this.#of.source.whole((read, size) => this.#step("Fetching", Math.floor((100 * read) / size)), signal);
       this.#step("Writing", 0);
       const { name, file, says } = await this.#of.write(this.#file, (percent, notes = false) => this.#step(notes ? "Putting its notes in" : "Writing", percent), signal);
-      download(into, name, file);
+      download(name, file);
       this.#say(`Saved ${name}, ${formatBytes(file.size)}`, ...says);
       this.#word("Close");
     } catch (e) {

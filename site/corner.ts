@@ -6,8 +6,7 @@
 import type { RecordingInfo, TickwaveView } from "tickwave";
 import { zoomKey } from "../web/src/elements/base.ts";
 import { deepActiveElement } from "../web/src/elements/dom.ts";
-import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
-import { CORNER, type CornerOwn, type CornerView, type RowsStand, type Sight, type ViewStands } from "../web/src/elements/corner.ts";
+import { CORNER, type CornerOwn, type CornerView } from "../web/src/elements/corner.ts";
 import { ICON_CSS, icon } from "../web/src/elements/icons.ts";
 import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
@@ -86,7 +85,8 @@ export interface CornerHost {
   /** The reader is about to change which rows there are, or where. */
   arranges(): void;
   /** What can be taken back, and made again. */
-  readonly undo: Undoes;
+  undo(): Undoes;
+  turn(forth: boolean): void;
 }
 
 /** A field that has an undo of its own, for what is typed there. */
@@ -96,7 +96,6 @@ const TYPED = "textarea, input:not([type=checkbox], [type=radio], [type=range], 
 export interface Undoes {
   readonly back: string | null;
   readonly forth: string | null;
-  turn(forth: boolean): void;
 }
 
 const DECODED = "It then opens with its decoding done";
@@ -152,7 +151,7 @@ export class RecordingCorner {
       const at = deepActiveElement();
       if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.altKey || !this.#view || at?.closest("dialog[open]") || at?.matches(TYPED)) return;
       e.preventDefault();
-      host.undo.turn(e.shiftKey);
+      host.turn(e.shiftKey);
     });
     addEventListener("beforeprint", () => this.#toPaper());
     this.#name.addEventListener("click", () => this.about.toggle());
@@ -287,68 +286,16 @@ export class RecordingCorner {
     const [info, at] = [this.#info, this.#view?.opens()];
     if (!info || !at) return null;
     const axis = axisOf(info);
-    return keptIn(at.stored, { shown: at.shown, hidden: this.hiddenDecoders, window: at.window, from: axis }, axis, info.channels.map((c) => c.name));
+    return keptIn(at.stored, { shown: at.shown, hidden: this.#view!.hiddenDecoders(), window: at.window, from: axis }, axis, info.channels.map((c) => c.name));
   }
 
-  /** The decoders `ids` have no row from now on, and every other one has. */
-  hideDecoders(ids: readonly string[]): void {
-    this.#view?.hideDecoders(ids);
-  }
-
-  /** The decoders without a row, by their ids. */
-  get hiddenDecoders(): readonly string[] {
-    return this.#view?.hiddenDecoders() ?? [];
-  }
-
-  /** The view as the reader has it, for one that takes its place to `stand` so. */
-  get stands(): ViewStands | null {
-    return this.#view?.stands() ?? null;
-  }
-
-  stand(to: ViewStands): void {
-    this.#view?.stand(to);
-  }
-
-  /** Opens the form for a digital channel on `name`: an analog one, or a digital one made so. */
-  digital(name: string): void {
-    this.#view?.digital(name);
-  }
-
-  /** The rows, and the view's other calls for Undo, as `CornerView` has them. */
-  get arranged(): RowsStand | null {
-    return this.#view?.arranged() ?? null;
-  }
-
-  arrange(to: RowsStand): void {
-    this.#view?.arrange(to);
-  }
-
-  async landed(): Promise<void> {
-    await this.#view?.landed();
-  }
-
-  see(what: Sight): void {
-    this.#view?.see(what);
-  }
-
-  took(said: Parameters<CornerView["took"]>[0]): void {
-    this.#view?.took(said);
-  }
-
-  decoderName(decoder: string, version: number): string {
-    return this.#view?.decoderName(decoder, version) ?? decoder;
-  }
-
-  get pictures(): CapturePictures | null {
-    return this.#view?.pictures ?? null;
+  /** What the view it's in can do; null in none. */
+  get view(): CornerView | null {
+    return this.#view;
   }
 
   get info(): RecordingInfo | null {
     return this.#info;
-  }
-
-  async included(name: string, hand: string): Promise<File[]> {
-    return (await this.#view?.included(name, hand)) ?? [];
   }
 
   /** Whether there is something to save, which `title` says more of, and whether the recording is
@@ -443,14 +390,14 @@ export class RecordingCorner {
 
   /** What Undo takes back, or with `forth` Redo makes again. */
   #turns(forth: boolean, phone: boolean): Entry {
-    const { undo } = this.#host;
+    const undo = this.#host.undo();
     const [name, says] = forth ? ["Redo", undo.forth] : ["Undo", undo.back];
     return {
       label: says === null ? name : `${name}: ${says}`,
       icon: forth ? "redo" : "undo",
       disabled: says === null,
       ...(!phone && { keys: `${zoomKey()} ${forth ? "⇧ " : ""}Z` }),
-      run: () => undo.turn(forth),
+      run: () => this.#host.turn(forth),
     };
   }
 

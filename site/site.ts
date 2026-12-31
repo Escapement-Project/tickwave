@@ -6,6 +6,7 @@ import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile,
 import { channelsText, parseCursors, parseWindow, unreadCursors } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
 import type { ViewStands } from "../web/src/elements/corner.ts";
+import { download } from "../web/src/elements/dom.ts";
 import type { DigitalAsk } from "../web/src/elements/levels-form.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { Names } from "../web/src/render/names.ts";
@@ -482,7 +483,7 @@ function openPage(): void {
 
   /** Downloads a repaired copy, and opens it. */
   function keepRepaired({ copy, said }: Mended, sidecar: File[]): void {
-    download(copy);
+    download(copy.name, copy);
     if (!leaveEdits()) return start.back();
     inputs = [];
     merged = null;
@@ -588,14 +589,16 @@ function openPage(): void {
     else bar.value = passed;
     byId("count").textContent = m.op === "start" || !counts ? "" : passCount(passed, total);
   }
-  /** Says that `name` is being read, for one that takes a while. */
-  const sayReading = (name: string) => {
+  /** Says that `what` starts, which can't say yet how far it is. */
+  const starting = (what: string) => {
     clear();
-    byId("pass").textContent = `Reading ${name}`;
+    byId("pass").textContent = what;
     byId("count").textContent = "";
     bar.removeAttribute("value");
     running.hidden = false;
   };
+  /** Says that `name` is being read, for one that takes a while. */
+  const sayReading = (name: string) => starting(`Reading ${name}`);
   /** The converter's answer to `message`, about the file or folder `name`, which the page says it is
    * reading once that takes a while. No answer once `letGo` has let go of it. */
   const read = (message: ToWorker, name: string) =>
@@ -618,7 +621,7 @@ function openPage(): void {
     result = null;
     onStage = { name: r.name, file: r, sidecar, from: null };
     void open(registerFile(r, sidecar), null, r.name, false, (view) => {
-      if (at) corner.stand(at);
+      if (at) corner.view?.stand(at);
       return shown?.() ?? view;
     }, null, null, sidecar[0] ?? null, { again });
   }
@@ -710,7 +713,7 @@ function openPage(): void {
     cut: (key) => shapedRows?.cut(key),
     own: (row) => taking.ownOf(row),
     about: (row) => taking.about(row),
-    change: (row) => corner.digital(row.key),
+    change: (row) => corner.view?.digital(row.key),
     remove(row) {
       const user = taking.rows.find((r) => r.derive && r !== row && operands(r.derive).includes(row.key));
       if (user) {
@@ -766,7 +769,7 @@ function openPage(): void {
     const [v, tb] = [shapedView, recordingTimebase];
     if (!v || !tb) return;
     const others = taking.stand(to.rows.map((r) => r.key));
-    taking.restore({ rows: new Map(to.rows.map((r) => [r.key, { ...r, times: [] }])), aligns: new Map(), clocks: {}, mets: new Map(), timebase: tb });
+    taking.restore({ rows: new Map(to.rows.map((r) => [r.key, { ...r, times: [] }])), aligns: new Map() });
     v.clocks = { ...Object.fromEntries(Object.keys(v.clocks).map((name) => [name, null])), ...to.clocks };
     v.aligns = to.aligns;
     v.shape = Object.fromEntries(to.rows.flatMap((r) => (r.shape ? [[r.key, r.shape]] : [])));
@@ -779,7 +782,7 @@ function openPage(): void {
     saySetup(to.took);
     clear();
     if (others || to.mets.length > 0) {
-      taking.fillMets({ ...taking.fields(null), mets: new Map(to.mets) }, tb);
+      taking.fillMets({ mets: new Map(to.mets), timebase: tb }, tb);
       giveRows();
     } else {
       showTaken();
@@ -856,9 +859,8 @@ function openPage(): void {
 
   /** The metadata field's lines, or what is wrong with one, the field marked so. */
   function metaField(): [string, string][] | string {
-    const field = byId<HTMLTextAreaElement>("meta");
-    const meta = metaOf(field.value);
-    field.setAttribute("aria-invalid", String(typeof meta === "string"));
+    const meta = metaOf(metaBox.value);
+    metaBox.setAttribute("aria-invalid", String(typeof meta === "string"));
     return meta;
   }
 
@@ -873,23 +875,30 @@ function openPage(): void {
   /** Says why Save writes nothing, at the field it is about where that is shut away. */
   function refuse(why: string): void {
     say(why);
-    const id = why === metaField() ? "meta" : why === blockKibOf() ? "block" : null;
-    if (id) storingAt(byId(id));
+    const at = why === metaField() ? metaBox : why === blockKibOf() ? blockField : null;
+    if (at) storingAt(at);
   }
 
   /** The block size from its field, or what is wrong with it, the field marked so. */
   function blockKibOf(): number | string {
-    const field = byId<HTMLInputElement>("block");
-    const kib = field.valueAsNumber;
+    const kib = blockField.valueAsNumber;
     const bad = !(Number.isInteger(kib) && kib >= 1 && kib <= MAX_BLOCK_KIB);
-    field.setAttribute("aria-invalid", String(bad));
+    blockField.setAttribute("aria-invalid", String(bad));
     return bad ? `Block size is a whole number of KiB from 1 to ${MAX_BLOCK_KIB}.` : kib;
+  }
+
+  /** The recording's own fields, for a capture and a merge alike, or what is wrong with one. */
+  function ownSettings(): Pick<Settings, "title" | "meta" | "level" | "blockKib"> | string {
+    const [meta, blockKib] = [metaField(), blockKibOf()];
+    if (typeof meta === "string") return meta;
+    if (typeof blockKib === "string") return blockKib;
+    return { title: titleField.value.trim() || null, meta, level: levelField.valueAsNumber, blockKib };
   }
 
   /** The form as the converter's settings, or what is wrong with it. */
   function settings(): Settings | string {
     // First, so the field's mark is current whichever check below answers.
-    const blockKib = blockKibOf();
+    blockKibOf();
     // In the table's order, which follows the rows' order in the view.
     const stored = taking.taken.filter((r) => !r.derive);
     const taken = stored.map((r): [string, string] => [r.key, taking.nameOf(r.key)]);
@@ -903,16 +912,12 @@ function openPage(): void {
     const derived = taking.taken.flatMap((r) => (r.derive ? [renamed(r.derive, taking.nameOf(r.key), taking.nameOf)] : []));
     const problem = takenProblem(taken.length === 0 ? [] : [...taken, ...derived.map((d): [string, string] => [d.name, d.name])]);
     if (problem) return problem;
-    const meta = metaField();
-    if (typeof meta === "string") return meta;
-    if (typeof blockKib === "string") return blockKib;
+    const own = ownSettings();
+    if (typeof own === "string") return own;
     return {
       ...DEFAULTS,
+      ...own,
       channels: taken,
-      title: byId<HTMLInputElement>("title").value.trim() || null,
-      meta,
-      level: byId<HTMLInputElement>("level").valueAsNumber,
-      blockKib,
       units,
       rate: rateRow.hidden ? null : rateField.value.trim() || null,
       derived,
@@ -933,12 +938,8 @@ function openPage(): void {
   /** Runs a conversion or a merge with its progress onStage, and hands `done` what it made, or runs
    * `unmade` where it makes nothing. */
   function work(message: ToWorker, done: (m: Extract<FromWorker, { op: "converted" | "merged" }>) => void, unmade: (() => void) | null = null): void {
-    clear();
     taking.inert = storing.inert = corner.inert = true;
-    running.hidden = false;
-    byId("pass").textContent = "Starting";
-    byId("count").textContent = "";
-    bar.removeAttribute("value");
+    starting("Starting");
     job(message, (m) => {
       switch (m.op) {
         case "start":
@@ -973,7 +974,7 @@ function openPage(): void {
   async function convertedAgain(made: Conversion, { same = false, next }: { same?: boolean; next?: HTMLElement } = {}): Promise<void> {
     await editor?.settled();
     const { window, cursors, persistence } = shapedView!;
-    const hidden = corner.hiddenDecoders;
+    const hidden = corner.view?.hiddenDecoders() ?? [];
     // A step may have put in it what it doesn't hold any more.
     const notes = editor?.holds || same ? (editor?.text ?? null) : null;
     const was = captureInfo?.contentId;
@@ -988,7 +989,7 @@ function openPage(): void {
     shapeCapture((view) => {
       view.setWindow(window.start, window.end);
       view.cursors = cursors;
-      corner.hideDecoders(hidden);
+      corner.view?.hideDecoders(hidden);
       view.persistence = persistence;
     }, next);
   }
@@ -1085,11 +1086,7 @@ function openPage(): void {
   /** The converter's answer to `message`, its progress shown; null where it's stopped. */
   const made = (message: ToWorker, says: string) =>
     new Promise<FromWorker | null>((done) => {
-      clear();
-      running.hidden = false;
-      byId("pass").textContent = says;
-      byId("count").textContent = "";
-      bar.removeAttribute("value");
+      starting(says);
       job(message, (m) => {
         if (m.op === "start" || m.op === "step") return advance(m);
         undo = null;
@@ -1105,10 +1102,10 @@ function openPage(): void {
     const [of, stage, saved] = [linked, onStage, [result, resultHand] as const];
     const again = editor?.kept ?? undefined;
     return () => {
-      const at = corner.stands;
+      const at = corner.view?.stands();
       if (of) {
         onStage = null;
-        void open(of.src, of.annotations ?? null, local ? fileNameOf(new URL(of.src, location.href)) : of.src, true, undefined, null, null, null, { again }).then(() => at && corner.stand(at));
+        void open(of.src, of.annotations ?? null, local ? fileNameOf(new URL(of.src, location.href)) : of.src, true, undefined, null, null, null, { again }).then(() => at && corner.view?.stand(at));
         return;
       }
       openOne(stage!.file, stage!.sidecar, undefined, at, again);
@@ -1144,7 +1141,7 @@ function openPage(): void {
     const m = await made({ op: "work-out", file, ask: { name: from.name, add, remove, alone: false } }, "Reading the recording");
     if (m?.op !== "worked-out") return m?.op === "failed" ? m.message : STOPPED;
     if (token !== opened) return STOPPED;
-    const [back, at] = [reworked ?? comesBack(), corner.stands];
+    const [back, at] = [reworked ?? comesBack(), corner.view?.stands() ?? null];
     // The row of a new one goes in the place of the one it's instead of, or under that of the first it's
     // worked out from, though the file lists the rows it opens with.
     const order = [...(at?.shown ?? [])];
@@ -1258,7 +1255,7 @@ function openPage(): void {
     const lie = { align: view.aligns[first] ?? 0, stretch: view.clocks[first]?.stretch ?? ALIKE };
     const from = axisOf(await recordingInfo(view.getAttribute("src")!));
     const window: Standing["window"] = start <= 0 && end >= from.length ? null : [Math.round(start), Math.round(end)];
-    return { window, from: { ...from, origin: placeOf(lie, from.origin) }, hidden: corner.hiddenDecoders };
+    return { window, from: { ...from, origin: placeOf(lie, from.origin) }, hidden: corner.view?.hiddenDecoders() ?? [] };
   }
 
   /** What the saved recording carries of what the capture's sidecar holds, as Save starts. Null where
@@ -1302,7 +1299,7 @@ function openPage(): void {
     if (token !== opened) return undefined;
     if (onStage.from) captureNotes = e.holds ? new File([e.text!], `${stem}.annotations.toml`) : null;
     const { text, unsaved, altered } = e;
-    const [gone, hidden] = [[...e.agents.gone], corner.hiddenDecoders];
+    const [gone, hidden] = [[...e.agents.gone], corner.view?.hiddenDecoders() ?? []];
     if (text === null || (!e.holds && gone.length === 0 && !altered)) return bare;
     const hand = hidden.length === 0 && !text.includes("hidden_decoders") ? text : await edited(text, { op: "view", hidden_decoders: hidden });
     const files = [new File([hand], e.name), ...(await insideWith(text, gone))];
@@ -1333,7 +1330,7 @@ function openPage(): void {
       if (whole === null || token !== opened) return;
       file = whole;
     }
-    download(file);
+    download(file.name, file);
     settled = setNow();
     [result, resultHand] = [file, hand?.text ?? null];
     onStage = { name: file.name, file, sidecar: [], from: null };
@@ -1452,7 +1449,7 @@ function openPage(): void {
       if (taken.decoders.length === 0) return;
       // Undo hides again what the reader had hidden.
       steps.changes("rows");
-      corner.hideDecoders(taken.hidden);
+      corner.view?.hideDecoders(taken.hidden);
       await editor?.decode(taken.decoders);
     });
     void workOutAgain();
@@ -1483,13 +1480,6 @@ function openPage(): void {
     if (files.some((f) => /\.toml$/i.test(f.name))) void take([onStage.file, ...files], null, "Open others");
     else say(NO_HAND);
   });
-
-  /** Offers `file` to save. */
-  function download(file: File): void {
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: file.name });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 0);
-  }
 
   /** The table's settings with the view's moves and trims, as the converter's times, by name. */
   function shapedSettings(): Settings | string {
@@ -1761,12 +1751,12 @@ function openPage(): void {
         if (name === null) row.take.checked = false;
         else row.name.value = name;
       }
-      shapeCapture(() => held && corner.hideDecoders(held.hidden));
+      shapeCapture(() => held && corner.view?.hideDecoders(held.hidden));
     } else {
       taking.put([]);
       onStage = { name: last.name, file: last.file, sidecar: last.sidecar, from: null };
       const again = held?.unsaved || held?.altered ? { text: held.text, gone: held.gone } : undefined;
-      void open(last.src, null, last.name, false, (view) => (held && corner.hideDecoders(held.hidden), view), null, null, last.sidecar.find((f) => /\.toml$/i.test(f.name)) ?? null, { again });
+      void open(last.src, null, last.name, false, (view) => (held && corner.view?.hideDecoders(held.hidden), view), null, null, last.sidecar.find((f) => /\.toml$/i.test(f.name)) ?? null, { again });
       reworked = held?.reworked ?? null;
     }
   }
@@ -1774,7 +1764,7 @@ function openPage(): void {
   /** The table and the view as the merge's settings, or what is wrong with them. */
   function mergeSettings(): { inputs: MergeInput[]; settings: MergeSettings } | string {
     // First, so the field's mark is current whichever check below answers.
-    const blockKib = blockKibOf();
+    blockKibOf();
     const v = shapedView;
     const tb = recordingTimebase;
     const m = merged;
@@ -1801,13 +1791,11 @@ function openPage(): void {
     });
     const chosen = mergeChoice(inputs.map((i, k) => ({ name: i.name, timebase: i.info.timebase, q: m.ratios[k], align: aligns[i.name] ?? 0, stretch: clocks[i.name]?.stretch })), tb, table);
     if (typeof chosen === "string") return chosen;
-    const meta = metaField();
-    if (typeof meta === "string") return meta;
-    if (typeof blockKib === "string") return blockKib;
-    const title = byId<HTMLInputElement>("title").value.trim() || null;
+    const own = ownSettings();
+    if (typeof own === "string") return own;
     const out: MergeInput[] = inputs.map((i, k) => ({ ...wholly(i), ...chosen.inputs[k], derived: i.from?.added ?? [] }));
     const { units, offsets, keeps } = chosen;
-    return { inputs: out, settings: { stem: corner.named, title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
+    return { inputs: out, settings: { stem: corner.named, ...own, units, offsets, keeps } };
   }
 
   /** Merges the inputs as `chosen` says, and saves the merge. */
@@ -1866,32 +1854,21 @@ function openPage(): void {
     ],
     named: showUnsaved,
     arranges: () => steps.changes("rows"),
-    undo: {
-      get back() {
-        return steps.back;
-      },
-      get forth() {
-        return steps.forth;
-      },
-      turn(forth) {
-        // What takes the recording's place wouldn't have it, nor a capture not drawn yet.
-        if (!stage.hidden && !start.shown && !replacing && stills === 0 && (!making() || setupNow())) void steps.turn(forth);
-      },
+    undo: () => steps,
+    turn(forth) {
+      // What takes the recording's place wouldn't have it, nor a capture not drawn yet.
+      if (!stage.hidden && !start.shown && !replacing && stills === 0 && (!making() || setupNow())) void steps.turn(forth);
     },
     details: () => [...(tookSaid ? [["Written", tookSaid] as const] : []), ...(storedSaid ? [["Stored", storedSaid] as const] : [])],
   });
   const steps = new Undo({
     editor: () => editor,
-    rows: () => corner.arranged,
+    view: () => corner.view,
     setup: setupNow,
-    arrange: (to) => corner.arrange(to),
     setUp,
-    landed: () => corner.landed(),
     movedBy: moveOf,
     channel: (name) => (making() ? taking.called(name) : new Names(corner.info).of(name)).shown,
-    decoder: ({ label, decoder, version }) => label ?? corner.decoderName(decoder, version),
-    see: (what) => corner.see(what),
-    took: (what) => corner.took(what),
+    decoder: ({ label, decoder, version }) => label ?? corner.view?.decoderName(decoder, version) ?? decoder,
     refused: say,
     changed: () => corner.undoes(),
   });
@@ -1905,14 +1882,14 @@ function openPage(): void {
   const workedOut = new WorkedOut(byId("derive"), {
     choices: (make) => (making() ? captureChoices(taking, make) : corner.info ? recordingChoices(corner.info, make) : []),
     names,
-    pictures: () => corner.pictures,
+    pictures: () => corner.view?.pictures ?? null,
     async trial(d) {
       if (making()) return capture && { op: "convert", kind, files, settings: alone(d, taking, capture.settings) };
       const file = await shownFile();
       return file && { op: "work-out", file, ask: { name: "trial.tickwave", add: [d], remove: [], alone: true } };
     },
     add: (d) => still(making() ? addDerived(d) : rework({ add: [d] })),
-    digital: (from) => corner.digital(from),
+    digital: (from) => corner.view?.digital(from),
   });
   /** Whether there is a channel to work another out from: a merge being made has none to add one to. */
   const worksOut = () => (making() ? inputs.length < 2 && channels.some((c) => c.analog) : corner.info !== null && recordingChoices(corner.info, "digital").length > 0);
@@ -1950,7 +1927,7 @@ function openPage(): void {
   async function sidecarFiles(): Promise<Record<string, string> | null> {
     const files: Record<string, string> = {};
     const text = editor ? await editor.read() : null;
-    const beside = linked && editor && text !== null ? await corner.included(editor.name, text) : (onStage?.sidecar ?? []);
+    const beside = linked && editor && text !== null ? (await corner.view?.included(editor.name, text)) ?? [] : (onStage?.sidecar ?? []);
     const hand = beside.find((f) => /\.toml$/i.test(f.name));
     if (text !== null && editor) files[editor.name] = text;
     else if (hand) files[hand.name] = await hand.text();
@@ -1963,7 +1940,7 @@ function openPage(): void {
    * notes that stay out, `out`. */
   async function insideWith(hand: string, out: readonly string[] = without()): Promise<File[]> {
     const gone = new Set(out);
-    const files = await corner.included(editor!.name, hand);
+    const files = (await corner.view?.included(editor!.name, hand)) ?? [];
     return Promise.all(files.map(async (f) => new File([leaving(await f.text(), gone)], f.name)));
   }
 
@@ -2020,7 +1997,7 @@ function openPage(): void {
     if (at !== editor) return null;
     const whole = await bundled(file, files, without(at));
     if (!whole) return null;
-    download(whole);
+    download(whole.name, whole);
     // `tickwave open` keeps it beside the recording it serves, which a copy elsewhere doesn't change.
     if (at?.name === hand && !(linked && saveTo)) at.bundled(from, files[hand], whole.name, otherwise);
     // What joins another recording, or comes back, is as saved. One without the agents' notes is a copy.
@@ -2045,7 +2022,7 @@ function openPage(): void {
       const holds = resultHand !== null || editor?.holds === true;
       const less = !corner.agentsToo || (editor?.agents.gone.length ?? 0) > 0 || corner.decoded.differs;
       if (!opens() && !less && (hand === null || hand === resultHand || !holds)) {
-        download(shown);
+        download(shown.name, shown);
         corner.state("Saved", `Downloaded ${shown.name}`);
         return;
       }
@@ -2091,7 +2068,7 @@ function openPage(): void {
     const beside = linked ? linked.annotations != null : onStage!.sidecar.length > 0;
     if ((beside || editor?.altered || !corner.agentsToo || corner.decoded.differs) && (await editor?.read()) != null) await saveWithSidecar(file);
     // Where the notes couldn't be read, the page has said why, and the agents' can't be left out.
-    else if (corner.agentsToo) download(file);
+    else if (corner.agentsToo) download(file.name, file);
   }
 
   /** The recording at `src` whole; null where it doesn't arrive, which the page says, or at Cancel. */
@@ -2121,7 +2098,7 @@ function openPage(): void {
     await editor?.settled();
     const asIs = reworked !== null && !editor?.altered && opens() === null && without().length === 0 && !corner.decoded.differs;
     if (asIs) {
-      download(file);
+      download(file.name, file);
       corner.state("Saved", `Downloaded ${file.name}`);
     } else if (!(await saveWithSidecar(file))) return;
     if (token !== opened || !reworked) return;

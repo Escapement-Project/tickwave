@@ -140,12 +140,10 @@ export function keep(into: Element, what: readonly unknown[], make: (i: number) 
   while (into.children.length > what.length) into.lastElementChild!.remove();
 }
 
-/** Saves `body` as a file named `name`, as a download, from a link put in `into` for the click. */
-export function download(into: ParentNode, name: string, body: Blob): void {
+/** Saves `body` as a file named `name`, as a download. */
+export function download(name: string, body: Blob): void {
   const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(body), download: name });
-  into.append(a);
   a.click();
-  a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 0);
 }
 
@@ -177,13 +175,4 @@ export function deepActiveElement(): Element | null {
   let a = document.activeElement;
   while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
   return a;
-}
-
-/** A readout line of `parts`, a space between each, which the flex gap draws: without it, the
- * live region reads them run together. */
-export function lineOf(parts: (string | Node)[]): HTMLElement {
-  const div = document.createElement("div");
-  div.className = "line";
-  div.append(...parts.flatMap((part, i) => (i > 0 ? [" ", part] : [part])));
-  return div;
 }

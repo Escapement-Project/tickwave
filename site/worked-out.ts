@@ -9,6 +9,7 @@ import { cutChosen, optionOf, titleChosen } from "../web/src/elements/dom.ts";
 import { Sheet } from "../web/src/elements/sheet.ts";
 import { Names } from "../web/src/render/names.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
+import { freeName } from "../web/src/two-levels.ts";
 import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { converter } from "./converter.ts";
 import { inputsOf, operands, product, renamed, type Choice, type Make } from "./derive.ts";
@@ -186,17 +187,8 @@ export class WorkedOut {
       if (at) this.#host.pictures()?.draw(canvas, at.key);
     }
     if (make === "digital") return this.#stop();
-    if (!this.#named) this.#field("name").value = this.#freeName(NAMES[make]);
+    if (!this.#named) this.#field("name").value = freeName(NAMES[make], this.#host.names());
     this.#ask();
-  }
-
-  /** `own`, or with a number after it where a channel has that. */
-  #freeName(own: string): string {
-    const taken = new Set(this.#host.names());
-    for (let n = 1; ; n++) {
-      const name = n === 1 ? own : `${own} ${n}`;
-      if (!taken.has(name)) return name;
-    }
   }
 
   /** The channel the fields ask for, but for a digital one. */

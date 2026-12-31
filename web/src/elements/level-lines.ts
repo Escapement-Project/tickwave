@@ -1,14 +1,15 @@
 // The two levels that a digital channel is made at, on the trace of the analog one it is from: a line
 // each, a wash between them, and at the scale a flag each with what it reads.
 
+import { PADDING } from "../render/row-trace.ts";
+import type { ValueRange } from "../render/scale.ts";
 import type { Thresholds } from "../source.ts";
 import { dragged, levelSays, onStep, stepped, type End, type LevelScale } from "../two-levels.ts";
 import { browserKey } from "../keys.ts";
 import { el } from "./dom.ts";
 import { byFinger } from "./finger.ts";
 
-/** How far inside a row its values run, and how high a flag is, CSS pixels. */
-const INSET = 6;
+/** How high a flag is, CSS pixels. */
 const FLAG = 21;
 /** How far apart two flags stay, and for a finger, which has all of that to press. */
 const [APART, APART_BY_FINGER] = [22, 44];
@@ -69,8 +70,11 @@ interface Line {
   readonly says: HTMLElement;
 }
 
-/** Where `value` is in the row, or the end of its scale that `value` lies past. */
-const placeOf = (value: number, { scale: { lo, hi }, height }: LevelsAt) => INSET + Math.max(0, Math.min(1, (hi - value) / (hi - lo))) * (height - 2 * INSET);
+/** Where `value` is in a row `height` high that shows `lo` to `hi`. */
+export const placeIn = (value: number, { lo, hi }: ValueRange, height: number): number => PADDING + ((hi - value) / (hi - lo)) * (height - 2 * PADDING);
+
+/** That in the row of `s`, or the end of its scale that `value` lies past. */
+const placeOf = (value: number, { scale, height }: LevelsAt) => placeIn(Math.max(scale.lo, Math.min(scale.hi, value)), scale, height);
 
 /** Where the middles of the flags are, for lines at `high` and `low`: apart, and in the row. */
 function flagsAt(high: number, low: number, height: number): readonly [number, number] {
@@ -175,7 +179,7 @@ export class LevelLines {
     e.stopPropagation();
     if (d.id !== e.pointerId || !s || this.#host.still()) return;
     const { lo, hi } = s.scale;
-    const value = hi - ((e.clientY - d.off - INSET) / (s.height - 2 * INSET)) * (hi - lo);
+    const value = hi - ((e.clientY - d.off - PADDING) / (s.height - 2 * PADDING)) * (hi - lo);
     // From where it was taken: two that started apart stop at each other, however far the drag goes.
     this.#move(d.was, d.held, e.clientY === d.from ? d.was[d.held] : onStep(value, s.scale));
   }

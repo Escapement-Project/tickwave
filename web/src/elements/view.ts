@@ -15,6 +15,7 @@ import { findEdge, knownSpan } from "../probe.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, type Hit, type Row, type RowRange } from "../render/plot.ts";
+import { PADDING } from "../render/row-trace.ts";
 import { Names } from "../render/names.ts";
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
@@ -145,8 +146,6 @@ const SHELF_SHARE = { of: 0.42, least: 246, most: 420, phone: 0.48 } as const;
 const UNDER = { width: 1000, height: 420 } as const;
 /** The most time between the two presses of a double click, ms. */
 const DOUBLE_MS = 500;
-/** How far inside an analog row its values run, CSS pixels. */
-const SCALE_INSET = 6;
 interface Drag {
   readonly id: number;
   readonly x: number;
@@ -2257,7 +2256,7 @@ export class TickwaveView extends TickwaveElement {
     const press = () => (this.#zoomedIn(row) ? this.#setRanges(row, null) : this.#fitScale(row));
     return valueScale({
       place: () => this.#plot.layout?.rows[row] ?? null,
-      inset: SCALE_INSET,
+      inset: PADDING,
       traces: () => {
         const traces = this.#plot.rowTraces(row);
         return traces && { ranges: traces.map((t) => t.range), limits: traces.map((t) => t.limits) };
@@ -2923,7 +2922,7 @@ export class TickwaveView extends TickwaveElement {
     const name = `${this.#fileStem(src)}.png`;
     const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
     if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));
-    download(this.root, name, png);
+    download(name, png);
     this.#say(`Saved ${name}`);
   }
 
@@ -4036,7 +4035,7 @@ export class TickwaveView extends TickwaveElement {
     const [on, other] = [a, b].map((p) => this.#plot.hit(p.x, p.y));
     if (this.#valuesFit || on.area !== "row" || other.area !== "row" || on.row !== other.row || Math.abs(a.y - b.y) <= Math.abs(a.x - b.x)) return null;
     const traces = this.#plot.rowTraces(on.row);
-    return traces && { row: on.row, to: valuePinch(this.#plot.layout!.rows[on.row], SCALE_INSET, [a.y, b.y], traces.map((t) => t.range)) };
+    return traces && { row: on.row, to: valuePinch(this.#plot.layout!.rows[on.row], PADDING, [a.y, b.y], traces.map((t) => t.range)) };
   }
 
   #hintTimer = 0;
