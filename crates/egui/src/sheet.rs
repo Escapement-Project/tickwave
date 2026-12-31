@@ -520,7 +520,7 @@ impl<'a> Entry<'a> {
     /// Lays it out, and whether it was pressed, which shuts the sheet unless it `stays`.
     pub fn show(self, ui: &mut Ui, p: &Palette) -> bool {
         let font = words_font(ui);
-        let quiet = FontId::new(p.labels.size, font.family.clone());
+        let quiet = FontId::new(p.small().size, font.family.clone());
         let wide = ui.available_width();
         let key = self.key.filter(|_| self.off.is_none());
         let key = key.map(|k| laid(ui, &k.text(ui.ctx()), p.figures.clone(), wide));

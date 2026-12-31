@@ -21,7 +21,7 @@ use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Po
 
 use crate::layout::{KEY_GAP, Layout, Overlaid, Part, Shift, Shifts, View, row_label, shown_name};
 use crate::notes::{CitedMarker, Drawing, WrittenNote};
-use crate::palette::{PROVISIONAL_DASH, Palette};
+use crate::palette::{PROVISIONAL_DASH, Palette, SMALLER};
 use crate::rows::Row;
 use crate::viewer::{Facts, Held};
 
@@ -46,8 +46,6 @@ pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
 const SWATCH: f32 = 18.0;
 pub(crate) const SWATCH_GAP: f32 = 5.0;
 const ROLE_GAP: f32 = 12.0;
-/// How much smaller than the readings a scale's figures are beside a name with its reading.
-pub(crate) const SMALLER: f32 = 1.5;
 /// How far a scale's figures end left of the plot.
 const FIGURES_OFF: f32 = 6.0;
 /// How far a handle's focus ring reaches into a row.

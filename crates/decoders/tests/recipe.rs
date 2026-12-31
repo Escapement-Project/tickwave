@@ -231,7 +231,7 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         }
         files.push(r);
     }
-    assert_eq!(reg.presets.len(), 5);
+    assert_eq!(reg.presets.len(), 6);
     for p in &reg.presets {
         assert!(files.contains(&p.recipe), "{}", p.name);
         let analyses = &p.recipe.analyses;
@@ -257,6 +257,7 @@ fn the_shipped_recipes_read_and_the_presets_bind() {
         (3, "testdata/decoders/uart", "uart-tx"),
         (3, "testdata/decoders/uart", "uart-rx"),
         (4, "testdata/decoders/smbus", "smbus"),
+        (5, "testdata/decoders/flash", "flash"),
     ] {
         let file = std::fs::File::open(root.join(format!("{file}.tickwave"))).unwrap();
         let rec = Arc::new(Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap());
@@ -370,7 +371,7 @@ fn every_decoder_gives_its_versions_and_marks_its_summary_kinds() {
         let versions = match d.name.as_ref() {
             "swd" => (6, 6),
             "clock" => (3, 3),
-            "can" | "uart" => (1, 1),
+            "can" | "flash" | "uart" => (1, 1),
             "spi" => (2, 1),
             "i2c" => (3, 2),
             "smbus" => (2, 1),
@@ -423,6 +424,9 @@ fn every_decoder_marks_its_error_kinds() {
             "smbus/wrong-pec",
             "smbus/timeout",
             "can/fault",
+            "flash/not-enabled",
+            "flash/wrong-end",
+            "flash/while-busy",
         ]
     );
 }
@@ -458,6 +462,7 @@ fn every_decoder_says_which_row_stands_for_it() {
             "smbus: messages",
             "can: frames",
             "spi: transactions",
+            "flash: commands",
             "clock: sessions",
         ]
     );

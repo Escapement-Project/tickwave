@@ -132,7 +132,9 @@ fn show(h: &mut Harness<'_, Bus>, item: &Range<i64>, around: i64) {
             return false;
         };
         let mut each = (0..r.lanes.len()).map(|k| r.source(k, &window));
-        shown && each.all(|s| !s.to_counts && s.settled >= window.end)
+        let settled = each.all(|s| !s.to_counts && s.settled >= window.end);
+        drop(g);
+        shown && settled && !v.decode.busy()
     });
 }
 

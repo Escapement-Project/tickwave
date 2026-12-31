@@ -102,11 +102,6 @@ impl View {
         !has
     }
 
-    /// The reader has asked for all its rows.
-    pub fn whole(&self) -> bool {
-        self.whole
-    }
-
     /// Lets go of what was read, and of what is asked for.
     pub fn let_go(&mut self) {
         *self = Self {
@@ -136,6 +131,8 @@ struct Says {
     wrong: bool,
     /// What it did or found isn't known, or is nothing.
     quiet: bool,
+    /// Its text is what was read, not what a wire did.
+    figures: bool,
     text: String,
     /// When it was, in the quieter ink.
     when: String,
@@ -208,7 +205,7 @@ impl Drawing<'_> {
             .floor()
             .clamp(LEAST, MOST);
         let names: Vec<&str> = rows.iter().map(|r| self.name(r)).collect();
-        let wide = |name: &&str| self.wide(ui, name, &self.inks.name);
+        let wide = |name: &&str| self.wide(ui, name, &self.inks.p.labels);
         let left = names.iter().map(wide).fold(0.0, f32::max).min(NAMES) + GAP;
         let words = if width < 560.0 { FEW_WORDS } else { WORDS };
         let words = words.min(width * 0.4);
@@ -451,6 +448,7 @@ impl Drawing<'_> {
         let plain = |text: String| Says {
             wrong: false,
             quiet: matches!(row, Row::Beside(_)),
+            figures: matches!(row, Row::Analog(..)),
             text,
             when: String::new(),
         };
@@ -483,6 +481,7 @@ impl Drawing<'_> {
                 Says {
                     wrong: found.wrong,
                     quiet: false,
+                    figures: true,
                     text: text.cloned().unwrap_or_default(),
                     when: found.when.clone(),
                 }
@@ -549,7 +548,7 @@ impl Drawing<'_> {
             painter.rect_filled(right, 0.0, p.wash);
         }
         let room = rect.left() - GAP / 2.0 - line.left();
-        let (galley, was_cut) = cut_name(painter, name, &inks.name, p.ink_2, room);
+        let (galley, was_cut) = cut_name(painter, name, &p.labels, p.ink_2, room);
         painter.galley(
             pos2(line.left(), y - galley.size().y / 2.0),
             galley,
@@ -569,7 +568,8 @@ impl Drawing<'_> {
         let when = self.wide(ui, &says.when, &inks.name);
         let gap = if says.when.is_empty() { 0.0 } else { 6.0 };
         let room = line.right() - x - when - gap;
-        let (galley, short) = cut(painter, &says.text, &inks.small, ink, room);
+        let font = if says.figures { &inks.small } else { &p.labels };
+        let (galley, short) = cut(painter, &says.text, font, ink, room);
         let after = x + galley.size().x + gap;
         painter.galley(pos2(x, y - galley.size().y / 2.0), galley, ink);
         let at = pos2(after, y);

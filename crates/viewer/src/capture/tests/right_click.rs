@@ -26,12 +26,11 @@ pub(super) fn decoded() -> (tempfile::TempDir, Scene) {
 }
 
 impl Scene {
-    /// Whole frames until the view and the decode have answered.
+    /// Whole frames until the view and the decode have answered, and the notes' document has what
+    /// changed.
     pub(super) fn quiet(&mut self) {
         for _ in 0..3 {
-            self.until("the decode", |s| {
-                !s.viewer.busy() && !(s.decoding.decode.as_ref()).is_some_and(|(d, _)| d.busy())
-            });
+            self.until("the decode", |s| !s.viewer_busy() && !s.notes_busy());
             self.whole(vec![]);
         }
     }
@@ -39,33 +38,57 @@ impl Scene {
     /// The menu that `opens` opens, from the top: its entries' words, each no-break space a space,
     /// where they are, and whether they're off.
     fn menu(&mut self, opens: impl FnOnce(&mut Self)) -> Vec<(String, egui::Rect, bool)> {
+        self.menu_with(None, opens)
+    }
+
+    /// `menu`, once it has `entry`: which edge a row's is of is looked up after it opens.
+    fn menu_with(
+        &mut self,
+        entry: Option<&str>,
+        opens: impl FnOnce(&mut Self),
+    ) -> Vec<(String, egui::Rect, bool)> {
         self.whole(vec![]);
         let was = self.seen().0;
         opens(self);
-        // The first frame measures it, the next places it; and the edge a row's entry is of is found
-        // a frame or two later.
-        for _ in 0..5 {
+        let t = Instant::now();
+        loop {
+            // The first frame measures it, the next places it.
             self.whole(vec![]);
+            let nodes = self.seen().0;
+            let area = |m: &egui::Memory| m.area_rect(egui::Id::unique("right click"));
+            let area = self.ctx.memory(area).expect("a menu");
+            let mut menu: Vec<_> = (nodes.into_iter())
+                .filter(|n| n.role != egui::accesskit::Role::TextRun && area.contains_rect(n.rect))
+                .map(|n| (says(&n), n.rect, n.off))
+                .filter(|(w, r, _)| {
+                    !w.is_empty() && !was.iter().any(|n| says(n) == *w && n.rect == *r)
+                })
+                .collect();
+            menu.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+            if entry.is_none_or(|entry| menu.iter().any(|(w, ..)| w == entry)) {
+                return menu;
+            }
+            assert!(t.elapsed() < HANGS, "{entry:?} in {menu:?}");
             std::thread::sleep(Duration::from_millis(2));
         }
-        let nodes = self.seen().0;
-        let area = |m: &egui::Memory| m.area_rect(egui::Id::unique("right click"));
-        let area = self.ctx.memory(area).expect("a menu");
-        let mut menu: Vec<_> = (nodes.into_iter())
-            .filter(|n| n.role != egui::accesskit::Role::TextRun && area.contains_rect(n.rect))
-            .map(|n| (says(&n), n.rect, n.off))
-            .filter(|(w, r, _)| !w.is_empty() && !was.iter().any(|n| says(n) == *w && n.rect == *r))
-            .collect();
-        menu.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
-        menu
     }
 
     pub(super) fn right_clicked(&mut self, at: egui::Pos2) -> Vec<(String, egui::Rect, bool)> {
-        self.menu(|s| {
-            for events in testing::right_click(at) {
-                s.whole(events);
-            }
-        })
+        self.menu(|s| s.click_right(at))
+    }
+
+    fn right_clicked_with(
+        &mut self,
+        at: egui::Pos2,
+        entry: &str,
+    ) -> Vec<(String, egui::Rect, bool)> {
+        self.menu_with(Some(entry), |s| s.click_right(at))
+    }
+
+    fn click_right(&mut self, at: egui::Pos2) {
+        for events in testing::right_click(at) {
+            self.whole(events);
+        }
     }
 
     /// The menu of note `id`, as its row in the list of notes asks for it.
@@ -339,7 +362,8 @@ const ON_SWDIO: [&str; 7] = [
 fn the_nearest_of_note_stretch_and_row_has_the_menu() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_row("SWDIO");
-    assert_eq!(words(&scene.right_clicked(on)), ON_SWDIO);
+    let menu = scene.right_clicked_with(on, ON_SWDIO[2]);
+    assert_eq!(words(&menu), ON_SWDIO);
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.place_cursors([377_105_000, 377_130_000]);
     let menu = scene.right_clicked(on);
@@ -360,6 +384,7 @@ fn the_nearest_of_note_stretch_and_row_has_the_menu() {
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.place_cursors([377_105_000, 377_130_000]);
     let note = scene.drawn("The <ack>");
+    scene.quiet();
     let menu = scene.right_clicked(note);
     assert_eq!(
         words(&menu),
@@ -738,8 +763,9 @@ fn a_decoder_of_items_reads_the_channels_under_them() {
 /// Chooses "Lay `every` over the others" in the menu at `on`, and goes back to the rows. The view it
 /// went to, by its id, and how many that took.
 fn laid(scene: &mut Scene, on: egui::Pos2, every: &str) -> (String, u64) {
-    let menu = scene.right_clicked(on);
-    scene.chosen(&menu, &format!("Lay {every} over the others"));
+    let entry = format!("Lay {every} over the others");
+    let menu = scene.right_clicked_with(on, &entry);
+    scene.chosen(&menu, &entry);
     let folded = super::persistence::folded_whole(scene);
     scene.folding.show_table(None);
     scene.whole(vec![]);

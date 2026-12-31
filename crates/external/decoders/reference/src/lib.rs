@@ -3,7 +3,7 @@
 
 use escapement_tickwave_decode::{Factory, InputDecl, export_decoders};
 use escapement_tickwave_decoders::{
-    adiv5, can, cjtag, clock, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
+    adiv5, can, cjtag, clock, flash, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
 };
 
 /// `f` under a name of its own. It reads what it did, and what this module has of the same.
@@ -32,5 +32,6 @@ export_decoders!(
     renamed(smbus::factory()),
     renamed(can::factory()),
     renamed(spi::factory()),
+    renamed(flash::factory()),
     renamed(clock::factory()),
 );

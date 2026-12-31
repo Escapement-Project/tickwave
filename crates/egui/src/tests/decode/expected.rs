@@ -173,6 +173,9 @@ fn errors_marked_as_expected_on_their_group_are_none_until_that_is_taken_back() 
     for says in [PARITY, FRAMING] {
         press(&mut h, says);
         assert_eq!(stands(&h), stood, "as they are looked for again");
+        // Until then how far that is covers the last mark.
+        until(&mut h, "looked for again", |h| !looking(h));
+        h.run_steps(3);
     }
     until(&mut h, "all back", |h| said(h)[1] == "33 errors");
     h.run_steps(3);

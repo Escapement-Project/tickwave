@@ -1228,7 +1228,7 @@ impl Track<'_> {
         }
     }
 
-    /// The fullest of `item`'s labels that `room` points hold, in `ink`. Where they hold no glyph
+    /// The fullest of `item`'s labels that `room` points hold, in `ink`. Where they hold no digit
     /// none is formatted or laid out.
     fn words(
         &self,
@@ -1259,7 +1259,7 @@ impl Track<'_> {
 
     /// An item's spanned fields, each its stretch with its value where it fits; where its
     /// sequence's cells are wide enough, their elements instead. A stretch with less room than
-    /// the figures' narrowest glyph holds no text.
+    /// a digit holds no text.
     fn parts_of(
         &self,
         ui: &Ui,
@@ -1358,10 +1358,10 @@ impl Track<'_> {
     }
 }
 
-/// Whether a room holds any text: none is narrower than its font's narrowest glyph. That is
-/// measured for each font at most once a frame, and only for a room narrower than the font's size,
-/// which holds the narrowest glyph of any font. And the least width a sequence's cell takes for its
-/// value to show, measured once a frame.
+/// Whether a room is tried for text: one narrower than a digit isn't, or a crowd of thin boxes, each
+/// with room for an "i", would have every label written and laid out. A digit is measured for each
+/// font at most once a frame, and only for a room narrower than the font's size, which holds one in
+/// any font. And the least width a sequence's cell takes for its value to show, measured once a frame.
 struct Least<'u> {
     ui: &'u Ui,
     fonts: std::cell::RefCell<Vec<(egui::FontId, f32)>>,
@@ -1399,24 +1399,13 @@ impl<'u> Least<'u> {
         let least = match fonts.iter().find(|(f, _)| f == font) {
             Some(&(_, w)) => w,
             None => {
-                let w = narrowest(self.ui, font);
+                let w = self.ui.fonts_mut(|f| f.glyph_width(font, '0'));
                 fonts.push((font.clone(), w));
                 w
             }
         };
         room >= least
     }
-}
-
-/// The width of the narrowest of the glyphs ASCII text is narrowest in, in `font`: a label is
-/// trimmed, so none is narrower.
-fn narrowest(ui: &Ui, font: &egui::FontId) -> f32 {
-    ui.fonts_mut(|f| {
-        ['.', ',', '\'', 'i', 'l', '!', '|', ':']
-            .into_iter()
-            .map(|c| f.glyph_width(font, c))
-            .fold(f32::INFINITY, f32::min)
-    })
 }
 
 /// `decoded`, a track's items or density, into `out` as a provisional window's: each outline
@@ -2089,6 +2078,51 @@ pub(crate) mod tests {
                 assert_eq!(broken, !closed || slash);
             }
         }
+    }
+
+    /// In a font whose letters differ in width, a box narrower than a digit has no words, though "i"
+    /// would fit: what keeps a crowd of thin boxes from laying out every label.
+    #[test]
+    fn a_box_narrower_than_a_digit_has_no_words() {
+        use escapement_tickwave_decode::{KindDecl, Label};
+        let kind = KindDecl::new("letter").with_labels(vec![Label::default().text("i")]);
+        let schema = Schema::new(vec![kind]);
+        let mut palette = Palette::from_visuals(&egui::Visuals::default());
+        palette.labels = egui::FontId::proportional(14.0);
+        let (labels, map) = (Labels::default(), Mapping::IDENTITY);
+        // How many boxes show their "i", one with `room` and a wide one right after it, and how wide
+        // an "i" and a digit are.
+        let drawn = |room: f32| {
+            // Ten ticks a point.
+            let end = ((room + 2.0 * PAD) * 10.0) as i64;
+            let item = |start, end| {
+                let mut item = Item::new(Id::new(KindId(0), start), start);
+                (item.end, item.status) = (Some(end), Some(Status::Complete));
+                (item.id, item)
+            };
+            let items = std::collections::BTreeMap::from([item(0, end), item(end, 900)]);
+            let density = Density::of(&schema, &items, &map, condition);
+            let shown = Shown::new(0..1000, 0.0..100.0);
+            let mut wide = (0.0, 0.0);
+            let mut out = egui::Context::default().run_ui(Default::default(), |ui| {
+                wide = ui.fonts_mut(|f| {
+                    let font = &palette.labels;
+                    (f.glyph_width(font, 'i'), f.glyph_width(font, '0'))
+                });
+                ui.add(Track::new(
+                    &shown, "t", &schema, &items, &density, &labels, &palette, map,
+                ));
+            });
+            out.textures_delta.clear();
+            let shows = (out.shapes.iter())
+                .filter(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "i"))
+                .count();
+            (shows, wide)
+        };
+        let (_, (letter, digit)) = drawn(0.0);
+        assert!(letter + 2.0 < digit, "{letter} and {digit}");
+        assert_eq!(drawn(digit - 1.0).0, 1, "an i fits, a digit doesn't");
+        assert_eq!(drawn(digit + 1.0).0, 2);
     }
 
     /// A part's bits draw in its cells only once its narrowest cell holds a digit: a write's data,
