@@ -314,6 +314,29 @@ test("while the view moves and trims a channel, its figures, their sum and the l
   await expect.poll(() => says(view)).toBe("all 8, 816.8 µC");
 });
 
+test("what a trim cuts of a wire is in no count from A to B, nor in what the page hears of it", async ({ page }, info) => {
+  const view = await open(page, info, "", { shaping: true });
+  const over = (start: number, end: number) =>
+    view.evaluate((v, at) => {
+      const heard = new Promise((done) => v.addEventListener("tickwave-select", (e) => done((e as CustomEvent<{ edges: Record<string, number> }>).detail.edges.WAKE), { once: true }));
+      (v as View).selection = at;
+      return heard;
+    }, { start, end });
+  expect(await over(0, 10_000)).toBe(16);
+  await openMeasure(view);
+  await expect.poll(saidOf(view, "WAKE")).toMatch(/^16 \| 8 \| /);
+  // From inside the first wake to inside the third, 2 ms later.
+  await reshape(view, { WAKE: { offset: 20, keep: { from: 1050, to: 3050 } } });
+  await expect.poll(saidOf(view, "WAKE")).toBe("4 | 2 | 100.0 ms | 100.0 ms | 100.0 ms | 10.00 Hz");
+  expect(await over(3000, 9000)).toBe(1);
+  await expect.poll(saidOf(view, "WAKE")).toBe("1 | 1 | fewer than two rising edges");
+  expect(await over(5000, 9000)).toBe(0);
+  await expect.poll(saidOf(view, "WAKE")).toBe("\u2013 | \u2013 | \u2013 | \u2013 | \u2013 | \u2013");
+  // As the page hears it with the list closed.
+  await openList(view, "pairs");
+  expect(await over(3000, 9001)).toBe(1);
+});
+
 test("a trim changes the figures beside a list of notes, too", async ({ page }, info) => {
   // Without the decoder, which starts again with every shape and has all the lists read again.
   const view = await open(page, info, NOTES.slice(NOTES.indexOf("[[annotation]]")), { shaping: true });
