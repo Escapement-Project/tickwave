@@ -7,6 +7,7 @@
 - **Open with somebody else's decoders.** `tickwave open capture.tickwave --module one_wire.wasm` loads them
   with the recording, in the app or the browser. Give `--module` again for another file. `tickwave-viewer`
   takes it too.
+- A UART's row says its lines of text where the bytes are too narrow to read.
 
 ### The native viewer
 
@@ -24,6 +25,7 @@
 - **A question about one wire of a large capture is answered sooner.** `edges`, `measure`, `decode` with `-d`
   or `--recipe`, and `render --channel` convert only the channels they need. On a session of 16 wires that
   takes about an eighth of the time and a third of the memory.
+- A figure from `render` says a UART's lines of text too, where the bytes are too narrow to read.
 - A name that the capture doesn't have is refused before anything is converted.
 - In the JSON of `edges` and `measure`, `recording.content_id` is `null` for a capture with channels that you
   didn't name.

@@ -5,7 +5,7 @@
 //! read, it reads `READ_AT_MOST` ids a frame, so no frame's work grows with the store.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Bound::{Excluded, Included, Unbounded};
 use std::ops::Range;
 
@@ -430,6 +430,8 @@ struct Joiner<'a> {
     field: FieldId,
     lines: Vec<Line>,
     line: Option<Line>,
+    /// The most characters of a line.
+    most: usize,
     /// A carriage return waiting on the next byte: dropped before a newline, unless its item's
     /// text is in doubt, else shown.
     cr: Option<Byte>,
@@ -496,6 +498,88 @@ impl<'a> Lines<'a> {
     }
 }
 
+/// How wide a silence is that parts what a row says (`said_in_row`), in points: one a reader can see.
+pub const SAID_APART: f64 = 24.0;
+
+/// A stretch of a row that says its items' text (`KindDecl::text_in_row`), one box for them all.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Said {
+    /// Its items, by their places in the row.
+    pub items: Range<usize>,
+    pub text: String,
+    /// The item each character of it came from, by its place in the row.
+    pub from: Vec<usize>,
+}
+
+/// What `row` says as text, where any of its kinds is read as that: its items in the order of their ids,
+/// each with where it starts and ends. A stretch ends with its line, at an item that has no text, and
+/// where nothing comes for `apart` or longer. No line is wrapped: where it wraps would move with the
+/// first item there is.
+pub fn said_in_row(schema: &Schema, row: &[(&Item, Range<f64>)], apart: f64) -> Vec<Said> {
+    let read_as_text = |k: KindId| schema.kind(k).filter(|d| d.text_in_row)?.text;
+    let mut said = Vec::new();
+    let mut at = 0;
+    while let Some((first, _)) = row.get(at) {
+        let kind = first.id.kind;
+        let more = |two: &[(&Item, Range<f64>)]| {
+            two[1].0.id.kind == kind && two[1].1.start - two[0].1.end < apart
+        };
+        let len = 1 + row[at..].windows(2).take_while(|two| more(two)).count();
+        if let Some(field) = read_as_text(kind) {
+            let mut joiner = Joiner::new(Cow::Borrowed(schema), field);
+            joiner.most = usize::MAX;
+            for (item, _) in &row[at..at + len] {
+                joiner.item(item, 0, &|_| false);
+            }
+            joiner.finish();
+            let (mut n, mut first) = (at, at);
+            said.extend(joiner.lines.into_iter().map(|line| {
+                let place = |id: &Id| {
+                    n += row[n..].iter().take_while(|(i, _)| i.id != *id).count();
+                    n
+                };
+                let from: Vec<usize> = line.from.iter().map(place).collect();
+                // From where the last ended: the carriage return of an empty line is in no text.
+                let items = first..from[from.len() - 1] + 1;
+                first = items.end;
+                Said {
+                    items,
+                    text: line.text,
+                    from,
+                }
+            }));
+        }
+        at += len;
+    }
+    said
+}
+
+/// The widest letter, which an item needs the room for to say its own text (`rows_said`).
+pub const SAID_WIDEST: &str = "W";
+
+/// The rows that say their items' text a stretch at a time (`said_in_row`): those whose widest item of
+/// text is narrower than `least`, a box around `SAID_WIDEST`. `items` are what the window meets, each its
+/// kind and its width, so the zoom alone decides, and not the letters in sight.
+pub fn rows_said(
+    schema: &Schema,
+    items: impl IntoIterator<Item = (KindId, f64)>,
+    least: impl FnOnce() -> f64,
+) -> Vec<usize> {
+    if !schema.kinds.iter().any(|k| k.text_in_row) {
+        return vec![];
+    }
+    let mut widest: BTreeMap<usize, f64> = BTreeMap::new();
+    for (kind, wide) in items {
+        if let Some(kind) = schema.kind(kind).filter(|k| k.text_in_row) {
+            let of = widest.entry(kind.row).or_default();
+            *of = of.max(wide);
+        }
+    }
+    let least = least();
+    widest.retain(|_, wide| *wide < least);
+    widest.into_keys().collect()
+}
+
 impl<'a> Joiner<'a> {
     fn new(schema: Cow<'a, Schema>, field: FieldId) -> Self {
         Self {
@@ -503,6 +587,7 @@ impl<'a> Joiner<'a> {
             field,
             lines: Vec::new(),
             line: None,
+            most: LINE_AT_MOST,
             cr: None,
         }
     }
@@ -586,7 +671,7 @@ impl<'a> Joiner<'a> {
         if from.doubted && l.doubted.last() != Some(&at.0) {
             l.doubted.push(at.0);
         }
-        if ends || l.from.len() >= LINE_AT_MOST {
+        if ends || l.from.len() >= self.most {
             self.lines.extend(self.line.take());
         }
         None
@@ -974,6 +1059,53 @@ mod tests {
                 dropped.push(id);
             }
         }
+    }
+
+    /// A stretch is a line's, or as much of it as comes before a wide gap or an item that has no text;
+    /// and one line's however long. An empty line's holds its carriage return too. A kind that isn't
+    /// read as text says none.
+    #[test]
+    fn a_row_says_its_text_a_stretch_at_a_time() {
+        let mut schema = schema();
+        schema.kinds[0].text_in_row = true;
+        let mut store = Store::with_keep(vec![Span {
+            start: 0,
+            end: 3000,
+        }]);
+        let mut at = 0;
+        let mut byte = |kind: u16, byte: u8| {
+            let id = Id::new(KindId(kind), at);
+            assert!(give(&mut store, |out| {
+                let mut item = out.anchored(id.kind, at, at);
+                if kind != 1 {
+                    item.set(FieldId(0), Val::Bits(&[byte], 8));
+                }
+                item.close(at + 10);
+            }));
+            at += 10;
+        };
+        "hi\r\n\r\nyou".bytes().for_each(|b| byte(0, b));
+        byte(1, 0);
+        byte(2, b'c');
+        (0..200).for_each(|_| byte(0, b'q'));
+        let said = |row: &[(&Item, Range<f64>)]| -> Vec<(Range<usize>, String)> {
+            let said = said_in_row(&schema, row, 5.0).into_iter();
+            said.map(|s| (s.items, s.text)).collect()
+        };
+        let row: Vec<_> = (store.items().values())
+            .map(|i| (i, i.start as f64..i.end.unwrap() as f64))
+            .collect();
+        let long = (11..211, "q".repeat(200));
+        let [hi, empty] = [(0..4, "hi\\n".to_owned()), (4..6, "\\n".to_owned())];
+        let you = (6..9, "you".to_owned());
+        assert_eq!(said(&row), [hi.clone(), empty.clone(), you, long.clone()]);
+        assert_eq!(said_in_row(&schema, &row, 5.0)[0].from, [0, 1, 3, 3]);
+        // The second half of "you" comes 5 later, the row's kinds and lines as they were.
+        let mut later = row.clone();
+        let moved = |r: &mut (&Item, Range<f64>)| r.1 = r.1.start + 5.0..r.1.end + 5.0;
+        later[7..].iter_mut().for_each(moved);
+        let [y, ou] = [(6..7, "y".to_owned()), (7..9, "ou".to_owned())];
+        assert_eq!(said(&later), [hi, empty, y, ou, long]);
     }
 
     type Joined = (Tick, (Id, usize), String, Vec<Id>);

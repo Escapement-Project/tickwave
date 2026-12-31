@@ -274,7 +274,6 @@ impl Tab {
             };
             capture.enable_export(can_export);
             capture.enable_joins(joins_off);
-            capture.take_registry(&shared.registry);
             let body = capture.body(ui, &palette, &mut shared.shelf, converting);
             if let Some(at) = capture.repair_at()
                 && let Some(repair) = told::linked(ui, &palette, at, Way::Repair(joins_off))

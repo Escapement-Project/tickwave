@@ -1,0 +1,18 @@
+# testdata/decoders/uart.tickwave decoded, a UART on each of its wires.
+format = "tickwave-annotations/1.1"
+recording_id = "blake3:489cbd8318126d5ddd84b07b238e00850ad88899ff18fb5f0b9dd188968dc5d9"
+
+[[decode]]
+id = "tx"
+decoder = "uart"
+version = 1
+label = "UART TX"
+inputs = { line = "TX" }
+
+[[decode]]
+id = "rx"
+decoder = "uart"
+version = 1
+label = "UART RX"
+inputs = { line = "RX" }
+settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }

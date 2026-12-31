@@ -203,6 +203,12 @@ test.describe("the Open page", () => {
     await page.route(at("/external/notes.wasm"), (r) => r.fulfill({ body: "not a module" }));
     await page.goto(`/dist/site/open.html?src=../../${SRC}&module=../../external/notes.wasm&local`);
     await settled(page.locator("tickwave-view"));
-    await expect(page.locator("#problem")).toContainText("Couldn't load notes.wasm: it is no module of WebAssembly");
+    const problem = page.locator("#problem");
+    await expect(problem).toContainText("Couldn't load notes.wasm: it is no module of WebAssembly");
+    // Beside what is wrong with the sidecar.
+    await page.route(at("/external/late.toml"), (r) => r.fulfill({ body: 'format = "tickwave-annotations/1"\n\n[[annotation]]\nid = "late"\nstart = 999999999999\n' }));
+    await page.goto(`/dist/site/open.html?src=../../${SRC}&annotations=../../external/late.toml&module=../../external/notes.wasm&local`);
+    await expect(problem).toContainText("The sidecar has problems");
+    await expect(problem).toContainText("Couldn't load notes.wasm: it is no module of WebAssembly");
   });
 });

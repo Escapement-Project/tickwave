@@ -1708,19 +1708,23 @@ every zoom beside the other rows' bands, from the decode record or as the pass h
 wherever few enough fall in the window to stand 3 px apart, and they select as any box does.
 
 Zoomed in, each item is a box with the fullest label that fits. In a view, a box too narrow for any
-has one beside it, where nothing else begins before the words end. A bits row shows each part in
-the colour of the role that drives it, with its value, or with its bits once every cell of its bits
-is as wide as a digit's ink and a pixel. A channel on a port that several drivers take turns on,
-such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the role that drives each part of its
-analysis's items, and that channel's row has a key of those roles after its name. Where the decode only
+has one beside it, where nothing else begins before the words end. A row that says its text, as a
+UART's bytes do, has a box for each line of it instead where its widest item has no room for a W. A
+silence of 24 px or more parts a line there too. The pointer and a click still find the item under
+them. A bits row shows each part in the colour of the role that drives it, with its value, or with
+its bits once every cell of its bits is as wide as a digit's ink and a pixel. A channel on a port
+that several drivers take turns on, such as SWD's SWDIO or cJTAG's TMSC, is drawn in the look of the
+role that drives each part of its analysis's items, and that channel's row has a key of those roles
+after its name. Where the decode only
 counts the items on screen, nothing says who drives, and the channel is drawn in neutral grey. Input
 that isn't decoded yet is hatched, and lost input is shaded. A track is
 shaded the same way from where its decoder broke a rule and was stopped (DECODING.md, "What the host
 checks"), and the pointer there says when and why, as the line above the plot does. A condition is
-outlined in the attention ink. A window decoded ahead of the pass is pale and dashed, and so is its
-paint on the wire. After a change of settings, the window on screen decodes that way at once, and
-is exact once the pass has passed it. Where the change keeps the decode record's checkpoints
-(below), it's exact at once. A window decoded again fills in a lane at a time: each lane
+outlined in the attention ink. In a line of text, the box's top and foot are in that ink over the
+item. A window decoded ahead of the pass is pale and dashed, and so is its paint on the wire. After
+a change of settings, the window on screen decodes that way at once, and is exact once the pass has
+passed it. Where the change keeps the decode record's checkpoints (below), it's exact at once. A
+window decoded again fills in a lane at a time: each lane
 draws its new items once its own decoder has decoded past the window, the wire's first, and a lane
 stacked on it keeps what it drew until its own has.
 

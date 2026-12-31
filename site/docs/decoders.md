@@ -244,6 +244,8 @@ Press UART at the foot of the view, and its list has the text in lines, each wit
 at. Each direction has an entry of its own there. Press As text in the list's head, and you can
 click a character to select its byte. A byte you shouldn't trust is underlined.
 
+The row has the text too. Zoom out until its bytes are too narrow to read, and each line is one box.
+
 ### The first bytes are outlined
 
 ![A UART open at the start of a capture. In its row the first seven bytes and the eight after them, "sending" and a space, are outlined in orange, and the seventh is underlined in red for its error, which the errors row calls "Framing error". The line then idles, and the bytes after that, "boot", have a plain outline](img/decoders/uart-marked-day.webp)

@@ -16,14 +16,17 @@ const MISSING: &str = "no module loaded here has it";
 
 /// `x.tickwave` with that in the sidecar beside it, another without, and the module, `one_wire.wasm`.
 fn theirs() -> tempfile::TempDir {
+    with_table(TABLE, "one-wire", "one_wire.wasm")
+}
+
+fn with_table(table: &str, decoders: &str, wasm: &str) -> tempfile::TempDir {
     let swd = "identify-swd.tickwave";
     let dir = copies(&[(swd, "x.tickwave"), (swd, "plain.tickwave")]);
     let recording = Capture::open(&Context::default(), dir.path().join("x.tickwave"), None);
     let id = recording.unwrap().id();
-    let hand = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n\n{TABLE}");
+    let hand = format!("format = \"tickwave-annotations/1.1\"\nrecording_id = \"{id}\"\n\n{table}");
     std::fs::write(dir.path().join("x.annotations.toml"), hand).unwrap();
-    let module = module("one-wire", "one_wire.wasm");
-    std::fs::write(dir.path().join("one_wire.wasm"), module).unwrap();
+    std::fs::write(dir.path().join(wasm), module(decoders, wasm)).unwrap();
     dir
 }
 
@@ -99,6 +102,49 @@ fn a_window_takes_the_modules_with_what_it_is_handed() {
         ..request(file("x.tickwave"))
     };
     assert_eq!(took(&mut app, &ctx, &places, elsewhere), Took::Not);
+}
+
+/// An item that a module's decoder finds can be what a recording is opened at: with a window that
+/// starts for it, with one that opens it beside another, and with one that has it open.
+#[test]
+fn a_recording_opens_at_an_item_of_a_decoder_it_was_given() {
+    const SWD: &str = "[[decode]]\nid = \"bus\"\ndecoder = \"ref/swd\"\nversion = 1\n\
+                       inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
+    const ITEM: &str = "bus/transfer/377095057";
+    let dir = with_table(SWD, "reference", "reference.wasm");
+    let file = |name: &str| dir.path().join(name);
+    let ctx = desktop_context();
+    let goes = |app: &mut App, how: &str| {
+        run_until(app, &ctx, SIZE, how, |app| {
+            let decoding = app.tab.capture.as_ref().and_then(Capture::decoding);
+            let shown = decoding.and_then(|(decode, state, _)| decode.selected(state));
+            shown.is_some_and(|item| item.citation == ITEM)
+        });
+    };
+
+    let mut starts = app(None);
+    let at = OpenAt {
+        id: Some(ITEM.into()),
+        ..OpenAt::default()
+    };
+    (starts.tab).open_given(&mut starts.shared, &ctx, file("x.tickwave"), None, at);
+    starts.load_given(&ctx, vec![file("reference.wasm")]);
+    goes(&mut starts, "a window of its own");
+
+    for (open, how) in [
+        ("plain.tickwave", Took::Beside),
+        ("x.tickwave", Took::There),
+    ] {
+        let mut app = showing(&ctx, &file(open));
+        let (_dir, places) = listening(&ctx, &mut app);
+        let request = Request {
+            modules: vec![file("reference.wasm").to_str().unwrap().into()],
+            at: Some(ITEM.into()),
+            ..request(file("x.tickwave"))
+        };
+        assert_eq!(took(&mut app, &ctx, &places, request), how);
+        goes(&mut app, &format!("{how:?}"));
+    }
 }
 
 /// With one that can't be loaded the recording opens all the same, and the window says why.

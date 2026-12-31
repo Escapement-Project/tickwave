@@ -8,7 +8,7 @@ mod common;
 mod modules;
 
 /// `--native` hands tickwave-viewer `--new-window`, `--sidecar`, `--persistence`, `--at`, `--window`
-/// and each `--module`, then `--` and the recording, an address as it is.
+/// and each `--module`, two of one decoder too, then `--` and the recording, an address as it is.
 #[cfg(unix)]
 #[test]
 fn native_passes_the_sidecar_place_and_window_on() {
@@ -34,6 +34,9 @@ fn native_passes_the_sidecar_place_and_window_on() {
     ] {
         fs::write(dir.path().join(file), modules::module(name, file)).unwrap();
     }
+    fs::create_dir(dir.path().join("again")).unwrap();
+    let again = dir.path().join("again/reference.wasm");
+    fs::copy(dir.path().join("reference.wasm"), again).unwrap();
     for (given, passed) in [
         (
             vec![
@@ -80,10 +83,12 @@ fn native_passes_the_sidecar_place_and_window_on() {
                 "--module",
                 "reference.wasm",
                 "--module=one_wire.wasm",
+                "--module=again/reference.wasm",
             ],
             vec![
                 "--module=reference.wasm",
                 "--module=one_wire.wasm",
+                "--module=again/reference.wasm",
                 "--",
                 "capture.tickwave",
             ],

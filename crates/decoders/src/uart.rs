@@ -178,7 +178,8 @@ pub fn schema() -> Schema {
                 Label::default().field(CHAR),
                 Label::default().field(DATA),
             ])
-            .with_text(DATA),
+            .with_text(DATA)
+            .with_text_in_row(),
         error("framing", "Framing error", "Framing"),
         error("parity", "Parity wrong", "Parity"),
         KindDecl::new("break")

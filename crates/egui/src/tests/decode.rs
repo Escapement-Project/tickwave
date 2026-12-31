@@ -5703,17 +5703,18 @@ fn a_long_line_of_text_goes_on_in_the_rows_under_it() {
     stepped(&mut h, "decoded", finished);
     reads_as(&mut h, "uart", &["a line"]);
     assert_eq!(cut_or_crowded(&h), [""; 0]);
+    let shelf = h.state().shelf.room(h.ctx.content_rect()).shelf;
     let drawn: Vec<(String, egui::Pos2)> = (super::flat(&h.output().shapes).iter())
         .filter_map(|s| match &s.shape {
             egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos)),
             _ => None,
         })
-        .filter(|(t, _)| !t.is_empty())
+        .filter(|(t, at)| !t.is_empty() && shelf.contains(*at))
         .collect();
     let first = (drawn.iter())
         .position(|(t, _)| t.starts_with("a line"))
         .expect("the line's first row");
-    let rows = &drawn[first..first + 3];
+    let rows = &drawn[first..];
     let text: String = rows.iter().map(|(t, _)| t.as_str()).collect();
     assert!(text.starts_with(&sent.replace('\n', "\\n")), "{rows:?}");
     // The second row's first character lights its own byte.

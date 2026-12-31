@@ -35,6 +35,11 @@ impl Modules {
         self.modules.iter().map(flag).collect()
     }
 
+    /// Whether each can be loaded. A viewer takes the later of two that have a decoder of one name.
+    pub fn check(&self) -> Result<()> {
+        (self.modules.iter()).try_for_each(|module| load(&mut Registry::default(), module))
+    }
+
     /// Their files, as given.
     pub fn files(self) -> Vec<PathBuf> {
         self.modules

@@ -480,7 +480,11 @@ impl eframe::App for App {
         #[cfg(feature = "figures")]
         let began = figures::now();
         if let Some(capture) = &mut self.tab.capture {
-            capture.poll_navigation();
+            capture.take_registry(&self.shared.registry);
+            // What it is to go to may be an item of a decoder that is still loading.
+            if !self.shared.loading() {
+                capture.poll_navigation();
+            }
         }
         let ctx = ui.ctx().clone();
         let mut pressed = self.dropped_or_keyed(&ctx);

@@ -158,8 +158,9 @@ If your notes give a [look to whoever drives a wire](../../ANNOTATIONS.md#roles)
 it, and a key under the wire's name says who is who.
 
 The narrower a box is, the shorter its label, so a figure says more over a shorter stretch. A label
-that doesn't fit goes beside its box, if there's room before the next. If even the boxes don't fit,
-the row is shaded, as it is in the viewer.
+that doesn't fit goes beside its box, if there's room before the next. Once a UART's bytes are too
+narrow for their letters, its row says whole lines of text instead. If even the boxes don't fit, the
+row is shaded, as it is in the viewer.
 
 `render` decodes the whole recording before it draws, even for a short stretch. For a long capture
 that takes a while, so [keep what the decoders found in the

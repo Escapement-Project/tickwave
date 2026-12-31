@@ -1006,6 +1006,10 @@ pub struct KindDecl {
     /// The field whose value reads as text, a byte as a word of 8 bits or bytes as bits: a view
     /// joins the kind's text into lines, each character from its item, apart from other kinds'.
     pub text: Option<FieldId>,
+    /// Whether a row says that `text`, in lines, where its items are too narrow for their own words:
+    /// for a kind that is read as text, as a UART's bytes are and an I2C's aren't.
+    #[cfg_attr(feature = "external", serde(default))]
+    pub text_in_row: bool,
     /// Whether it is a summary kind: its items are what the whole pass gives, few, and a view
     /// wants them before it decodes any window, so a decode record keeps every one (contract
     /// 1.1). Its parents are summary kinds too.
@@ -1602,6 +1606,7 @@ impl KindDecl {
             row: 0,
             labels: vec![],
             text: None,
+            text_in_row: false,
             measure: None,
             summary: false,
             error: false,
@@ -1674,6 +1679,12 @@ impl KindDecl {
 
     pub fn with_text(mut self, field: FieldId) -> Self {
         self.text = Some(field);
+        self
+    }
+
+    /// Has a row of its items say their text where they are narrow (`Self::text_in_row`).
+    pub fn with_text_in_row(mut self) -> Self {
+        self.text_in_row = true;
         self
     }
 }

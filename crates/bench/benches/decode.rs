@@ -37,7 +37,8 @@
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
-//!   on six Scan Packets, inside the control level that spans them all.
+//!   on six Scan Packets, inside the control level that spans them all; and of a UART's over 600 bytes
+//!   of text sent back to back, three points each, which its row says as lines.
 //! - `driver_paint`: the paint by driving role a graph takes from the SWD track's parts each
 //!   frame, over 2,000 points: zoomed out on all the transfers, on 600 of them, and on six.
 //! - `summary_rows`: the rows of summary kinds a crowded track draws each frame, over 100,000
@@ -544,8 +545,8 @@ fn uart_line(bytes: &[u8], at: impl Fn(usize, Tick) -> Tick) -> Line {
     }
 }
 
-/// A UART over `line`, its rate given or measured, counting its items only.
-fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
+/// A UART over `line`, its rate given or measured, keeping its items in `keep` and counting the rest.
+fn uart_over(options: HostOptions, line: Line, measured: bool, keep: Vec<Span>) -> Host {
     let mut h = Host::new(options);
     h.add(
         name("uart"),
@@ -555,7 +556,7 @@ fn uart_over(options: HostOptions, line: Line, measured: bool) -> Host {
             local: None,
         },
         &[("measure", Setting::Flag(measured))],
-        vec![],
+        keep,
     )
     .unwrap();
     h
@@ -569,7 +570,7 @@ fn uart_host(measured: bool) -> Host {
         edges,
         end,
     };
-    uart_over(HostOptions::default(), line, measured)
+    uart_over(HostOptions::default(), line, measured, vec![])
 }
 
 #[library_benchmark]
@@ -591,7 +592,7 @@ fn uart_measured(mut h: Host) -> Host {
 /// 2,000 bytes, one each millisecond.
 fn uart_sparse_host(_: ()) -> Host {
     let line = uart_line(&log_text(2_000), |k, _| (k as Tick + 1) * 1_000_000);
-    uart_over(HostOptions::default(), line, false)
+    uart_over(HostOptions::default(), line, false, vec![])
 }
 
 #[library_benchmark]
@@ -804,6 +805,19 @@ fn adi_crowded() -> Drawn {
     )
 }
 
+/// 600 bytes from the middle of a UART's text, about as many as are drawn before a row counts them.
+fn uart_lines() -> Drawn {
+    // The line idles first, or no byte would be sure to be one.
+    let at = |k, end| if k == 0 { 1_000_000 } else { end };
+    let line = uart_line(&log_text(2_000), at);
+    let mut h = uart_over(HostOptions::default(), line, false, all());
+    h.run_until(|_| false).unwrap();
+    let items = h.store(h.index("uart").unwrap()).items();
+    let mut bytes = items.keys().filter(|id| id.kind == uart::BYTE);
+    let window = bytes.nth(700).unwrap().anchor..bytes.nth(599).unwrap().anchor;
+    track(&h, "uart", "UART", Labels::default(), window)
+}
+
 #[library_benchmark]
 #[bench::bits(setup = bits_in)]
 #[bench::zoomed_in(setup = zoomed_in)]
@@ -811,6 +825,7 @@ fn adi_crowded() -> Drawn {
 #[bench::cjtag_in(setup = cjtag_in)]
 #[bench::crowded(setup = six_hundred)]
 #[bench::adi_crowded(setup = adi_crowded)]
+#[bench::uart_lines(setup = uart_lines)]
 fn track_frame(mut d: Drawn) -> Drawn {
     let out = frame(&mut d);
     black_box(d.ctx.tessellate(out.shapes, out.pixels_per_point));

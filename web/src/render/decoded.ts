@@ -1,17 +1,18 @@
 // A decode's tracks on the plot: one per analysis, under the channel rows, on the plot's time axis.
 // Each takes the rows its analysis's layout gives, with its bits rows under a wire analysis's, from
 // the first frame on. Zoomed out, each row draws where its items start as a crowded channel draws
-// its edges, with its conditions marked along its top, and each bits row where the items
-// start whose bits it draws, but for rows of summary kinds, which draw their items where few enough meet the
-// window; zoomed in, each item as a box with the fullest label that fits, and its parts and bits in
-// a bits row. Input not decoded yet is hatched. Lost input is shaded, and so is what comes after
-// a decoder broke a rule and was stopped. What a track draws comes from the decode worker as it is
+// its edges, with its conditions marked along its top, and each bits row where the items start
+// whose bits it draws, but for rows of summary kinds, which draw their items where few enough meet
+// the window; zoomed in, each item as a box with the fullest label that fits, or a box a line of
+// what the row's items say where they are narrower than a letter, and its parts and bits in a bits
+// row. Input not decoded yet is hatched. Lost input is shaded, and so is what comes after a decoder
+// broke a rule and was stopped. What a track draws comes from the decode worker as it is
 // (decode/protocol.ts): this module fits text and paints.
 
 import type { Palette } from "../palette.ts";
-import { byKey, type Columns, type ItemAnswer, type ItemKey, type LaneAnswer } from "../decode/protocol.ts";
+import { byKey, type Columns, type ItemAnswer, type ItemKey, type LaneAnswer, type SaidAnswer } from "../decode/protocol.ts";
 import type { Ratio } from "../source.ts";
-import { fitName, leastRoom } from "./fit.ts";
+import { elide, fitName, leastRoom } from "./fit.ts";
 import { band, rate } from "./shade.ts";
 import { Bands } from "./strips.ts";
 
@@ -219,7 +220,11 @@ export function laidOut(lane: LaneAnswer, layout: WindowLayout): LaneAnswer {
       return r ? [{ ...d, lane: r[1], lanes: r[2] }] : [];
     }),
   };
-  return { ...lane, ...(items && { items }), ...(density && { density }) };
+  const said = lane.said?.flatMap((s) => {
+    const r = row(s.row);
+    return r ? [{ ...s, row: r[1] }] : [];
+  });
+  return { ...lane, ...(items && { items }), ...(said && { said }), ...(density && { density }) };
 }
 
 /** A track's named rows, by first lane, and its bits rows. */
@@ -329,38 +334,53 @@ function outsideOf(view: Answered, windows: readonly Answered[]): Answered[] {
   return out.filter((s) => s.end > s.start);
 }
 
-/** What `kept`'s answers for analysis `k` drew, oldest first, each outside the windows of the
- * answers newer than it: their counts, their items but those a newer answer holds, which it draws
- * itself, and their lost input. Their boxes are found by the pointer where they show. */
-function keptTrack(d: DrawTracks, k: number, row: TrackRow, kept: KeptAnswers, answer: TrackAnswer | null, boxes: Box[]): void {
-  const { ctx } = d;
-  const alpha = ctx.globalAlpha;
+/** What a draw shows of one of an analysis's answers: a part of the view, and the items it leaves to a
+ * newer answer that holds them. */
+interface Sight {
+  readonly answer: TrackAnswer;
+  readonly view: Answered;
+  readonly drawn: (item: ItemAnswer) => boolean;
+}
+
+/** What shows of `kept`'s answers for analysis `k`, oldest first, each outside the windows of the
+ * answers newer than it, of which `answer` is the last. */
+function keptSights(d: DrawTracks, k: number, kept: KeptAnswers, answer: TrackAnswer | null): Sight[] {
   const layers = [{ window: kept.under, answer }, ...kept.layers.map((l) => ({ window: l.window, answer: l.answers[k] }))];
+  const sights: Sight[] = [];
   for (let n = layers.length - 1; n > 0; n--) {
     const old = layers[n].answer;
     if (!old) continue;
-    const lane = old.lane;
     const newer = layers.slice(0, n);
     const drawn = (item: ItemAnswer) => newer.some((l) => holds(l.answer?.lane, item.key));
-    for (const view of outsideOf(d.view, newer.map((l) => l.window))) {
-      const x0 = Math.max(d.plotLeft, d.xAt(view.start));
-      const x1 = Math.min(d.plotRight, d.xAt(view.end));
-      const there = { ...d, view, plotLeft: x0, plotRight: x1 };
-      ctx.save();
-      across(ctx, row.places, x0, x1);
-      ctx.clip();
-      if (lane.provisional) ctx.globalAlpha = alpha * PALE;
-      if (lane.density) density(there, row, old);
-      if (lane.items) items(there, k, row, lane, boxes, drawn);
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = d.palette.wash;
-      for (const [from, to] of lane.lost) {
-        const l = Math.max(x0, d.xAt(from));
-        const r = Math.min(x1, d.xAt(to));
-        if (r > l) for (const p of row.places) ctx.fillRect(l, p.top, Math.max(1, r - l), p.height);
-      }
-      ctx.restore();
+    for (const view of outsideOf(d.view, newer.map((l) => l.window))) sights.push({ answer: old, view, drawn });
+  }
+  return sights;
+}
+
+/** What analysis `k`'s older answers show in `sights`: their counts, their items and their lost
+ * input. Their boxes are found by the pointer where they show. */
+function keptTrack(d: DrawTracks, k: number, row: TrackRow, sights: readonly Sight[], boxes: Box[]): void {
+  const { ctx } = d;
+  const alpha = ctx.globalAlpha;
+  for (const { answer, view, drawn } of sights) {
+    const { lane } = answer;
+    const x0 = Math.max(d.plotLeft, d.xAt(view.start));
+    const x1 = Math.min(d.plotRight, d.xAt(view.end));
+    const there = { ...d, view, plotLeft: x0, plotRight: x1 };
+    ctx.save();
+    across(ctx, row.places, x0, x1);
+    ctx.clip();
+    if (lane.provisional) ctx.globalAlpha = alpha * PALE;
+    if (lane.density) density(there, row, answer);
+    if (lane.items) items(there, k, row, lane, boxes, drawn);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = d.palette.wash;
+    for (const [from, to] of lane.lost) {
+      const l = Math.max(x0, d.xAt(from));
+      const r = Math.min(x1, d.xAt(to));
+      if (r > l) for (const p of row.places) ctx.fillRect(l, p.top, Math.max(1, r - l), p.height);
     }
+    ctx.restore();
   }
 }
 
@@ -434,7 +454,8 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
   const stopX = stop === null ? plotRight : Math.min(plotRight, Math.max(plotLeft, d.xAt(stop.at)));
   const settledX = answer === null ? plotLeft : answer.lane.settled === null ? Infinity : Math.max(plotLeft, d.xAt(answer.lane.settled));
   if (settledX < stopX) for (const place of places) hatch(d, place, places[0].top, settledX, stopX);
-  if (d.kept) keptTrack(d, k, row, d.kept, answer, boxes);
+  const kept = d.kept ? keptSights(d, k, d.kept, answer) : [];
+  keptTrack(d, k, row, kept, boxes);
   if (answer) {
     const a = answer.lane;
     ctx.save();
@@ -444,6 +465,10 @@ function drawTrack(d: DrawTracks, k: number, row: TrackRow, answer: TrackAnswer 
     // A crowded track's rows of summary kinds, beside the others' counts.
     if (a.items) items(d, k, row, a, boxes);
     ctx.restore();
+  }
+  lines(d, k, row, answer ? [...kept, { answer, view: d.view, drawn: () => false }] : kept);
+  if (answer) {
+    const a = answer.lane;
     const selected = d.selected;
     if (a.density && selected?.analysis === k && !a.items?.some((i) => sameKey(i.key, selected.key))) {
       const x = d.xAt(selected.start);
@@ -636,6 +661,33 @@ function sharedOf(of: readonly ItemAnswer[]): Shared {
   return all;
 }
 
+const stretchesIn = new WeakMap<LaneAnswer, ReadonlyMap<ItemAnswer, SaidAnswer>>();
+
+/** The stretch of its row's text that each item of `a` is in, where it is in one. */
+function stretchesOf(a: LaneAnswer): ReadonlyMap<ItemAnswer, SaidAnswer> {
+  const known = stretchesIn.get(a);
+  if (known) return known;
+  const of = new Map<ItemAnswer, SaidAnswer>();
+  for (const { row, stretches } of a.said ?? []) {
+    let at = 0;
+    for (const item of a.items ?? []) {
+      if (item.row !== row) continue;
+      while (at < stretches.length && byKey(stretches[at].last, item.key) < 0) at++;
+      if (at < stretches.length && byKey(stretches[at].first, item.key) <= 0) of.set(item, stretches[at]);
+    }
+  }
+  stretchesIn.set(a, of);
+  return of;
+}
+
+/** The rows of `a` that say their text in place of their items' own words: those whose widest item has
+ * no room for a W, so that the zoom alone decides it, and no letter a pan brings in. */
+function saying(d: DrawTracks, a: LaneAnswer, font: string): ReadonlySet<number> {
+  const least = d.measure("W", font) + 2 * PAD;
+  const wide = (ticks: number) => d.xAt(d.view.start + ticks) - d.xAt(d.view.start);
+  return new Set(a.said?.filter((s) => wide(s.widest) < least).map((s) => s.row));
+}
+
 /** How tall the foot of a box is that says something went wrong, and how narrow a box is all in its
  * colour, in CSS pixels. */
 const FOOT = 3;
@@ -644,18 +696,19 @@ const FOOT_FROM = 4;
 /** The items the window meets, as the worker laid them on lanes: boxes with the fullest label
  * that fits, a condition outlined in the attention ink, the selected one in ink; in a view's rows
  * the fault colour along the foot of what went wrong and in its words; and in their bits
- * rows their spanned fields, filled in their drivers' colours, with their values or bits. Those
- * for which `drawn` a newer answer draws. */
+ * rows their spanned fields, filled in their drivers' colours, with their values or bits. Of those
+ * in a line (`lines`), only the foot of what went wrong. Those for which `drawn` a newer answer
+ * draws. */
 function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Box[], drawn?: (item: ItemAnswer) => boolean): void {
   const { ctx, palette: p, plotLeft, plotRight } = d;
   const labelFont = d.font(d.labelPx);
   const figuresFont = d.font(d.labelPx - 1, 400, p.fontFigures);
   const dashed = a.provisional;
   const colours = row.spec.roles.map((name) => d.roleColour(name));
-  const bands = new Bands(plotLeft, plotRight, d.dpr);
-  /** A provisional answer's boxes, by colour: a dash can't be drawn by the column. */
-  const dashes = new Map<string, number[]>();
+  const outlines = new Boxes(d, dashed);
+  const { bands } = outlines;
   const texts: Text[] = [];
+  const says = saying(d, a, labelFont);
   const places = new Map(row.places.flatMap((place) => (place.bits === null ? [[place.lane, place] as const] : [])));
   const own = row.listed ? listed(a, row.spec.lead ?? 0) : null;
   /** The rows the answer counts items in, which begin anywhere. */
@@ -685,34 +738,15 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     const colour = selected ? p.ink : wrong && narrow ? p.faultFill : item.condition ? p.attention : p.ink2;
     const width = selected ? 2 : 1;
     let room = x1 - x0 - 2 * PAD;
-    const cut = item.cut !== null && d.xAt(item.end) <= plotRight;
-    if (cut || (item.open && !dashed)) {
-      const inset = Math.min(width, x1 - x0) / 2;
-      const mid = (y0 + y1) / 2;
-      ctx.strokeStyle = colour;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(x1 - inset, mid - PAD);
-      ctx.lineTo(x1 - inset, y0 + inset);
-      ctx.lineTo(x0 + inset, y0 + inset);
-      ctx.lineTo(x0 + inset, y1 - inset);
-      ctx.lineTo(x1 - inset, y1 - inset);
-      ctx.lineTo(x1 - inset, mid + PAD);
-      ctx.stroke();
-      const symbol = cut ? "/" : d.openMark ? "?" : "";
-      const mark = d.measure(symbol, labelFont);
-      if (symbol && mark <= room) {
-        texts.push([labelFont, p.ink, "right", symbol, x1 - PAD, mid + 4]);
-        room -= mark + PAD;
-      }
-    } else if (dashed && !selected) {
-      const rects = dashes.get(colour);
-      const rect = [x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1];
-      if (rects) rects.push(...rect);
-      else dashes.set(colour, rect);
-    } else {
-      bands.outline(colour, width, x0, y0, x1 - x0, y1 - y0);
+    const mark = endMark(d, item, dashed);
+    const shape = mark === null ? "whole" : "open";
+    if (says.has(item.row) && stretchesOf(a).has(item)) {
+      if (wrong) bands.fill(p.faultFill, x0, y1 - width - FOOT, x1 - x0, FOOT);
+      boxes.push(boxOf(k, item, x0, x1, y0, y1, shape));
+      continue;
     }
+    if (mark === null) outlines.outline(colour, width, x0, y0, x1, y1);
+    else room -= openBox(d, colour, width, [x0, y0, x1, y1], mark, labelFont, texts);
     if (wrong) bands.fill(p.faultFill, x0, narrow ? y0 : y1 - width - FOOT, x1 - x0, narrow ? y1 - y0 : FOOT);
     const fits = y1 - y0 >= TEXT_PX;
     const labels = wrong?.both ? [wrong.both, ...wrong.error, ...item.labels] : item.labels;
@@ -723,7 +757,7 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
       const text = past >= LEAST_TEXT ? labels.find((text) => d.measure(text, labelFont) <= past) : undefined;
       if (text) texts.push([labelFont, wrong ? p.fault : colour, "left", text, x1 + PAD, (y0 + y1) / 2 + 4]);
     }
-    boxes.push(boxOf(k, item, x0, x1, y0, y1, cut || (item.open && !dashed) ? "open" : "whole"));
+    boxes.push(boxOf(k, item, x0, x1, y0, y1, shape));
   }
   for (const item of own?.over ?? []) {
     const place = places.get(item.row);
@@ -734,16 +768,39 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     bands.fill(p.faultFill, x0, foot - 1 - FOOT, x1 - x0, FOOT);
     boxes.push(boxOf(k, item, x0, x1, foot - 2 * FOOT, foot, null));
   }
-  bands.draw(ctx);
-  ctx.lineWidth = 1;
-  ctx.setLineDash([...DASH]);
-  for (const [colour, rects] of dashes) {
-    ctx.strokeStyle = colour;
-    ctx.beginPath();
-    for (let i = 0; i < rects.length; i += 4) ctx.rect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
+  outlines.draw(ctx);
+  write(ctx, texts);
+}
+
+/** What stands in `item`'s box in place of its right side, where it was cut short or has no end yet; null
+ * where it has one, or where that is past the plot. */
+function endMark(d: DrawTracks, item: ItemAnswer, provisional: boolean): string | null {
+  if (item.cut !== null && d.xAt(item.end) <= d.plotRight) return "/";
+  return item.open && !provisional ? (d.openMark ? "?" : "") : null;
+}
+
+/** Draws a box open at its right, `mark` there where it has the room: how much of that it takes. */
+function openBox(d: DrawTracks, colour: string, width: number, [x0, y0, x1, y1]: readonly [number, number, number, number], mark: string, font: string, texts: Text[]): number {
+  const { ctx } = d;
+  const inset = Math.min(width, x1 - x0) / 2;
+  const mid = (y0 + y1) / 2;
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(x1 - inset, mid - PAD);
+  ctx.lineTo(x1 - inset, y0 + inset);
+  ctx.lineTo(x0 + inset, y0 + inset);
+  ctx.lineTo(x0 + inset, y1 - inset);
+  ctx.lineTo(x1 - inset, y1 - inset);
+  ctx.lineTo(x1 - inset, mid + PAD);
+  ctx.stroke();
+  const wide = d.measure(mark, font);
+  if (!mark || wide > x1 - x0 - 2 * PAD) return 0;
+  texts.push([font, d.palette.ink, "right", mark, x1 - PAD, mid + 4]);
+  return wide + PAD;
+}
+
+function write(ctx: CanvasRenderingContext2D, texts: readonly Text[]): void {
   for (const [font, colour, align, text, x, y] of texts) {
     ctx.font = font;
     ctx.fillStyle = colour;
@@ -751,6 +808,151 @@ function items(d: DrawTracks, k: number, row: TrackRow, a: LaneAnswer, boxes: Bo
     ctx.fillText(text, x, y);
   }
   ctx.textAlign = "left";
+}
+
+/** Boxes' outlines, and what `bands` fills under them: those of a provisional answer dashed, but for the
+ * selected one's, 2 wide. */
+class Boxes {
+  readonly bands: Bands;
+  readonly #dashed: boolean;
+  /** Those dashed, by colour: a dash can't be drawn by the column. */
+  readonly #dashes = new Map<string, number[]>();
+
+  constructor(d: DrawTracks, dashed: boolean) {
+    this.bands = new Bands(d.plotLeft, d.plotRight, d.dpr);
+    this.#dashed = dashed;
+  }
+
+  outline(colour: string, width: number, x0: number, y0: number, x1: number, y1: number): void {
+    if (!this.#dashed || width > 1) {
+      this.bands.outline(colour, width, x0, y0, x1 - x0, y1 - y0);
+      return;
+    }
+    const rects = this.#dashes.get(colour);
+    const rect = [x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1];
+    if (rects) rects.push(...rect);
+    else this.#dashes.set(colour, rect);
+  }
+
+  draw(ctx: CanvasRenderingContext2D): void {
+    this.bands.draw(ctx);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([...DASH]);
+    for (const [colour, rects] of this.#dashes) {
+      ctx.strokeStyle = colour;
+      ctx.beginPath();
+      for (let i = 0; i < rects.length; i += 4) ctx.rect(rects[i], rects[i + 1], rects[i + 2], rects[i + 3]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+}
+
+/** What an answer shows of a stretch of a row's text: its box, the words of the items in it, where the
+ * next box begins, and where the items are that mark it: the selected one, and those with a condition. */
+interface Line {
+  readonly stretch: SaidAnswer;
+  readonly provisional: boolean;
+  readonly x0: number;
+  readonly y0: number;
+  readonly y1: number;
+  readonly first: ItemAnswer;
+  x1: number;
+  last: ItemAnswer;
+  next: number;
+  words: string;
+  readonly marks: (readonly [item: ItemAnswer, selected: boolean, x0: number, x1: number])[];
+}
+
+/** What `sight` shows of the stretches of a row's text, in time order. */
+function linesOf(d: DrawTracks, k: number, row: TrackRow, { answer: { lane: a }, view, drawn }: Sight, font: string): Line[] {
+  const says = saying(d, a, font);
+  if (says.size === 0) return [];
+  const lines: Line[] = [];
+  const shared = row.listed ? listed(a, row.spec.lead ?? 0).shared : null;
+  const [left, right] = [Math.max(d.plotLeft, d.xAt(view.start)), Math.min(d.plotRight, d.xAt(view.end))];
+  for (const [item, stretch] of stretchesOf(a)) {
+    const place = says.has(item.row) ? placeOf(row, item.row) : undefined;
+    if (!place || item.lane === null || item.end <= view.start || item.start >= view.end || drawn(item)) continue;
+    const x0 = Math.max(left, d.xAt(item.start));
+    const x1 = Math.min(right, Math.max(x0 + 1, d.xAt(item.end)));
+    const beside = shared?.get(item);
+    let line = lines.at(-1);
+    if (line?.stretch !== stretch) {
+      const [y0, y1] = share(row, place, item.lane - item.row, beside?.over.lanes ?? 1);
+      lines.push((line = { stretch, provisional: a.provisional, x0, x1, y0, y1, first: item, last: item, next: x1, words: "", marks: [] }));
+    }
+    [line.x1, line.last, line.next] = [x1, item, beside ? d.xAt(beside.next) : x1];
+    const selected = d.selected?.analysis === k && sameKey(d.selected.key, item.key);
+    if (selected || item.condition) line.marks.push([item, selected, x0, x1]);
+  }
+  for (const line of lines) {
+    const { text, ends } = line.stretch;
+    line.words = text.slice(ends.findIndex((end) => end >= line.first.end), ends.findLastIndex((end) => end <= line.last.end) + 1);
+  }
+  return lines;
+}
+
+const within = ({ first, last }: SaidAnswer, { key }: ItemAnswer): boolean => byKey(first, key) <= 0 && byKey(key, last) <= 0;
+
+/** The text of the rows that say it (`saying`), over what `sights` show: a box a stretch, open where its
+ * last item is, its words whole in it or beside it, else cut in it. Its top and foot are in the attention
+ * ink over an item with a condition, whose sides would cut through the words, and the selected item is
+ * outlined over it. A stretch that runs on from one answer's part of the view into another's is one. */
+function lines(d: DrawTracks, k: number, row: TrackRow, sights: readonly Sight[]): void {
+  const { ctx, palette: p } = d;
+  const font = d.font(d.labelPx);
+  const all = sights.flatMap((sight) => linesOf(d, k, row, sight, font)).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
+  const joined: Line[] = [];
+  for (const line of all) {
+    const before = joined.at(-1);
+    const runsOn = before?.y0 === line.y0 && before.provisional === line.provisional && (within(before.stretch, line.first) || within(line.stretch, before.last));
+    if (!runsOn) {
+      joined.push(line);
+      continue;
+    }
+    const [words, marks] = [before.words + line.words, [...before.marks, ...line.marks]];
+    joined[joined.length - 1] = { ...line, x0: before.x0, first: before.first, words, marks };
+  }
+  for (const pale of [true, false]) {
+    const shown = joined.filter((l) => l.provisional === pale);
+    if (shown.length === 0) continue;
+    ctx.save();
+    if (pale) ctx.globalAlpha *= PALE;
+    const boxes = new Boxes(d, pale);
+    const texts: Text[] = [];
+    for (const line of shown) {
+      const { x0, y0, x1, y1, last } = line;
+      const mark = endMark(d, last, pale);
+      let taken = 0;
+      if (mark === null) boxes.outline(p.ink2, 1, x0, y0, x1, y1);
+      else taken = openBox(d, p.ink2, 1, [x0, y0, x1, y1], mark, font, texts);
+      texts.push(...wordsOf(d, line, taken, font));
+    }
+    boxes.draw(ctx);
+    const over = new Bands(d.plotLeft, d.plotRight, d.dpr);
+    for (const { y0, y1, marks } of shown) {
+      for (const [item, selected, x0, x1] of marks) {
+        if (!selected) for (const y of [y0, y1 - 1]) over.fill(p.attention, x0, y, x1 - x0, 1);
+        else if (endMark(d, item, pale) === null) over.outline(p.ink, 2, x0, y0, x1 - x0, y1 - y0);
+        else openBox(d, p.ink, 2, [x0, y0, x1, y1], "", font, []);
+      }
+    }
+    over.draw(ctx);
+    write(ctx, texts);
+    ctx.restore();
+  }
+}
+
+/** The words of `line` as they are drawn, in its box less what is `taken` there, or beside it; none where
+ * neither has room. */
+function wordsOf(d: DrawTracks, { words, x0, x1, y0, y1, next }: Line, taken: number, font: string): Text[] {
+  if (y1 - y0 < TEXT_PX) return [];
+  const measure = (s: string) => d.measure(s, font);
+  const [room, y, wide] = [x1 - x0 - 2 * PAD - taken, (y0 + y1) / 2 + 4, measure(words)];
+  if (wide > room && wide <= Math.min(d.plotRight, next) - x1 - 2 * PAD) return [[font, d.palette.ink2, "left", words, x1 + PAD, y]];
+  const said = room < LEAST_TEXT ? null : elide(words, room, measure, 1);
+  return said ? [[font, d.palette.ink, "left", said, x0 + PAD, y]] : [];
 }
 
 /** `item`'s box, for the pointer. */
