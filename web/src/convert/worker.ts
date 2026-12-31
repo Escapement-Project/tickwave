@@ -6,7 +6,7 @@
 
 import init, { alongside, bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked, type MergedFile } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { moduleAt } from "../module.ts";
-import { speakAsThePage } from "../tr.ts";
+import { speakAsThePage, tr } from "../tr.ts";
 import { handJson } from "../wasm/hand.ts";
 import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type MergeInput, type MergeSettings, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
 
@@ -36,9 +36,9 @@ const reader = new FileReaderSync();
     try {
       bytes = reader.readAsArrayBuffer(f.slice(offset, offset + into.length));
     } catch (e) {
-      throw new Error(`${f.name} could not be read: it may have changed or moved since it was chosen (${e instanceof Error ? e.message : e})`);
+      throw new Error(tr("{file} could not be read: it may have changed or moved since it was chosen ({why})", { file: f.name, why: e instanceof Error ? e.message : String(e) }));
     }
-    if (bytes.byteLength !== into.length) throw new Error(`${f.name} ended early: it may have changed since it was chosen`);
+    if (bytes.byteLength !== into.length) throw new Error(tr("{file} ended early: it may have changed since it was chosen", { file: f.name }));
     into.set(new Uint8Array(bytes));
   },
   start(pass: Pass, channel: string, total: number): void {

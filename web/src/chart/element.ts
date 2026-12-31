@@ -569,7 +569,7 @@ export class TickwaveChart extends HTMLElement {
       const url = new URL(src, document.baseURI);
       const response = await fetch(url).catch((e: unknown) => {
         // In a view's words: the browser's own name no file.
-        throw new Error(`${src}: no answer from ${url.host || "the server"}`, { cause: e });
+        throw new Error(tr("{file}: no answer from {host}", { file: src, host: url.host || tr("the server") }), { cause: e });
       });
       if (!response.ok) throw new Error(`${src}: HTTP ${response.status}`);
       const json: unknown = await response.json();

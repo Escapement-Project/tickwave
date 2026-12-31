@@ -1,5 +1,7 @@
 // tickwave's own WASM modules, each fetched and compiled once.
 
+import { tr } from "./tr.ts";
+
 /** How often a part of tickwave is asked for before it is said not to load, and how long after one
  * try the next is, ms. */
 export const TRIES = 3;
@@ -10,7 +12,7 @@ class Refused extends Error {}
 
 async function compiled(url: URL, cache?: RequestCache): Promise<WebAssembly.Module> {
   const res = await fetch(url, { cache });
-  const why = `a part of tickwave didn't load: ${url.href}: HTTP ${res.status}`;
+  const why = `${tr("a part of tickwave didn't load")}: ${url.href}: HTTP ${res.status}`;
   if (!res.ok) throw res.status < 500 ? new Refused(why) : new Error(why);
   const typed = res.headers.get("content-type")?.split(";")[0].trim() === "application/wasm";
   return typed ? WebAssembly.compileStreaming(res) : WebAssembly.compile(await res.arrayBuffer());

@@ -48,9 +48,6 @@ export interface LabelHost {
   hoverNote(): { top: number; height: number; said: string; text: string | null } | null;
 }
 
-/** The tip over a column of counts. */
-export const ZOOM_TIP = "Click to zoom in";
-
 /** Puts the label's box at (x, y) in the plot by its transform alone, as the column's wash is
  * placed, so a label that follows the pointer lays nothing out as it moves. On whole device pixels,
  * where left and top would have put it: text translated by a fraction rasterises off the grid. */
@@ -95,7 +92,7 @@ export class PointerLabel {
     }
     const column = this.#host.hoverColumn();
     if (!r && column && p && l) {
-      this.#showItem([ZOOM_TIP], p, column);
+      this.#showItem([tr("Click to zoom in")], p, column);
       return;
     }
     const stop = this.#host.hoverStop() ?? this.#host.hoverPulse();

@@ -42,6 +42,7 @@ import {
 } from "../source.ts";
 import type { Analysis, Called, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
+import { tr } from "../tr.ts";
 import { HttpBytes, join, type Bytes } from "./bytes.ts";
 import type { FileTail } from "./client.ts";
 import { handJson } from "./hand.ts";
@@ -579,12 +580,12 @@ export class Opened implements Tenant {
       // start that doesn't read leaves the trailer's refusal to say what it can, unless it shows that
       // the file has changed.
       const head = tail.length >= size ? tail : await bytes.read(0, Math.min(MAGIC_LEN, size), signal).catch((r: unknown) => (isAbort(r) || (r as Error).name === "TickwaveChanged" ? Promise.reject(r) : null));
-      if (head && api.cutOff(head, tail)) throw named("TickwaveUnfinished", `${bytes.name}: the recording has no footer: it was cut off, or is still being written`);
+      if (head && api.cutOff(head, tail)) throw named("TickwaveUnfinished", `${bytes.name}: ${tr("the recording has no footer: it was cut off, or is still being written")}`);
       throw notRecording(e);
     }
     for (let from = size - tail.length, need = first; need < from; from = size - tail.length, need = footerStart(tail)) {
       const more = await bytes.read(need, from, signal);
-      if (more.length !== from - need) throw new Error(`${bytes.name}: the file changed while it was read`);
+      if (more.length !== from - need) throw new Error(`${bytes.name}: ${tr("the file changed while it was read")}`);
       tail = join(more, tail);
     }
     const footer = { tail, size, maxDecoded };
