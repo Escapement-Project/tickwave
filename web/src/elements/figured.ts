@@ -4,7 +4,7 @@
 
 import type { PairsAsk, TotalsRead, TotalsReading } from "../pairs.ts";
 import { formatValue } from "../readouts.ts";
-import { isAbort, type AnalogChannel, type Source } from "../source.ts";
+import { isAbort, type AnalogChannel, type RecordingInfo, type Source } from "../source.ts";
 import type { ListSource } from "./list.ts";
 import { figureColumn, NONE } from "./measure-rows.ts";
 import { SAMPLES_AT_MOST } from "./measured.ts";
@@ -12,6 +12,8 @@ import { SAMPLES_AT_MOST } from "./measured.ts";
 /** One of a channel's figures, over each row. */
 export interface Figured {
   readonly source: Source;
+  /** Another each time the view shapes it otherwise. */
+  readonly info: RecordingInfo;
   readonly index: number;
   readonly channel: AnalogChannel;
   /** The name the channel shows under. */

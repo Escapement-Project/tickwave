@@ -972,13 +972,13 @@ export class Opened implements Tenant {
   }
 
   /** Starts on what `ask` wants added up, and gives the number `totalsOn` goes on with it by. */
-  async totals({ channel, over, atMost }: TotalsAsk, edges = PIECE_EDGES): Promise<number> {
+  async totals({ channel, over, atMost, kept }: TotalsAsk, edges = PIECE_EDGES): Promise<number> {
     const [spans, pairing] = over instanceof Float64Array ? [over, null] : [new Float64Array(), this.#pairing(over, edges)];
     // A pair is where the page has it, and the channel's samples where the recording does.
     const by = over instanceof Float64Array ? 0 : (over.shape.find((s) => s.channel === channel)?.by ?? 0);
     const start = () => this.#ask((rec): TotalsHeld | undefined => {
       const pairs = pairing?.(rec);
-      return pairing && !pairs ? undefined : { rec, totals: rec.totals(channel, by, atMost, spans, pairs) };
+      return pairing && !pairs ? undefined : { rec, totals: rec.totals(channel, by, kept ? Float64Array.of(kept.from, kept.to) : new Float64Array(), atMost, spans, pairs) };
     });
     const held = await start();
     this.#totals.set(++this.#made, { held: Promise.resolve(held), again: start });

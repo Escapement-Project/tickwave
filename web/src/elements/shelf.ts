@@ -765,6 +765,12 @@ export class Shelf implements Under {
     this.pairsChanged();
   }
 
+  /** The view shapes its channels otherwise. */
+  reshaped(): void {
+    this.pairsChanged();
+    this.#list.reshaped();
+  }
+
   /** What the view does to its channels changed, or which are drawn, or their names: the pairs are
    * asked for again where that makes them others. */
   pairsChanged(): void {

@@ -14,7 +14,7 @@ import { cutChosen, el, optionOf } from "./dom.ts";
 import { readFigures, type Figured } from "./figured.ts";
 import { FINGER_PX } from "./finger.ts";
 import { widestValue } from "./measure-rows.ts";
-import { valueAt } from "./measured.ts";
+import { keeps, valueAt } from "./measured.ts";
 
 /** The recording beside whose list the traces stand, as the view shows it. */
 export interface Beside extends Recorded {
@@ -165,7 +165,7 @@ export class BesideRows {
     const was = this.#over;
     if (!of || !c || words.length === 0 || this.#figure === 0) this.#over = null;
     else {
-      const now: Figured = { source: of.source, index, channel: c, name: of.name(index).whole, word: words[this.#figure], orders: this.#figure === words.length - 1 ? orders : null };
+      const now: Figured = { source: of.source, info: of.info, index, channel: c, name: of.name(index).whole, word: words[this.#figure], orders: this.#figure === words.length - 1 ? orders : null };
       if (!was || (Object.keys(now) as (keyof Figured)[]).some((k) => was[k] !== now[k])) this.#over = now;
     }
     if (this.#over !== was) this.#forget();
@@ -216,10 +216,11 @@ export class BesideRows {
   }
 
   /** What the channel reads where the row's item starts: from its trace, where that holds every
-   * sample or edge, else read by itself. */
+   * sample or edge and nothing of the channel is cut, else read by itself. */
   #value(r: BesideRow): string | null {
     const had = this.#values.get(r.key);
     if (had !== undefined || this.#over) return had ?? null;
+    if (this.#of!.source.kept?.(this.#index)) return this.#ask(r);
     const reads = this.#traces.at(r.key, (t) => ({ exact: t.tile!.kind === "samples" || t.tile!.kind === "edges", reads: readAt(t, r.start) }));
     if (reads === null) return null;
     if (reads.reads?.length === 1 || reads.exact) {
@@ -227,11 +228,15 @@ export class BesideRows {
       this.#values.set(r.key, says);
       return says;
     }
+    return this.#ask(r);
+  }
+
+  #ask(r: BesideRow): string {
     const [of, index] = [this.#of!, this.#index];
     this.#values.set(r.key, "");
     void this.#read(of, index, r.start).then(
       (says) => {
-        if (this.#of?.source !== of.source || this.#index !== index || this.#over || !this.#values.has(r.key)) return;
+        if (this.#of?.info !== of.info || this.#index !== index || this.#over || !this.#values.has(r.key)) return;
         this.#values.set(r.key, says);
         this.#changed();
       },
@@ -264,6 +269,7 @@ export class BesideRows {
   async #read(of: Beside, index: number, tick: number): Promise<string> {
     const c = of.info.channels[index];
     if (c.kind === "analog") return this.#says(c, await valueAt(of, index, tick));
+    if (!(await keeps(of, index, tick))) return NONE;
     const tile = { kind: "edges", start: tick, end: tick + 1, data: await of.source.edges(index, tick, tick + 1) } as const;
     return readAt({ channel: c, tile, layers: () => [{ tile, start: tick, end: tick + 1 }] }, tick)?.[0] ?? NONE;
   }

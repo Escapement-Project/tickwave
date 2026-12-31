@@ -638,6 +638,11 @@ export class List {
     this.render();
   }
 
+  /** The view shapes the recording otherwise: what stands beside the rows is read again. */
+  reshaped(): void {
+    if (this.#source) this.#later();
+  }
+
   /** What the rows say changed with the decode: all are read again, wherever they stand. */
   changed(): void {
     this.#afresh = this.#seq + 1;
