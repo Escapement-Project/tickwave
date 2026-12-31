@@ -8,8 +8,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { tickwaveCommand } from "../test/cli.ts";
 import { addFrom, addingRow } from "./menus.ts";
 import { measure, openMeasure } from "./measures.ts";
+import { form as noteForm, noteButton, press } from "./note.ts";
 import { rowNames } from "./rows.ts";
-import { find, rows } from "./shelf.ts";
+import { find, list, openList, rows } from "./shelf.ts";
 
 const PATHS = ["testbench.board.i2c.scl", "testbench.board.i2c.sda", "testbench.board.spi.scl"];
 const SHORT = ["i2c.scl", "i2c.sda", "spi.scl"];
@@ -27,10 +28,10 @@ function dump(paths: readonly string[]): string {
 
 const settled = (view: Locator) => view.evaluate((v) => (v as HTMLElement & { settled(): Promise<void> }).settled());
 
-/** A view of the recording converted from a dump of `PATHS`. */
-async function recorded(page: Page, info: TestInfo): Promise<Locator> {
+/** A view of the recording converted from a dump of `paths`. */
+async function recorded(page: Page, info: TestInfo, paths = PATHS): Promise<Locator> {
   const [vcd, file] = ["vcd", "tickwave"].map((ext) => info.outputPath(`bench.${ext}`));
-  writeFileSync(vcd, dump(PATHS));
+  writeFileSync(vcd, dump(paths));
   execFileSync(...tickwaveCommand("convert", "vcd", vcd, "-o", file), { stdio: "ignore" });
   // The words the frames draw, the names among them.
   await page.addInitScript(() => {
@@ -113,6 +114,42 @@ test("a decoder's wires are chosen by their short names, each standing for its p
   await form.getByRole("button", { name: "Put it on", exact: true }).click();
   await expect(form).toBeHidden();
   await expect.poll(() => rowNames(view)).toEqual([PATHS[0], `Clock, ${PATHS[1]}`, PATHS[2]]);
+});
+
+test("a list's chosen wire is cut at its start, and the others keep their names", async ({ page }, info) => {
+  const short = ["clk", ...["scl_io", "sda_io"].map((n) => `i2c_master_core_of_the_second_bus.${n}`)];
+  const view = await recorded(page, info, short.map((n) => `testbench.board.${n}`));
+  const reads = (s: Locator) => s.evaluate((s) => [...(s as HTMLSelectElement).options].map((o) => o.text));
+  const form = await addFrom(view, "i2c", /^I2C$/);
+  const fields = form.locator(".wires select");
+  for (const k of [0, 1]) await fields.nth(k).selectOption(`testbench.board.${short[k + 1]}`);
+  await expect.poll(() => reads(fields.nth(0))).toEqual(["none", "clk (20 edges)", expect.stringMatching(/^….*\.scl_io$/), `${short[2]} (20 edges)`]);
+  await expect.poll(() => reads(fields.nth(1))).toEqual(["none", "clk (20 edges)", `${short[1]} (20 edges)`, expect.stringMatching(/^….*\.sda_io$/)]);
+  await expect(fields.nth(0)).toHaveAttribute("title", `testbench.board.${short[1]} (20 edges)`);
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+
+  await openList(view, "pairs");
+  const from = list(view).locator(".pairing select").first();
+  await from.selectOption({ label: short[1] });
+  await expect.poll(() => reads(from)).toEqual(["clk", expect.stringMatching(/^….*\.scl_io$/), short[2]]);
+  await expect(from).toHaveAttribute("title", `testbench.board.${short[1]}`);
+  await from.selectOption({ label: "clk" });
+  await expect.poll(() => reads(from)).toEqual(short);
+});
+
+test("on a phone a note's wire keeps within its form, however long its name", async ({ page }) => {
+  const names = ["scl_io", "sda_io"].map((n) => `testbench.i2c_master_core_of_the_second_bus_with_its_synchronizer.${n}`);
+  const view = await opened(page, { name: "bench.vcd", paths: [...names, "testbench.clk"] });
+  await settled(view);
+  await view.evaluate((v) => void ((v as unknown as { selection: unknown }).selection = { start: 0, end: 21_000 }));
+  await noteButton(view).click();
+  await press(view, "more").click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const wire = noteForm(view).getByLabel("Of which wire");
+  await expect(wire.locator("option:checked")).toHaveText(/^….*\.scl_io$/);
+  const [field, form] = await Promise.all([wire, noteForm(view)].map((e) => e.boundingBox()));
+  expect(field!.x + field!.width).toBeLessThanOrEqual(form!.x + form!.width);
 });
 
 test("the measures name a wire short, and say its path", async ({ page }, info) => {

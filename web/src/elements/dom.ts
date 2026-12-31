@@ -3,7 +3,7 @@
 // one into view, and the element with the focus.
 
 import type { Name } from "../render/names.ts";
-import { isPath } from "../render/fit.ts";
+import { elideName, isPath } from "../render/fit.ts";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | null, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -31,6 +31,62 @@ export function optionOf({ shown, whole }: Name, value: string): HTMLOptionEleme
 /** Has the list of channels `s` say the whole name of the one chosen over it, or else what it is for, `says`. */
 export function titleChosen(s: HTMLSelectElement, says: string): void {
   s.title = s.selectedOptions[0]?.title || says;
+}
+
+let arrowWidth: number | null = null;
+
+/** What the browser's own arrow takes of a list, as one without words is wide. */
+function arrow(): number {
+  if (arrowWidth !== null) return arrowWidth;
+  const bare = el("select", null);
+  bare.append(new Option(""));
+  bare.style.cssText = "position: fixed; visibility: hidden; width: auto; min-width: 0; padding: 0; border: 0";
+  document.body.append(bare);
+  arrowWidth = bare.offsetWidth;
+  bare.remove();
+  return arrowWidth;
+}
+
+/** The choice that each list shows as chosen, and all its words. */
+const chosen = new WeakMap<HTMLSelectElement, readonly [HTMLOptionElement | undefined, string]>();
+let sized: ResizeObserver | null = null;
+
+/** Has the list of channels `s` show the one chosen as the names' column does: cut where it's longer
+ * than its field, a path at its start. The others keep their names. */
+export function cutChosen(s: HTMLSelectElement): void {
+  if (chosen.has(s) && chosen.get(s)![0] === s.selectedOptions[0]) return;
+  fitChosen(s);
+  sized ??= new ResizeObserver((all) => {
+    for (const s of all.map((a) => a.target as HTMLSelectElement)) {
+      fitChosen(s);
+      if (s.isConnected) continue;
+      sized!.unobserve(s);
+      chosen.delete(s);
+    }
+  });
+  // Again where it was already: a list that isn't laid out yet is fitted once it is.
+  sized.observe(s);
+}
+
+function fitChosen(s: HTMLSelectElement): void {
+  const [last, all] = chosen.get(s) ?? [];
+  // Whole for as long as it is measured, as its field may be as wide as its words.
+  if (last) last.text = all!;
+  const own = s.selectedOptions[0] as HTMLOptionElement | undefined;
+  const words = own?.text ?? "";
+  chosen.set(s, [own, words]);
+  const { font, paddingLeft, paddingRight } = getComputedStyle(s);
+  const room = s.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - arrow();
+  const pen = document.createElement("canvas").getContext("2d")!;
+  pen.font = font;
+  const wide = (t: string) => pen.measureText(t).width;
+  // A field as wide as its words says its width in whole pixels.
+  const cut = wide(words) < room + 1 ? words : elideName(words, room, wide, 1);
+  if (!own || cut === null || cut === words) return;
+  own.text = cut;
+  own.title ||= words;
+  own.ariaLabel ||= words;
+  s.title = own.title;
 }
 
 /** Has `on`, whose style cuts what is wider than it, say a channel's name: a path through a simulator's

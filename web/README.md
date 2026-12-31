@@ -1292,7 +1292,8 @@ rows, and the chevron opens the rest.
 
 The names column is 232 px wide where the view has 860 px or more, and 176 px down to 640. Under
 that, each name stands on a line of its own over its row. A name that doesn't fit is cut, and shows
-whole on hover. The path of a simulator's wire, as `top.i2c.scl`, is cut at its start.
+whole on hover. The path of a simulator's wire, as `top.i2c.scl`, is cut at its start. The same goes
+for the channel chosen in a form.
 
 A dump from a simulator names each channel by its path, and a view leaves out the scopes that all of
 the recording's channels share: `testbench.board.i2c.scl` shows as `i2c.scl`, or as `scl` where every

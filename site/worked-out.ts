@@ -4,7 +4,7 @@
 
 import type { Derive, FromWorker, Settings, ToWorker } from "../web/src/convert/protocol.ts";
 import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
-import { optionOf, titleChosen } from "../web/src/elements/dom.ts";
+import { cutChosen, optionOf, titleChosen } from "../web/src/elements/dom.ts";
 import { Sheet } from "../web/src/elements/sheet.ts";
 import { Names } from "../web/src/render/names.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
@@ -157,6 +157,7 @@ export class WorkedOut {
       const at = free.find((c) => c.key === had) ?? likely ?? free[0] ?? want.of[0];
       if (at) select.value = at.key;
       titleChosen(select, "");
+      cutChosen(select);
       taken.push(select.value);
       const none = want.word === "Current" && want.of.length === 0;
       select.hidden = canvas.hidden = none;

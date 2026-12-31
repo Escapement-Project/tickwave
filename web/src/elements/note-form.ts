@@ -7,7 +7,7 @@ import { idFrom } from "../note-id.ts";
 import { swatch, type Look, type Role } from "../roles.ts";
 import { Ask, ASK_CSS } from "./ask.ts";
 import type { Name } from "../render/names.ts";
-import { el, optionOf } from "./dom.ts";
+import { cutChosen, el, optionOf } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { NoteFigures, NOTE_FIGURES_CSS } from "./note-figures.ts";
 import { NoteRole, NOTE_ROLE_CSS } from "./note-role.ts";
@@ -78,7 +78,7 @@ export const NOTE_FORM_CSS = `
 .card .of-form ::placeholder { color: var(--ink-2, GrayText); opacity: 1; }
 .card .of-form .label { height: 38px; font-size: 16px; font-weight: 500; }
 .card .of-form textarea { height: 58px; font-size: 14px; line-height: 19px; resize: vertical; }
-.card .of-form .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.card .of-form .chips { display: flex; flex-wrap: wrap; min-width: 0; gap: 5px; align-items: center; }
 .card .of-form .chip { position: relative; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: 0; height: 24px; margin: 0; padding: 0 9px; border: 1px solid var(--hair, GrayText); border-radius: 20px; background: none; font-size: 12.5px; line-height: 18px; font-weight: 500; cursor: pointer; }
 .card .of-form .chip:hover { background: var(--wash, transparent); }
 .card .of-form .chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
@@ -553,6 +553,7 @@ export class NoteForm {
   #figuresChanged(): void {
     const first = this.#host.channels().find((c) => c.digital && this.#on.get(c.name)!.checked);
     if (!this.#wireChosen && first) this.#wire.value = first.name;
+    cutChosen(this.#wire);
     this.#sayFigures();
     if (this.#rest.hidden || this.#figures.hidden) return;
     if (this.#reading) this.#readAgain = true;

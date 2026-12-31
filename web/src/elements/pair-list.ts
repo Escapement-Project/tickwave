@@ -13,7 +13,7 @@ import { Spread } from "../spread.ts";
 import { parseTime, typedTime, type TimeSpec } from "../time.ts";
 import type { Loaded } from "./base.ts";
 import type { CellShown } from "./cells.ts";
-import { el, named, optionOf, titleChosen } from "./dom.ts";
+import { cutChosen, el, named, optionOf, titleChosen } from "./dom.ts";
 import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { Lists, type ListsHost } from "./lists.ts";
 import type { NoteSpan } from "./note-moment.ts";
@@ -316,6 +316,7 @@ export class PairsList extends Lists {
       }
       [wire.value, kind.value] = [String(e.channel), e.kind];
       titleChosen(wire, "");
+      cutChosen(wire);
     });
     return other;
   }

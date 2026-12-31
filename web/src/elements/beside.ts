@@ -8,7 +8,7 @@ import { formatMarks, formatValue } from "../readouts.ts";
 import type { Name } from "../render/names.ts";
 import { SmallTraces, type Recorded, type SmallRow } from "../render/small.ts";
 import type { AnalogChannel } from "../source.ts";
-import { el, optionOf } from "./dom.ts";
+import { cutChosen, el, optionOf } from "./dom.ts";
 import { valueAt } from "./measured.ts";
 
 /** The recording beside whose list the traces stand, as the view shows it. */
@@ -94,6 +94,7 @@ export class BesideRows {
       this.#select.replaceChildren(...(both ? [new Option("both wires", String(ALL))] : []), ...each);
     }
     this.#select.value = String(index);
+    cutChosen(this.#select);
     return on;
   }
 

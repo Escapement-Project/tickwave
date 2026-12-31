@@ -536,7 +536,7 @@ test("the sentence keeps to one line in the list's head beside a card, however l
   const { view } = await open(page, info);
   await view.evaluate((v) => void ((v as unknown as { names: Record<string, string> }).names = { REQ: "sensor-board/top.REQUEST", ACK: "second-board/top.HANDLER" }));
   await openList(view, "pairs");
-  await ask(view, 0, { wire: "sensor-board/top.REQUEST" });
+  await expect(inHead(view, "wire 0")).toHaveAttribute("title", "sensor-board/top.REQUEST");
   await ask(view, 1, { wire: "second-board/top.HANDLER" });
   await expect.poll(() => says(view)).toBe("all 38");
   /** Each part's middle, from the middle of the list's head, and how far the last goes past the head's buttons. */

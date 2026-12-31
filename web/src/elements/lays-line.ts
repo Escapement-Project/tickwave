@@ -3,7 +3,7 @@
 
 import type { PersistenceAnchor } from "../annotations.ts";
 import type { Name } from "../render/names.ts";
-import { el, named, optionOf, titleChosen } from "./dom.ts";
+import { cutChosen, el, named, optionOf, titleChosen } from "./dom.ts";
 import { icon } from "./icons.ts";
 import type { Lays } from "./lays.ts";
 import { anchorKey } from "./laying.ts";
@@ -115,6 +115,7 @@ export class LaysLine {
     const is = anchorKey(wire ? { ...at, edge: "rise" } : at);
     this.#what.value = String(this.#choices.findIndex((c) => anchorKey(c) === is));
     titleChosen(this.#what, this.#what.ariaLabel!);
+    cutChosen(this.#what);
     this.#which.value = shown;
   }
 }

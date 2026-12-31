@@ -8,7 +8,7 @@ import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, DecoderInfo, LinesInfo, Progress, SettingInfo } from "../decode/protocol.ts";
 import type { Names } from "../render/names.ts";
 import { moduleOf, type Addable } from "./add-list.ts";
-import { el, optionOf } from "./dom.ts";
+import { cutChosen, el, optionOf } from "./dom.ts";
 import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
@@ -414,7 +414,8 @@ export class DecoderForm {
       // The count of the one chosen would be cut off: it is the field's title.
       if (typeof chosen === "string" && select.selectedIndex > 0) {
         const own = select.options[select.selectedIndex];
-        [select.title, own.text] = [own.title || own.text, this.#host.names.of(chosen).shown];
+        [select.title, own.text] = [(own.title ||= own.text), this.#host.names.of(chosen).shown];
+        cutChosen(select);
       }
       select.addEventListener("change", () => put(p.name, select.value || null, select.dataset.key!));
       const at = `${t} ${p.name}`;
