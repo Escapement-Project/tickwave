@@ -12,6 +12,7 @@ use escapement_tickwave_egui::view::readouts::{
 };
 use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_import::convert::Pass;
+use escapement_tickwave_present::free_name;
 pub use escapement_tickwave_present::taking::{exact_time, time_of};
 
 use crate::files::Kind;
@@ -319,17 +320,11 @@ pub fn remove_label(name: &str) -> String {
     format!("Remove {name}")
 }
 
-/// A recording's name in a merge: `name`, or `name (2)`, `name (3)` and on, the first that none of
-/// the recordings already in it, named `names`, has.
+/// What a merge calls a recording, and a conversion a channel: `name`, or `name (2)`, `name (3)` and
+/// on, the first that none of those already in it, named `names`, has.
 pub fn input_name<S: AsRef<str>>(name: &str, names: &[S]) -> String {
     let taken = |n: &str| names.iter().any(|t| t.as_ref() == n);
-    let mut unique = name.to_owned();
-    let mut n = 2;
-    while taken(&unique) {
-        unique = format!("{name} ({n})");
-        n += 1;
-    }
-    unique
+    free_name(name, |n| format!("{name} ({n})"), taken)
 }
 
 /// The merged recording's name, without .tickwave: the recordings' stems, joined by +.

@@ -7,6 +7,7 @@ use escapement_tickwave_egui::Expected;
 use escapement_tickwave_egui::view::format::annotations::Persistence;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
 use escapement_tickwave_format::annotations::{Analysis, Input};
+use escapement_tickwave_present::free_name;
 
 /// The decoders that the reader changed on a merge, by the names Save gives its channels.
 pub struct Redone {
@@ -55,9 +56,9 @@ impl Decoders {
         taken.extend(mine.iter().map(|m| m.id.as_str()));
         for own in mine {
             if !of.names.contains_key(&own.id) && now.iter().any(|n| n.id == own.id) {
-                let mut others = (2..).map(|n| format!("{}-{n}", own.id));
-                let id = others.find(|id| !taken.contains(&id.as_str()));
-                of.names.insert(own.id.clone(), id.unwrap_or_default());
+                let numbered = |n| format!("{}-{n}", own.id);
+                let id = free_name(&own.id, numbered, |id| taken.contains(&id));
+                of.names.insert(own.id.clone(), id);
             }
         }
         of.tables = mine.iter().map(|m| of.called(m)).collect();

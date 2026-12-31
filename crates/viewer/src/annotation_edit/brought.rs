@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use escapement_tickwave_format::edit::{self, Fields, Op};
+use escapement_tickwave_present::free_name;
 
 use super::{Document, List, message, preview, unwritten, with_decoders};
 use crate::sidecar::Agents;
@@ -17,12 +18,8 @@ fn with_notes(text: &str, notes: &[Fields]) -> Result<String, edit::Error> {
     let mut text = text.to_owned();
     for (index, note) in (after..).zip(notes) {
         let mut fields = note.clone();
-        if let Some(id) = &note.id
-            && taken.contains(id)
-        {
-            let mut free = (2..).map(|k| format!("{id}-{k}"));
-            fields.id = free.find(|id| !taken.contains(id));
-        }
+        let free = |id: &String| free_name(id, |n| format!("{id}-{n}"), |id| taken.contains(id));
+        fields.id = note.id.as_ref().map(free);
         taken.extend(fields.id.clone());
         text = edit::edit(&text, &Op::Insert { index, fields })?;
     }
