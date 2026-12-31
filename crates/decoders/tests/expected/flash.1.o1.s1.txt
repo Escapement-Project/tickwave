@@ -1,0 +1,46 @@
+# The expected output of decoder flash on the committed fixtures, written by
+# TICKWAVE_EXPECTED=write cargo test -p escapement-tickwave-decoders --features recipe --test expected
+decoder flash major 1 output 1 state 1
+
+case flash analysis flash
+fixture testdata/decoders/flash.tickwave blake3:ef6b204070328181492f4ca20b500f8e348367b495551b9277a6c99ec9226ba9
+items 73 sha256 b628586f3949d6a5342e63e40f2748cd2928df3abea408049ae280e4af9603e9
+kind address 11
+kind busy 3
+kind command 28
+kind data 14
+kind dummy 3
+kind not-enabled 1
+kind status 10
+kind while-busy 1
+kind wrapped 1
+kind wrong-end 1
+hashes
+390b0675 12dbf8d9 df59b559 0a333da6 ec453ef0 e445984e 42cb7dfa 69cbf5e9
+6459317d 3a962d06 1b91996e cc3ced28 4c5f8242 c41a057f d2f206e1 054feea9
+1e3127ae cba9f9f2 6d65eabd 9c1fc3e2 24e1bcaa f53a30dc ee3ca4da ea126dff
+ed1f2873 f13b9925 17493340 076b8eb9 2341c056 9dfed718 62e6c903 f13f87c0
+e5f0104d 671bd260 2b68365c 72d45b1e db442b1d 273388e4 d3706945 271f0919
+52f146c6 f727abe1 993e4148 ad55c331 b4bac58b 7b094799 17b46ffa 327addeb
+c80df4f3 926d0b9a 348cb6b0 ffc6ff01 349f30d3 16ab474e 1600637a 50a412de
+1432e947 c0620dd6 b77a00e9 ddb5df40 2956e873 14a37476 8c4cf124 5cc4934c
+365fe1fd 81545a6b fccc2a09 a57a0cb7 24ca0190 8f896fb4 051c41c6 5f246a2c
+519a183f
+checkpoints 17
+199451 124 1c245739
+212251 236 9314b82c
+225051 125 ff9cf4b9
+262151 61 a8d98cc6
+286451 126 1d1db0bc
+299401 138 d14a5219
+312201 250 f8cc84cc
+325001 138 34218c3a
+337801 250 cf385e58
+350601 139 a3fbd43d
+363401 251 29598a5c
+376201 139 cf367954
+389001 251 3dfe50b4
+401801 140 02e8d397
+415301 52 758d4fc1
+433201 75 3f7f52f3
+485651 99 5658519e

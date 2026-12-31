@@ -4,6 +4,7 @@
 use super::common::cjtag_wire::{Gen, ZBS, command, dr_scan, enter_command_level};
 use super::common::i2c_wire::{Bus, SCL, SDA};
 use super::common::jtag_wire::{self, IDCODE, Session, bits};
+use super::common::spi_wire;
 use super::common::{Line, Wires};
 use escapement_tickwave_decode::Tick;
 
@@ -201,6 +202,45 @@ pub fn clock(r: &mut fastrand::Rng) -> Wires {
         end: t,
         reversed: false,
     }
+}
+
+/// What a driver does with a serial flash: writes enabled or not, polled or not, some of them cut
+/// inside a byte, reads on one line and on four, and commands that aren't its.
+pub fn flash(r: &mut fastrand::Rng) -> Wires {
+    let mut b = spi_wire::Bus::new(0, 300, r.i64(4..60));
+    for _ in 0..r.usize(2..14) {
+        let code = [
+            0x06, 0x06, 0x05, 0x05, 0x02, 0x20, 0x21, 0xD8, 0xC7, 0x01, 0x03, 0x0B, 0x9F, 0xAB,
+            0xB7, 0xE9, 0x35, 0x38, 0x99, 0xEB, 0x6B, 0x32, 0x5F,
+        ][r.usize(..23)];
+        let wide = matches!(code, 0xEB | 0x6B | 0x32);
+        b.select();
+        b.byte(code, 0xFF);
+        let head = match code {
+            0x02 | 0x03 | 0x0B | 0x6B | 0x32 | 0x20 | 0x21 | 0xD8 => 3 + r.usize(..2),
+            _ => 0,
+        };
+        (0..head).for_each(|_| b.byte(r.u8(..), 0xFF));
+        let more = match code {
+            0x06 | 0xC7 | 0xB7 | 0xE9 | 0x99 | 0x20 | 0x21 | 0xD8 => 0,
+            0x05 => r.usize(1..4),
+            _ => [0, 1, 3, 12, 40][r.usize(..5)],
+        };
+        for _ in 0..more {
+            let back = if code == 0x05 { r.u8(..4) } else { r.u8(..) };
+            if wide {
+                b.wide(4, back, true);
+            } else {
+                b.byte(r.u8(..), back);
+            }
+        }
+        if r.u8(..) < 30 {
+            b.part(8, 0..r.u32(1..8), 0x35, 0x6A);
+        }
+        b.release();
+        b.wait(b.half * [2, 40, 3_000][r.usize(..3)]);
+    }
+    b.wires(500)
 }
 
 /// SMBus messages of every kind to a few devices, with and without a PEC, some refused, stretched,

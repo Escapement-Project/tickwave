@@ -39,7 +39,7 @@ for a trackpad, a phone and the keyboard.
 ## Read the bus
 
 Press + Row, under the last row's name, and type the name of your bus. tickwave knows [SWD, JTAG,
-cJTAG, UART, I2C, SMBus, SPI and CAN](decoders.md). The example is SWD, so type `swd`:
+cJTAG, UART, I2C, SMBus, SPI, serial flash and CAN](decoders.md). The example is SWD, so type `swd`:
 
 !["Add a row" with "swd" typed. It offers SWD, which reads SWCLK and SWDIO, and "SWD, ADIv5, MEM-AP", a stack, and under a line a decoder from a module](img/getting-started/add-day.webp)
 

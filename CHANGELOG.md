@@ -12,6 +12,12 @@
 
 - N and P pass over an error you've just said to expect.
 
+### Decoders
+
+- **Serial flash,** on top of SPI, names each command and gives its address and its data. It measures how
+  long the flash is busy, and marks the commands that it ignored. No recording of a real flash has been read
+  with it yet.
+
 ### The command line
 
 - **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down

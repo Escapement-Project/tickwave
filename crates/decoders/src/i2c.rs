@@ -241,21 +241,40 @@ pub(crate) const SHOWN_AT_MOST: usize = 8;
 
 /// The `first` of `of` bytes as a label writes them: "0x20 0x03", and that there are more.
 pub(crate) fn shown(first: impl IntoIterator<Item = u8>, of: u64) -> String {
-    // Every transfer has this made: a byte written by `format!` costs as much as decoding one.
-    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(5 * SHOWN_AT_MOST + 4);
     let mut n = 0;
     for b in first.into_iter().take(SHOWN_AT_MOST) {
         out.push_str(if n > 0 { " 0x" } else { "0x" });
-        for digit in [b >> 4, b & 0xF] {
-            out.push(DIGITS[usize::from(digit)].into());
-        }
+        out.extend(digits(b));
         n += 1;
     }
     if of > n {
         out.push_str(" …");
     }
     out
+}
+
+/// A byte's two hex digits. Every transfer has some written: by `format!` a byte costs as much as
+/// decoding one.
+fn digits(b: u8) -> [char; 2] {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    [b >> 4, b & 0xF].map(|d| DIGITS[usize::from(d)].into())
+}
+
+/// A block's bytes as a reader wants them: as text where they're all printable ASCII, and otherwise
+/// in hex, in the order they're sent.
+pub(crate) fn as_read(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(text) if bytes.iter().all(|b| (b' '..=b'~').contains(b)) => format!("\"{text}\""),
+        _ => {
+            let mut out = String::with_capacity(3 * bytes.len());
+            for (i, &b) in bytes.iter().enumerate() {
+                out.extend((i > 0).then_some(' '));
+                out.extend(digits(b));
+            }
+            out
+        }
+    }
 }
 
 /// What table 4 reserves `address` for, as `RESERVED` names it. It lists the device ID's read alone,
