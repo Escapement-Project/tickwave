@@ -2475,16 +2475,24 @@ export class Plot {
       ctx.rect(0, l.laneTop, revealX, l.laneHeight);
       ctx.clip();
     }
+    const strong = this.draft?.note.id ?? this.focus;
+    // The bracket drawn last in each lane: zoomed out, very many lie on its pixels.
+    const last: { a: number; b: number | null; look: string }[] = [];
     for (const n of this.notes) {
       if (n.left > revealX) continue;
       const y = l.laneTop + 2 + n.lane * LANE_ROW;
-      const emphasised = n.id === (this.draft?.note.id ?? this.focus);
+      const emphasised = n.id === strong;
       if (n.id === this.hoverNote) {
         ctx.fillStyle = p.wash;
         ctx.fillRect(n.left - 3, y, n.right - n.left + 6, LANE_ROW);
       }
       // An alias of a decoded item: pending, pale and dashed; missing, dashed in the attention ink.
       const look = this.#aliasNotes.get(n.id)?.look ?? "current";
+      const a = Math.round(n.x0) + 0.5;
+      const b = n.point ? null : Math.max(a, Math.round(n.x1) - 0.5);
+      const under = last[n.lane];
+      if (under?.a === a && under.b === b && under.look === look && !emphasised && n.label === null) continue;
+      last[n.lane] = { a, b, look };
       const ink = look === "missing" ? p.attention : emphasised ? p.ink : p.ink2;
       // Pending, as a provisional window's items; pending or missing, dashed as egui's markers.
       ctx.globalAlpha = look === "pending" ? PALE : 1;
@@ -2493,12 +2501,10 @@ export class Plot {
       ctx.lineWidth = 1;
       ctx.beginPath();
       const by = Math.round(y + LANE_ROW - 4) + 0.5;
-      if (n.point) {
-        ctx.moveTo(Math.round(n.x0) + 0.5, y + 3);
-        ctx.lineTo(Math.round(n.x0) + 0.5, y + LANE_ROW);
+      if (b === null) {
+        ctx.moveTo(a, y + 3);
+        ctx.lineTo(a, y + LANE_ROW);
       } else {
-        const a = Math.round(n.x0) + 0.5;
-        const b = Math.max(a, Math.round(n.x1) - 0.5);
         ctx.moveTo(a, by + 3);
         ctx.lineTo(a, by);
         ctx.lineTo(b, by);
