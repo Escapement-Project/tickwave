@@ -49,8 +49,9 @@ async function recordFrames(page: Page): Promise<void> {
 
 const frames = (page: Page) => page.evaluate(() => (window as unknown as { frames: Frame[] }).frames);
 
-// The undefined view keeps the room of what a page asks for: the defaults, a style of its own, and
-// with download links the recording's link, and with `annotations` the sidecar's, beside the button.
+// The undefined view keeps the room of what a published recording's has: Open in tickwave beside the
+// button, by the defaults and by a style of the page's own, and with download links the recording's
+// link, and with `annotations` the sidecar's.
 // At 390 px the title wraps; at 1280 it is one line, which a button taller than its room would grow.
 const LINKS = { download: "", annotations: "fixtures/identify-swd.annotations.toml" };
 const PAGES: [string, number, string, Record<string, string>][] = [
@@ -67,9 +68,14 @@ for (const [what, width, style, attributes] of PAGES) {
       if (m.type() === "warning") warnings.push(m.text());
     });
     await page.setViewportSize({ width, height: 800 });
+    await page.route("https://example.org/**", async (route) => {
+      const { pathname, search } = new URL(route.request().url());
+      const response = await route.fetch({ url: `${new URL(page.url()).origin}${pathname}${search}` });
+      await route.fulfill({ response, headers: { ...response.headers(), "access-control-allow-origin": "*", "access-control-expose-headers": "*" } });
+    });
     await recordFrames(page);
     const tag = `slots-${style}-${width}-${Object.keys(attributes).length}-${info.project.name}-${info.repeatEachIndex}-${Date.now()}`;
-    const q = new URLSearchParams({ src: SRC, title: TITLE, facts: FACTS, style, tag, after: "0", stall: "1000", ...attributes });
+    const q = new URLSearchParams({ site: "https://example.org", src: SRC, title: TITLE, facts: FACTS, style, tag, after: "0", stall: "1000", ...attributes });
     await page.goto(`${PAGE}?${q}`);
     await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(20);
     await page.evaluate(() => (window as unknown as { define: () => Promise<unknown> }).define());
@@ -92,6 +98,7 @@ for (const [what, width, style, attributes] of PAGES) {
     expect(lines > 1).toBe(width === 390);
     expect(await page.evaluate(() => (document.getElementById("v") as HTMLElement & { summary: unknown }).summary)).toEqual({ title: TITLE, facts: OWN_FACTS, matches: true });
     // The links are there once it is defined, and the button where it was.
+    await expect(page.locator("#v").getByRole("link", { name: / in tickwave$/ })).toBeVisible();
     if ("download" in attributes) await expect(page.locator("#v").locator(".download:not([hidden])")).toBeVisible();
     expect(warnings).toEqual([]);
   });

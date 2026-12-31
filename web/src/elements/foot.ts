@@ -1,6 +1,7 @@
 // The line at a view's foot: what its recording holds, each kind with its mark, how many there are
 // and its name. Pressed, one opens its list in the shelf over the foot, and pressed again shuts it.
 
+import type { Name } from "../render/names.ts";
 import { el, sayName } from "./dom.ts";
 import { FADE, fade } from "./fades.ts";
 import { icon, type IconName } from "./icons.ts";
@@ -15,7 +16,7 @@ export interface Entry {
   /** What a single one is called, where that is another word. */
   readonly one?: string | null;
   /** The first wire of a decoder, where another has its name. */
-  readonly wire?: string | null;
+  readonly wire?: Name | null;
   /** How many there are, and the widest that may come to say. */
   readonly count: { readonly says: string; readonly widest: string; readonly grows: boolean } | null;
   /** Whether there are any errors in it, which its mark and its count then say in their colour. */
@@ -156,7 +157,7 @@ export class Foot {
     if (b.style.getPropertyValue("--done") !== done) b.style.setProperty("--done", done);
     if (e.count?.grows) this.#grew.add(e.key);
     const room = e.count && (e.key === "notes" || this.#grew.has(e.key)) ? e.count.widest : null;
-    const says = [e.icon, e.name, e.wire, e.count?.says, e.stopped, e.more, room].join("\n");
+    const says = [e.icon, e.name, e.wire?.shown, e.wire?.whole, e.count?.says, e.stopped, e.more, room].join("\n");
     if (b.dataset.says === says) return;
     b.dataset.says = says;
     const name = e.count?.says === "1" ? (e.one ?? e.name) : e.name;
@@ -168,7 +169,7 @@ export class Foot {
       if (e.short) named.append(el("span", "full", name), el("span", "short", e.short));
       if (e.wire) {
         const wire = el("span", "wire");
-        sayName(wire, e.wire);
+        sayName(wire, e.wire.shown);
         named.append(wire);
       }
       const all: Element[] = [counted ?? mark, named];
@@ -188,7 +189,7 @@ export class Foot {
       held.append(...parts(room, e.name));
       b.after(held);
     }
-    const named = `${e.count ? `${e.count.says} ` : ""}${name}${e.wire ? ` ${e.wire}` : ""}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
+    const named = `${e.count ? `${e.count.says} ` : ""}${name}${e.wire ? ` ${e.wire.whole}` : ""}${e.stopped ? `: ${e.stopped}` : ""}${e.more ? `, ${e.more}` : ""}`;
     b.setAttribute("aria-label", named);
     b.title = e.key === "find" ? "Find in the recording (/)" : named;
   }

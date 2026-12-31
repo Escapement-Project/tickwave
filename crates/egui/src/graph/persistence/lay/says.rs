@@ -3,7 +3,7 @@
 
 use egui::{Align, FontId, Rect, Response, RichText, Shape, Ui, UiBuilder, WidgetText, pos2, vec2};
 use escapement_tickwave_decode::grouped;
-use escapement_tickwave_present::persistence::{Anchor, every};
+use escapement_tickwave_present::persistence::{Anchor, By, every};
 use escapement_tickwave_view::format::annotations::persistence::Edge;
 
 use super::super::{line_words, swatch};
@@ -74,13 +74,21 @@ impl Says {
 /// The words of the sentence, as `sentence` has them.
 struct Words {
     /// What each view is called, where there are several, and which it is.
-    views: Option<(Vec<String>, usize)>,
+    views: Option<(Vec<Called>, usize)>,
     /// The edge it is taken at, by its place in `EDGES`, for a wire's.
     edge: Option<usize>,
     /// The wire, or the kind.
-    of: String,
+    of: Called,
     /// What no control shows.
-    besides: Option<String>,
+    besides: Option<Called>,
+}
+
+/// Words with a wire's name in them: as shown, and with the whole name.
+type Called = [String; 2];
+
+/// What `words` gives by either.
+fn called(words: impl Fn(By) -> String) -> Called {
+    [By::Shown, By::Whole].map(words)
 }
 
 impl Words {
@@ -88,7 +96,8 @@ impl Words {
         let (views, holds) = (lays.views(), lays.holds());
         let table = &views.shown()?.table;
         let named = || {
-            let all = views.list().iter().map(|v| holds.named(&v.table));
+            let all = views.list().iter();
+            let all = all.map(|v| called(|by| holds.named(&v.table, by)));
             let place = views.list().iter().position(|v| v.table.id == table.id);
             (all.collect(), place.unwrap_or(0))
         };
@@ -98,16 +107,19 @@ impl Words {
                 let place = EDGES.iter().position(|e| e == edge);
                 (
                     Some(place.unwrap_or(2)),
-                    shown.map_or(channel.clone(), |c| c.shown.clone()),
+                    called(|by| shown.map_or(&**channel, |c| c.called(by)).to_owned()),
                 )
             }
-            at => (None, holds.every(at)),
+            at => (None, called(|by| holds.every(at, by))),
         };
         Some(Self {
             views: (views.list().len() > 1).then(named),
             edge,
             of,
-            besides: holds.besides(table),
+            besides: holds
+                .besides(table, By::Shown)
+                .zip(holds.besides(table, By::Whole))
+                .map(Into::into),
         })
     }
 }
@@ -134,14 +146,12 @@ pub(super) fn height(ui: &Ui, p: &Palette, lays: &Lays, across: f32) -> f32 {
     let edges = EDGES.map(|e| every(e).to_owned());
     let label = |text: &str| wide(ui, text, &p.labels) + GAP;
     let which = words.views.as_ref();
-    let mut takes = which.map_or(0.0, |(all, at)| {
-        pick::width(ui, &all[*at..=*at]) + 2.0 * GAP
-    });
-    takes += label("At") + pick::width(ui, std::slice::from_ref(&words.of)) + GAP;
+    let mut takes = which.map_or(0.0, |(all, at)| pick::width(ui, &all[*at][..1]) + 2.0 * GAP);
+    takes += label("At") + pick::width(ui, &words.of[..1]) + GAP;
     if words.edge.is_some() {
         takes += pick::width(ui, &edges) + GAP + label("of");
     }
-    takes += button_height(ui) + words.besides.map_or(0.0, |b| label(&b));
+    takes += button_height(ui) + words.besides.map_or(0.0, |[b, _]| label(&b));
     match SIDE + takes + key_wide(ui, p) <= across {
         true => LINE,
         false => MOST,
@@ -159,7 +169,9 @@ fn said(ui: &mut Ui, over: &Over<'_>, words: impl Into<WidgetText>) -> Response 
 /// The sentence of a picture, with nothing in it to press.
 pub(super) fn plain(ui: &Ui, over: &Over<'_>, lays: &Lays) {
     let (p, line) = (over.p, over.line);
-    let Some(says) = lays.said() else { return };
+    let Some(says) = lays.said(By::Shown) else {
+        return;
+    };
     let key = match line.height() > LINE {
         true => SIDE,
         false => key_wide(ui, p),
@@ -189,11 +201,13 @@ pub(super) fn sentence(ui: &mut Ui, over: &Over<'_>, lays: &Lays) -> Option<Says
     let quiet = |ui: &mut Ui, says: &str| said(ui, over, RichText::new(says).color(p.ink_2));
     let mut asks = None;
     if let Some((names, now)) = &words.views {
-        let choices: Vec<Choice<'_>> = names.iter().map(|n| Choice::new(n)).collect();
+        let choices = names.iter().map(|[n, whole]| Choice::new(n).whole(whole));
+        let choices: Vec<Choice<'_>> = choices.collect();
         let id = ui.scope_id().with("which");
-        let pick = Pick::new(id, &*names[*now], "Persistence view", &choices).current(*now);
+        let [name, whole] = &names[*now];
+        let pick = Pick::new(id, &**name, "Persistence view", &choices).current(*now);
         let (button, taken) = pick::pick(&mut ui, p, &pick);
-        icons::named(&button, &format!("Which persistence view: {}", names[*now]));
+        icons::named(&button, &format!("Which persistence view: {whole}"));
         let to = taken.and_then(|k| lays.views().list().get(k));
         asks = to.map(|v| Says::Show(v.table.id.clone()));
         ui.add_space(GAP);
@@ -211,12 +225,12 @@ pub(super) fn sentence(ui: &mut Ui, over: &Over<'_>, lays: &Lays) -> Option<Says
         quiet(&mut ui, "of");
     }
     asks = of_what(&mut ui, p, lays, &words).or(asks);
-    if let Some(besides) = &words.besides {
+    if let Some([besides, whole]) = &words.besides {
         let left = ui.available_width() - button_height(&ui) - GAP;
         let (galley, cut) = cells::cut(ui.painter(), besides, &p.labels, p.ink_2, left);
         let r = said(&mut ui, over, galley);
-        if cut {
-            r.on_hover_text(besides);
+        if cut || besides != whole {
+            r.on_hover_text(whole);
         }
     }
     if icons::button(&mut ui, p, Mark::Bin, AWAY).clicked() {
@@ -249,11 +263,11 @@ fn of_what(ui: &mut Ui, p: &Palette, lays: &Lays, words: &Words) -> Option<Says>
         })
         .chain(kinds.iter().cloned())
         .collect();
-    let says: Vec<String> = (wires.iter().map(|w| w.shown.clone()))
-        .chain(kinds.iter().map(|k| holds.every(k)))
+    let says: Vec<Called> = (wires.iter().map(|w| called(|by| w.called(by).to_owned())))
+        .chain(kinds.iter().map(|k| called(|by| holds.every(k, by))))
         .collect();
-    let choices = says.iter().enumerate().map(|(k, says)| {
-        let choice = Choice::new(says);
+    let choices = says.iter().enumerate().map(|(k, [says, whole])| {
+        let choice = Choice::new(says).whole(whole);
         match k {
             k if k == wires.len() => choice.heading(KINDS),
             0 => choice.heading(WIRES),
@@ -262,10 +276,11 @@ fn of_what(ui: &mut Ui, p: &Palette, lays: &Lays, words: &Words) -> Option<Says>
     });
     let choices: Vec<Choice<'_>> = choices.collect();
     let now = &lays.views().shown()?.table.anchor;
-    let pick = Pick::new(ui.scope_id().with("of"), &*words.of, "Of what", &choices)
+    let [of, whole] = &words.of;
+    let pick = Pick::new(ui.scope_id().with("of"), &**of, "Of what", &choices)
         .current(takes.iter().position(|at| at == now));
     let (button, taken) = pick::pick(ui, p, &pick);
-    icons::named(&button, &format!("Of what: {}", words.of));
+    icons::named(&button, &format!("Of what: {whole}"));
     Some(Says::At(takes.swap_remove(taken?)))
 }
 

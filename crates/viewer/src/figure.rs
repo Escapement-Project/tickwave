@@ -30,8 +30,8 @@ pub struct Figure {
 pub enum Shows {
     /// The rows, over this window.
     Rows(Range<i64>, Box<Ask>),
-    /// This persistence view, in their place, with the words for what it is of and the names typed for
-    /// channels.
+    /// This persistence view, in their place, with the words for what it is of and the names that the
+    /// channels show under.
     Persistence(Box<Persistence>, String, Vec<(usize, String)>),
 }
 

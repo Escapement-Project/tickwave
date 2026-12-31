@@ -177,6 +177,11 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+A channel shows under the name you give it with `Graph::names`, else under its recorded one without the
+scopes that all of the recording's channels share: `testbench.board.i2c.scl` can be `i2c.scl`. The
+pointer over it, a screen reader and what is copied have the whole name. For words of yours beside the
+graph, `Viewer::names` gives both, and a `ChannelSheet` takes them.
+
 `Graph::kept` keeps the first channels of `Graph::order` at the top, where they stay in sight as the
 others scroll under them. A decoder stays there with all its rows. A row then moves only among those
 kept or among the others. Where the kept ones would take over three fifths of what shows, they scroll
@@ -212,10 +217,11 @@ and `lane`, under it past the three buttons. A viewer can put the recording's na
 done with it. The graph stays out of as much of the lane's right end as `Overview::keeps` says.
 
 A recording still being written leaves room ahead of it at the strip's right end, with a dot where it has
-got to and Follow, which keeps the window at the end or lets it go. The dot breathes unless
-`Graph::motion` is off. When nothing has come for a while, say so with `Overview::quiet`: the strip counts it
-there in place of Follow, and `Corner::quiet` is the line under the count, for a way out such as the native
-viewer's "Repair a copy".
+got to and Follow, which keeps the window at the end or lets it go. The strip spans at least the time that
+`Window::Follow` first shows, so the recording's end goes on across it until it has that much. Then the end
+rests, and what came before draws together. The dot breathes unless `Graph::motion` is off. When nothing has
+come for a while, say so with `Overview::quiet`: the strip counts it there in place of Follow, and
+`Corner::quiet` is the line under the count, for a way out such as the native viewer's "Repair a copy".
 
 `Graph::lanes_fill` gives the lanes a height to grow into. Those the reader hasn't sized share what
 the rows leave of it, as much each as an unset trace, up to 84 points. A handle moved then keeps the

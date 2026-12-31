@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use base64::Engine;
+use escapement_tickwave_look::names::is_path;
 use read_fonts::TableProvider;
 use read_fonts::collections::IntSet;
 use read_fonts::types::{NameId, Tag};
@@ -280,14 +281,6 @@ pub(crate) fn elide(
     elided(text, (room, false), least, measure)
 }
 
-/// Whether `name` is a wire's path through a simulator's scopes, as `top.i2c.scl`: many of a recording
-/// then begin alike, and its end says which it is. fit.ts's `isPath`.
-fn is_path(name: &str) -> bool {
-    let begins = name.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '\\' | '$'));
-    let last = name.rsplit(['.', '/']).next().map_or(0, str::len);
-    begins && (1..name.len()).contains(&last) && !name.contains(char::is_whitespace)
-}
-
 /// `elide` for a name: a path keeps its end. fit.ts's `elideName`.
 pub(crate) fn elide_name(
     name: &str,
@@ -396,16 +389,8 @@ mod tests {
         }
     }
 
-    /// The names that the page's test reads too.
     #[test]
     fn a_path_keeps_its_end() {
-        let table = include_str!("../../../testdata/view/names.json");
-        let table: serde_json::Value = serde_json::from_str(table).unwrap();
-        for (names, want) in [("paths", true), ("names", false)] {
-            for name in table[names].as_array().unwrap() {
-                assert_eq!(is_path(name.as_str().unwrap()), want, "{name}");
-            }
-        }
         let measure = |s: &str| 6.0 * s.chars().count() as f32;
         let cut = |name, room| elide_name(name, room, LEAST, measure);
         let path = "top.board.i2c.scl";

@@ -10,7 +10,7 @@ fn down(scene: &mut Scene, name: &str) -> f32 {
 
 /// The channels of these names.
 fn of(scene: &Scene, names: &[&str]) -> Vec<usize> {
-    let channel = |name: &&str| scene.named().iter().position(|c| c.name == *name);
+    let channel = |name: &&str| scene.channels.iter().position(|c| c.name == *name);
     names.iter().map(|name| channel(name).unwrap()).collect()
 }
 
@@ -43,7 +43,7 @@ fn a_kept_row_stays_as_another_is_brought_into_sight() {
     let size = egui::vec2(1440.0, 420.0);
     let mut scene = Scene::open(fixture("energy.tickwave"), None, size);
     scene.quiet();
-    let all: Vec<String> = scene.named().iter().map(|c| c.name.clone()).collect();
+    let all: Vec<String> = scene.channels.iter().map(|c| c.name.clone()).collect();
     let [first, last] = [all[0].as_str(), "DIO0"];
     let was = down(&mut scene, first);
     let [dio] = of(&scene, &[last])[..] else {

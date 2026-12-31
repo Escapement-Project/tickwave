@@ -24,8 +24,8 @@ use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
 use crate::layout::{
-    AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Keyed, Layout, MARKS_GAP, Overlaid, Part, Shifts,
-    Stays, View, row_label, shown_name,
+    AXIS_HEIGHT, HEAD, Head, KEY_GAP, KEY_PAD, Keyed, Layout, MARKS_GAP, NameBy, Overlaid, Part,
+    Shifts, Stays, View, row_label, shown_name, whole_name,
 };
 use crate::notes::{self, ClickedNote, NOTE_LANES, WrittenNote, notes_height};
 use crate::palette::Palette;
@@ -744,7 +744,8 @@ impl<'a> Graph<'a> {
     /// AccessKit's labels and, with `decoded`, the decoder dialog's channel choosers, as the web
     /// view shows a name as it is typed. What names a channel to the recording keeps its own name:
     /// the lane of notes takes the annotations on it, a row draws the paints on it, and a decoder
-    /// reads it.
+    /// reads it. A channel that isn't listed shows without the scopes that all of the recording's
+    /// channels share (`Viewer::names`).
     pub fn names(mut self, names: &'a [(usize, &'a str)]) -> Self {
         self.names = names;
         self
@@ -2904,7 +2905,7 @@ impl<'a> Graph<'a> {
             let edge = Rect::from_x_y_ranges(rect.x_range(), rect.center().y..=rect.center().y);
             let h = ui.interact(edge, grip.with("focus"), Sense::FOCUSABLE);
             h.widget_info(|| {
-                let name = self.row_name(layout, facts, r);
+                let name = self.row_name(layout, facts, r, whole_name);
                 let mut info =
                     WidgetInfo::labeled(egui::Role::Splitter, true, format!("Height of {name}"));
                 info.value = Some(f64::from(now[i].round()));
@@ -3042,9 +3043,10 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// Row `r`'s name: its channel's as shown, or its overlaid row's label (`row_label`).
-    fn row_name(&self, layout: &Layout, facts: &Facts, r: Row) -> String {
-        let name = |c: usize| shown_name(self.names, facts, c);
+    /// Row `r`'s name: its channel's, `shown_name` or `whole_name` as `by` has it, or its overlaid
+    /// row's label (`row_label`).
+    fn row_name(&self, layout: &Layout, facts: &Facts, r: Row, by: NameBy) -> String {
+        let name = |c: usize| by(self.names, facts, c);
         let trace = |i: usize| self.trace_channels().nth(i).map_or("", name);
         match r {
             Row::Trace(i) => match layout.overlaid_of(i) {
@@ -3981,14 +3983,14 @@ impl Graph<'_> {
         layout: &Layout,
         facts: &Facts,
     ) {
-        let name = |c: usize| shown_name(self.names, facts, c);
+        let name = |c: usize| whole_name(self.names, facts, c);
         let says = |t: &draw::TraceRow<'_>| {
             let m = t.marks?;
             format_marks_said(m.top, m.bottom, m.place, facts.unit(t.channel))
         };
         for (row, scale) in scales {
             scale.widget_info(|| {
-                let mut label = self.row_name(layout, facts, Row::Trace(*row));
+                let mut label = self.row_name(layout, facts, Row::Trace(*row), whole_name);
                 let range = match layout.overlaid_of(*row) {
                     Some(o) if !o.shared => (o.traces.iter())
                         .filter_map(|&(t, _)| {

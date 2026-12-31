@@ -29,6 +29,10 @@ fn usual(v: &Value) -> Usual {
 /// What the row's function gives.
 fn given(row: &Value, all: &Value) -> Value {
     let args = &row["args"];
+    let by = match args["whole"].as_bool() {
+        Some(true) => By::Whole,
+        _ => By::Shown,
+    };
     let holds = holds(&all["holds"][args["holds"].as_str().unwrap_or("wires")]);
     let at = || Anchor::parse(args["at"].as_str().unwrap()).unwrap();
     let was = || table(&args["table"]);
@@ -49,10 +53,10 @@ fn given(row: &Value, all: &Value) -> Value {
         "wires" => json!(holds.wires().map(|w| &w.name).collect::<Vec<_>>()),
         "kinds" => anchors(holds.kinds()),
         "rows" => json!(holds.rows(&at())),
-        "every" => json!(holds.every(&at())),
-        "many" => json!(holds.many(&at(), args["n"].as_u64().unwrap())),
-        "named" => json!(holds.named(&was())),
-        "besides" => json!(holds.besides(&was())),
+        "every" => json!(holds.every(&at(), by)),
+        "many" => json!(holds.many(&at(), args["n"].as_u64().unwrap(), by)),
+        "named" => json!(holds.named(&was(), by)),
+        "besides" => json!(holds.besides(&was(), by)),
         "made" => {
             let views = list(&args["views"], text);
             let views: Vec<&str> = views.iter().map(String::as_str).collect();
@@ -141,7 +145,7 @@ fn a_picture_says_what_a_view_is_taken_at() {
             .as_object_mut()
             .unwrap()
             .extend(more.as_object().unwrap().clone());
-        holds.said(&self::table(&table))
+        holds.said(&self::table(&table), By::Shown)
     };
     assert_eq!(of(json!({})), "At every rise of SCL");
     assert_eq!(

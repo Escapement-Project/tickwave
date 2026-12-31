@@ -31,8 +31,8 @@ export class Laid implements Setup {
     return views[0]?.table ?? null;
   }
 
-  every(at: PersistenceAnchor): string {
-    return this.#views.every(JSON.stringify(at));
+  every(at: PersistenceAnchor, whole = false): string {
+    return this.#views.every(JSON.stringify(at), whole);
   }
 
   many(at: PersistenceAnchor, n: number): string {

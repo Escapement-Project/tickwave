@@ -261,9 +261,8 @@ fn limits(scene: &mut Scene, text: &str) -> Says {
     says_of(scene)
 }
 
-/// Whether what opens them on the edges at the cursors is lit.
 /// Wires named by their paths through a simulator's scopes go by what tells them apart, in the sentence, on
-/// the chips and on the card. What is copied has them whole.
+/// the chips and on the card. A screen reader and what is copied have them whole.
 #[test]
 fn wires_go_without_the_scopes_they_share() {
     let dir = tempfile::tempdir().unwrap();
@@ -280,16 +279,18 @@ fn wires_go_without_the_scopes_they_share() {
     let mut scene = opened(recording(&dir, &named, 5000));
     scene.press(FOOT_ENTRY);
     until(&mut scene, "all 3");
-    // A screen reader has them whole there.
     takes(&mut scene, &format!("To wire: {}", wires[0].0), "sda_io");
     // There were three before too.
-    waits(&mut scene, "sda_io's", |says| {
-        (says.chips.iter()).any(|c| c == "1 scl_io rise in no pair")
-    });
+    let chip = format!("1 {} rise in no pair", wires[0].0);
+    waits(&mut scene, "sda_io's", |says| says.chips.contains(&chip));
+    // A gap, and no space, is between a chip's figure and its words.
+    scene.drawn("1scl_io rise in no pair");
     let row = scene.row_that_says("2.000 ms").rect.center();
     scene.click(row);
     scene.drawn("scl_io to sda_io");
-    assert_eq!(card(&mut scene)[0], "2.000 ms, scl_io ↑");
+    scene.drawn("scl_io ↑");
+    let whole = format!("2.000 ms, {} ↑", wires[0].0);
+    assert_eq!(card(&mut scene)[0], whole);
     let [copied] = &scene.copies("Copy what it shows")[..] else {
         panic!("one text")
     };

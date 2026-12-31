@@ -16,7 +16,7 @@ use super::{Beam, HEADING, How, View, ZOOM, note_on};
 use crate::decode::about::Cell;
 use crate::graph::Shown;
 use crate::shelf::act::Act;
-use crate::shelf::icons::Mark;
+use crate::shelf::icons::{self, Mark};
 use crate::shelf::pairs::{Does, One as Of, Pairs};
 use crate::shelf::{Did, Scene, Writes};
 
@@ -64,19 +64,20 @@ impl<'s> PairOn<'s> {
         did: &mut Did,
     ) -> (f32, Option<Beam>) {
         view.of = None;
-        let listed = self.scene.listed();
-        let names = self.ends.map(|end| listed(end.channel));
-        let words = match self.one {
+        let names = self.ends.map(|end| self.scene.named(end.channel));
+        let words = |names: [&str; 2]| match self.one {
             Of::Pair(_) => heading(&self.ends, names),
             Of::Edge { end, sure, .. } => alone(names[end], self.ends[end].kind, sure),
         };
+        let whole = words(names.map(|name| name.whole));
         let mut one = One {
             sheet: &Sheet::new(ui, self.scene, self.shown, (self.how, at.width())),
             of: self,
-            words: &words,
+            words: &words(names.map(|name| name.shown)),
+            whole: &whole,
             cells: self.cells(ui),
         };
-        one.sheet.show(ui, (at, &words), &mut one, view, did)
+        one.sheet.show(ui, (at, &whole), &mut one, view, did)
     }
 
     /// When the edge at `at` is, one of end `end`.
@@ -94,8 +95,12 @@ impl<'s> PairOn<'s> {
         };
         let edge = |end: usize, at: i64| {
             let PairEnd { channel, kind: of } = self.ends[end];
-            let says = format!("{} {}", self.scene.listed()(channel), kind(of));
-            cell(self.time(end, at), says, at..at)
+            let name = self.scene.named(channel);
+            let says = |name: &str| format!("{name} {}", kind(of));
+            Cell {
+                whole: name.is_short().then(|| says(name.whole)),
+                ..cell(self.time(end, at), says(name.shown), at..at)
+            }
         };
         match self.one {
             Of::Edge { at, end, .. } => vec![edge(end, at)],
@@ -123,6 +128,7 @@ fn cell(name: String, says: String, at: Range<i64>) -> Cell {
     };
     Cell {
         cell,
+        whole: None,
         at,
         driver: None,
         fault: None,
@@ -135,7 +141,9 @@ fn cell(name: String, says: String, at: Range<i64>) -> Cell {
 struct One<'s> {
     sheet: &'s Sheet<'s>,
     of: &'s PairOn<'s>,
+    /// The heading as it is drawn, and with the channels' whole names.
     words: &'s str,
+    whole: &'s str,
     cells: Vec<Cell>,
 }
 
@@ -148,7 +156,8 @@ impl Parts for One<'_> {
             let (r, room) = s.heading(ui, (Mark::Stopwatch, p.ink_2), &font, did);
             // It has no menu.
             _ = s.headed(ui, (&r, self.words), (room, room.width()), &font);
-            r.on_hover_text(self.words);
+            icons::named(&r, self.whole);
+            r.on_hover_text(self.whole);
         });
         s.row(ui, room, &mut |ui| {
             let long = match of.one {
