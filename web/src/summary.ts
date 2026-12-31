@@ -22,11 +22,14 @@ export function shownExtent(info: RecordingInfo, shown: readonly number[]): numb
   return end > 0 ? end : info.length;
 }
 
+/** The most channels whose names the facts give. */
+const NAMED_MOST = 16;
+
 /**
  * The summary's facts by part name: "524 ms", "2 channels: SWCLK, SWDIO", "4.7 KiB". A view of some
  * of the channels names those, out of the recording's, "2 of 3 channels: TCKC, TMSC", and gives the
  * length they span; the size is still the file's. A channel `named` names, by its recorded name,
- * goes under that name.
+ * goes under that name. More than `NAMED_MOST` are counted alone: a dump can have hundreds.
  */
 export function summaryFacts(info: RecordingInfo, shown?: readonly number[], named?: ReadonlyMap<string, string>): [part: string, text: string][] {
   const all = info.channels.map((_, i) => i);
@@ -36,7 +39,7 @@ export function summaryFacts(info: RecordingInfo, shown?: readonly number[], nam
   const count = indices.length === n ? `${n} channel${n === 1 ? "" : "s"}` : `${indices.length} of ${n} channels`;
   const facts: [string, string][] = [
     ["fact-length", formatBrief(shownExtent(info, indices), info.timebase, readingStep(info))],
-    ["fact-channels", `${count}: ${names.join(", ")}`],
+    ["fact-channels", names.length > NAMED_MOST ? count : `${count}: ${names.join(", ")}`],
   ];
   if (info.bytes !== undefined) facts.push(["fact-size", formatBytes(info.bytes)]);
   return facts;

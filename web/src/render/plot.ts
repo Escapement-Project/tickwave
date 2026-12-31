@@ -170,6 +170,8 @@ const DECODER_MOST = 56;
 export const FRAME_MS = 1000 / 60;
 /** How long a read may run before the element says it is still loading. */
 export const STALL_MS = 5000;
+/** How long the view stays as it is before the traces far off screen are drawn too. */
+const REST_MS = 400;
 
 /** A failed read as the reader meets it: data that did not load. The name stays, for a page to tell the cause. */
 function notLoaded(e: unknown): Error {
@@ -257,9 +259,15 @@ export interface PaintOver {
   readonly counted?: boolean;
 }
 
+/** Whether some of a row lies in this stretch of the canvas. */
+const isNear = (r: Row, [top, foot]: readonly [number, number]): boolean => r.top < foot && r.top + r.height > top;
+
 /** What a plot tells the element it draws for. */
 export interface PlotHost {
   onDraw(): void;
+  /** Where what is on screen begins and ends, from the canvas's top down. Without it every frame draws
+   * every row. */
+  sight?(): readonly [top: number, foot: number];
   /** Called as a frame begins, once, when the element should lay the plot out again (`resize`):
    * the layout was held for analog rows' bases that are all in now, or rows it gave no whole range
    * have one now. Their scales' labels may widen the names column. Once a frame, so rows whose
@@ -353,6 +361,10 @@ export class Plot {
   /** The rows as last drawn, while only what lies under or over them changes (`mark`); null until a frame
    * of those needs them. */
   #still: HTMLCanvasElement | null = null;
+  /** The stretch of the canvas that the last frame drew the traces of, where that left some out: they are
+   * drawn once the view rests. */
+  #near: readonly [top: number, foot: number] | null = null;
+  #rest: ReturnType<typeof setTimeout> | undefined;
   /** What the rows show may have changed since they were drawn. */
   #stale = true;
   cursors: { readonly a: number | null; readonly b: number | null } = { a: null, b: null };
@@ -1155,7 +1167,7 @@ export class Plot {
     if (w !== this.canvas.width || h !== this.canvas.height) {
       this.canvas.width = w;
       this.canvas.height = h;
-      if (!this.#inFrame) this.drawNow();
+      if (!this.#inFrame) this.#drawFrame(false);
     }
     this.invalidate();
     return this.#layout;
@@ -1508,6 +1520,7 @@ export class Plot {
     const { hoverRow, hoverNote, pulseMark, readings, keyed, flagsOver } = this;
     Object.assign(this, { hoverRow: null, hoverNote: null, pulseMark: null, readings: new Map(), flagsOver: false });
     this.#outlines = true;
+    this.#near = null;
     draw();
     const l = this.layout;
     const bare = l && l.laneHeight > 0 && this.#notes.length === 0 ? [l.laneTop, l.laneTop + l.laneHeight] : [0, 0];
@@ -1519,11 +1532,28 @@ export class Plot {
   }
 
   drawNow(): void {
-    this.#drawFrame(false);
+    this.#drawFrame(false, true);
   }
 
-  /** With `still`, the rows as they were last drawn. */
-  #drawFrame(still: boolean): void {
+  /** The page scrolled: draws the traces that come near what is on screen. */
+  scrolled(): void {
+    if (!this.#near) return;
+    const [top, foot] = this.#host.sight!();
+    const half = (foot - top) / 2;
+    if (top - half < this.#near[0] || foot + half > this.#near[1]) this.invalidate();
+  }
+
+  /** The stretch to draw the traces of: what is on screen and as much again above and below it. Null for
+   * all of them. */
+  #nearby(l: Layout): readonly [top: number, foot: number] | null {
+    if (!this.#host.sight) return null;
+    const [top, foot] = this.#host.sight();
+    const near = [2 * top - foot, 2 * foot - top] as const;
+    return l.rows.every((r) => isNear(r, near)) ? null : near;
+  }
+
+  /** With `still`, the rows as they were last drawn, and with `whole` those far off screen too. */
+  #drawFrame(still: boolean, whole = false): void {
     const l = this.layout;
     const p = this.palette;
     if (!l || !p || !this.info) return;
@@ -1533,10 +1563,15 @@ export class Plot {
       return;
     }
     const began = performance.now();
-    if (!still) this.#still = null;
     this.#stale = false;
     this.#eased();
     this.#layout = this.#sliding();
+    if (!still) {
+      this.#still = null;
+      clearTimeout(this.#rest);
+      this.#near = whole ? null : this.#nearby(this.#layout);
+      if (this.#near) this.#rest = setTimeout(() => this.drawNow(), REST_MS);
+    }
     try {
       this.#draw(this.#layout, p, still);
     } finally {
@@ -1547,6 +1582,7 @@ export class Plot {
     this.#host.onDraw();
     this.#watchStall();
     if (this.#settledWaiters.length > 0 && this.settled) {
+      if (this.#near) return this.drawNow();
       const waiters = this.#settledWaiters;
       this.#settledWaiters = [];
       for (const w of waiters) w();
@@ -1642,7 +1678,9 @@ export class Plot {
   /** Every row's traces, the lengths under them and the tracks. */
   #drawRows(l: Layout, p: Palette, grid: Grid, revealX: number): void {
     const ctx = this.#ctx;
-    inOneSheet(ctx, () => l.rows.forEach((r) => {
+    const near = this.#near;
+    const rows = near ? l.rows.filter((r) => isNear(r, near)) : l.rows;
+    inOneSheet(ctx, () => rows.forEach((r) => {
       this.#drawRow(r, grid, revealX);
       if (!this.pale.has(r.track.index)) return;
       drawHeld(ctx);
