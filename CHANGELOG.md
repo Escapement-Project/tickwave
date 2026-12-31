@@ -64,10 +64,10 @@
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them.
-- **`look`.** `names` says what the channels of a recording show under.
-- **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
   `merge` takes an `Output`, which it can read back, and `Input` has the sidecar `beside` a recording.
   `Note` has other variants.
+- **`look`.** `names` says what the channels of a recording show under.
+- **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
 - **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved. With
   `Recording::with_annotations_moved` you say it yourself.
 
