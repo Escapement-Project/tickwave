@@ -384,18 +384,16 @@ fn the_times_wait_in_their_places_while_b_is_dragged() {
     for _ in 0..20 {
         to.x -= (flag.x - a.x) * 0.048;
         scene.whole(vec![Event::PointerMoved(to)]);
+        // B goes on once the edge it goes to is found.
+        scene.heard_until("the times wait", |said| {
+            (said.iter()).any(|row| row.starts_with("… of OUT, shortest …"))
+        });
         assert!(scene.cursors.moving());
         let now = ends(&mut scene);
         for end in &before {
             let held = now.iter().any(|x| (x - end).abs() < 1.5);
             assert!(held, "{end} in {now:?}");
         }
-        let rows = scene.measures();
-        assert!(
-            rows.iter()
-                .any(|row| row.starts_with("… of OUT, shortest …")),
-            "{rows:#?}"
-        );
     }
     scene.whole(vec![button(to, false)]);
     let rows = scene.timed();

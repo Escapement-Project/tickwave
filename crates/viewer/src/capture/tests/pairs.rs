@@ -1089,13 +1089,22 @@ fn what_the_figures_beside_the_traces_are_stands_over_them() {
     takes(&mut scene, "Channel: both wires", "ACK");
     scene.quiet();
     assert_eq!(list(&mut scene), rows, "the rows stay");
-    let texts = scene.seen().1;
+    let t = Instant::now();
+    let (texts, reads) = loop {
+        let texts = scene.seen().1;
+        let reads = find(&texts, "low");
+        if reads.len() > 3 {
+            break (texts, reads);
+        }
+        assert!(t.elapsed() < HANGS, "{texts:#?}");
+        std::thread::sleep(Duration::from_millis(2));
+    };
     let head = find(&texts, "as it starts");
     let [head] = head[..] else { panic!("{head:?}") };
-    let (reads, mut lasts) = (find(&texts, "low"), find(&texts, "10 µs"));
+    let mut lasts = find(&texts, "10 µs");
     // Not the spread's or the median's.
     lasts.retain(|at| rows.contains(at.center()));
-    assert!(reads.len() > 3 && lasts.len() > 3, "{texts:#?}");
+    assert!(lasts.len() > 3, "{texts:#?}");
     for at in reads {
         assert!((at.right() - head.right()).abs() < 1.0, "{at:?}, {head:?}");
     }

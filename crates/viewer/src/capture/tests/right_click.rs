@@ -26,11 +26,14 @@ pub(super) fn decoded() -> (tempfile::TempDir, Scene) {
 }
 
 impl Scene {
-    /// Whole frames until the view and the decode have answered, and the notes' document has what
-    /// changed.
+    /// Whole frames until the view and the decode have answered, the cursors have the edges they
+    /// went to, and the notes' document has what changed.
     pub(super) fn quiet(&mut self) {
+        let placed = |s: &Self| s.cursors.ticks() == s.cursors.resolved_ticks();
         for _ in 0..3 {
-            self.until("the decode", |s| !s.viewer_busy() && !s.notes_busy());
+            self.until("the decode", |s| {
+                !s.viewer_busy() && !s.notes_busy() && placed(s)
+            });
             self.whole(vec![]);
         }
     }

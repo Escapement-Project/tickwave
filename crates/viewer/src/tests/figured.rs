@@ -25,6 +25,13 @@ fn takes(app: &mut App, ctx: &Context, now: &str, then: &str) {
             .map(|n| (n.label, n.rect)))
         .collect::<Vec<_>>()
     };
+    // Its spread moves what is over the rows as it comes in.
+    let t = std::time::Instant::now();
+    while !(buttons(app).iter()).any(|(label, _)| label.starts_with("shortest ")) {
+        assert!(t.elapsed() < HANGS, "the spread");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    comes(app, ctx, now);
     let before = buttons(app);
     press(app, ctx, now);
     let options = |app: &mut App| {
@@ -33,10 +40,10 @@ fn takes(app: &mut App, ctx: &Context, now: &str, then: &str) {
     };
     let t = std::time::Instant::now();
     let mut at = options(app);
-    // Once the menu lies still.
+    // Once the menu lies still: a figure joins it as it's known that there is one.
     loop {
         let next = options(app);
-        if !next.is_empty() && next == at {
+        if next == at && next.iter().any(|(label, _)| label.ends_with(then)) {
             break;
         }
         assert!(t.elapsed() < HANGS, "{then} under {now}: {next:?}");

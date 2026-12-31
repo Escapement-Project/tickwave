@@ -17,8 +17,16 @@ fn a_pick_in_the_list_keeps_it_where_it_is() {
     let first = scene.rows_in_sight()[0].rect;
     scene.turn(first.center(), -100.0);
     let rows = |scene: &mut Scene| -> Vec<(String, egui::Rect)> {
-        let rows = scene.rows_in_sight().into_iter();
-        rows.map(|n| (n.label, n.rect)).collect()
+        let t = Instant::now();
+        loop {
+            let rows = scene.rows_in_sight();
+            let reads = |n: &Node| ["low", "high"].iter().any(|v| n.label.ends_with(v));
+            if rows.iter().all(reads) {
+                return rows.into_iter().map(|n| (n.label, n.rect)).collect();
+            }
+            assert!(t.elapsed() < HANGS, "{rows:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
     };
     let before = rows(&mut scene);
     assert!(before.len() >= 3, "{before:?}");
