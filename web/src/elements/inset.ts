@@ -352,8 +352,8 @@ export class TickwaveInset extends TickwaveElement {
         const table = this.#loaded!.annotations.declared.persistences.find((t) => t.id === id);
         return table ? { table, laid: null } : null;
       },
-      called: (table) => tableLabel(table, (name) => this.#plot.shownName({ name })),
-      shownName: (name) => this.#plot.shownName({ name }),
+      called: (table) => tableLabel(table, (name) => this.#plot.names.of(name).whole),
+      nameOf: (name) => this.#plot.names.of(name),
       looked: () => {},
       dragged: () => false,
       // Its foot's line holds the key alone, on as many lines as it needs.
@@ -1420,7 +1420,7 @@ export class TickwaveInset extends TickwaveElement {
       if (this.#lit === null) this.#read(null);
       return;
     }
-    const name: Item = [["what", track.channel.name]];
+    const name: Item = [["what", this.#plot.shownName(track.channel)]];
     if (r.kind === "text" && r.traces) {
       // An overlaid row's every trace, its name and its value.
       this.#read(r.traces.map((t, k): Item => [["what", t.name], ["", " "], ["", r.lines[k]]]));

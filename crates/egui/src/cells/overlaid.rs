@@ -49,7 +49,8 @@ pub(super) fn paint(
     let lines = channels.len() + usize::from(overlay.label().is_some());
     let line = LINE.max(f.layout.label_row);
     let middle = |k: usize| rect.center().y + (k as f32 - (lines - 1) as f32 / 2.0) * line;
-    let (left, scale) = (rect.left() + NAME_AT, placed.marks - 4.0);
+    let left = rect.left() + NAME_AT;
+    let (scale, moment) = beside_scale(f, placed, o.traces[0].0, moment);
     if let Some(label) = overlay.label() {
         let (galley, _) = cut(painter, label, &p.labels, ink, scale - left);
         let at = Align2::LEFT_CENTER.anchor_size(pos2(left, middle(0)), galley.size());
@@ -62,7 +63,7 @@ pub(super) fn paint(
 
     let outs: Vec<Response> = (channels.iter().enumerate().skip(1))
         .filter(|_| names.shares)
-        .map(|(k, &c)| out(ui, pos2(scale - OUT / 2.0, at(k)), (c, f.name(c))))
+        .map(|(k, &c)| out(ui, pos2(scale - OUT / 2.0, at(k)), (c, f.named(c).whole)))
         .collect();
     // They and the readings take the same room: the readings have it while the pointer is elsewhere.
     let crosses = !outs.is_empty()
@@ -149,16 +150,16 @@ fn press(
     names: &Names<'_>,
     presses: &mut Presses,
 ) {
-    let (p, name) = (f.palette, f.name(channels[k]));
+    let (p, name) = (f.palette, f.named(channels[k]));
     let id = ("tickwave trace name", channels[k]);
     let Some(right) = o.right.filter(|_| k > 0 && channels.len() > 2) else {
-        if was_cut && names.buttons.is_none() {
-            whole_name(ui, at, id, name);
+        if (was_cut || name.is_short()) && names.buttons.is_none() {
+            whole_name(ui, at, id, name.whole);
         }
-        return names.press(ui, p, (at, id), (name, channels), presses);
+        return names.press(ui, p, (at, id), (name.whole, channels), presses);
     };
     let r = presses_at(ui, at, ui.make_persistent_id(id));
-    r.widget_info(|| WidgetInfo::selected(Role::Button, true, right == k, name));
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, right == k, name.whole));
     if names.grips {
         wash(ui, p, &r, right == k);
     }
@@ -169,7 +170,7 @@ fn press(
     if r.secondary_clicked() {
         presses.menu = Some(channels.to_vec());
     }
-    r.on_hover_text(format!("{name}: its scale at the row's right"));
+    r.on_hover_text(format!("{}: its scale at the row's right", name.whole));
 }
 
 /// The × about `at` that gives channel `c`, by its `name`, a row of its own.

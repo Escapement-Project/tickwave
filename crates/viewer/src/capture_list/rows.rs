@@ -27,6 +27,8 @@ const OWN: Rangef = Rangef {
 };
 const NAME: f32 = 76.0;
 const UNIT: f32 = 52.0;
+/// The least room for the name it gets.
+const LEAST: f32 = 40.0;
 
 /// The field for the name `channel` gets.
 fn name_field(channel: usize) -> Id {
@@ -39,9 +41,11 @@ fn at(channel: usize) -> Id {
 }
 
 /// Where a row's parts stand, and how what isn't its own does.
-struct Place {
+struct Place<'a> {
     room: Rect,
     own: f32,
+    /// Its own name, as it is drawn.
+    shown: &'a str,
     /// Its sheet is open.
     open: bool,
 }
@@ -67,7 +71,15 @@ impl Shaping {
     }
 
     fn own_width(&self, ui: &Ui, p: &Palette) -> f32 {
-        let wide = |r: &Row| text_width(ui, &r.own, &p.labels).ceil();
+        let wide = |r: &Row| {
+            let own = self.names.of(r.channel);
+            let own = if own.whole == r.own {
+                own.shown
+            } else {
+                &r.own
+            };
+            text_width(ui, own, &p.labels).ceil()
+        };
         OWN.clamp(self.rows.iter().map(wide).fold(0.0, f32::max))
     }
 
@@ -139,10 +151,12 @@ impl Shaping {
             if whole.secondary_clicked() {
                 asked.menu = whole.interact_pointer_pos().map(|at| (channel, at));
             }
-            let Some(row) = self.rows.iter_mut().find(|r| r.channel == channel) else {
+            let Some(at_row) = self.rows.iter().position(|r| r.channel == channel) else {
                 self.derived_name(ui, p, (&whole, channel, room), rooms);
                 continue;
             };
+            let shown = self.shown_own(&self.rows[at_row]).to_owned();
+            let row = &mut self.rows[at_row];
             if goes == Some(channel) {
                 goes = None;
                 take_whole(ui.ctx(), name_field(channel), &row.name);
@@ -151,6 +165,7 @@ impl Shaping {
             let place = Place {
                 room,
                 own,
+                shown: &shown,
                 open: open == Some(channel),
             };
             let mut inside = UiBuilder::new().scope_id(at(channel)).max_rect(room);
@@ -224,7 +239,7 @@ impl Shaping {
 }
 
 /// A row's fields in `ui`, which is as large as its room.
-fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place) -> Did {
+fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place<'_>) -> Did {
     let mut did = Did::default();
     let room = place.room;
     let part = |left: f32, wide: f32| {
@@ -236,7 +251,7 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place) -> Did {
     ui.spacing_mut().interact_size = every;
     named(ui, &tick, &format!("Take {}", row.source));
     let left = room.left() + TICK + BEFORE;
-    let own = own_name(ui, p, row, (part(left, place.own), place.open));
+    let own = own_name(ui, p, row, (part(left, place.own), place));
     did.opens = own.clicked();
     if own.secondary_clicked() {
         did.menu = own.interact_pointer_pos().or(Some(own.rect.left_bottom()));
@@ -246,22 +261,26 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place) -> Did {
         false => &row.source,
     };
     let edit = field(&mut row.name, hint).id(name_field(row.channel));
-    let name = ui.put(part(left + place.own + AFTER, NAME), edit);
+    // Flags at the row's scale take of the room: the name's field gives way, and the unit goes.
+    let at = left + place.own + AFTER;
+    let name = part(at, NAME.min((room.right() - at).max(LEAST)));
+    let unit = part(room.right() - UNIT, UNIT);
+    let fits = unit.left() >= name.right();
+    let name = ui.put(name, edit);
     named(ui, &name, &format!("Name for {}", row.source));
     // Naming a channel takes it.
     row.take |= name.changed() && !row.name.trim().is_empty();
     did.own = Some(own.clone());
     let mut all = vec![tick, own, name.clone()];
     let mut fields = vec![name];
-    if row.derived.is_some() {
-        let right = part(room.right() - UNIT, UNIT);
+    if fits && row.derived.is_some() {
         let font = egui::TextStyle::Body.resolve(ui.style());
-        let at = right.right_center();
+        let at = unit.right_center();
         ui.painter()
             .text(at, Align2::RIGHT_CENTER, &row.unit, font, p.ink);
-    } else if row.analog {
+    } else if fits && row.analog {
         let edit = field(&mut row.unit, "unit");
-        let unit = ui.put(part(room.right() - UNIT, UNIT), edit);
+        let unit = ui.put(unit, edit);
         named(ui, &unit, &format!("Unit for {}", row.source));
         all.push(unit.clone());
         fields.push(unit);
@@ -280,9 +299,9 @@ fn field<'t>(text: &'t mut String, hint: &str) -> TextEdit<'t> {
 }
 
 /// The channel's own name: the button that drops its sheet down.
-fn own_name(ui: &Ui, p: &Palette, row: &Row, (at, open): (Rect, bool)) -> egui::Response {
-    let ink = if row.take { p.ink } else { p.ink_2 };
-    let (words, _) = cut_name(ui.painter(), &row.own, &p.labels, ink, at.width());
+fn own_name(ui: &Ui, p: &Palette, row: &Row, (at, place): (Rect, &Place<'_>)) -> egui::Response {
+    let (ink, open) = (if row.take { p.ink } else { p.ink_2 }, place.open);
+    let (words, _) = cut_name(ui.painter(), place.shown, &p.labels, ink, at.width());
     let middle = at.center().y;
     let tall = Rangef::point(middle).expand(words.size().y / 2.0 + 3.0);
     let at = Rect::from_x_y_ranges(at.x_range(), tall);

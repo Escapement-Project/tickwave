@@ -31,6 +31,12 @@ This is a debug probe connecting to a chip:
   each decoder found, and how many notes. [Press one](#the-lists) and its list opens over it. Press
   it again and the list shuts.
 
+If your capture comes from a simulator, each wire is named by its whole path, and most of that says the
+same for all of them. tickwave leaves out the scopes that every channel is in, so
+`testbench.board.i2c.scl` can be just `i2c.scl`. The whole path is over the name when you point at it.
+You can find a wire by either. What you copy has the whole one, and so does a recording you save, but a
+[picture](#saving-a-picture) has the names as you see them. A name you typed stays as you typed it.
+
 On the Open page, the corner has the recording's name as well. Press it to see how long the
 recording is, what it was converted from and how finely it tells time apart, and for everything else
 you can do with it: open another, save a picture, print it, see the keys, or change [how the page
@@ -227,9 +233,6 @@ To see how long a chip takes to answer, or how long a data line is steady before
 put cursor A on one edge and B on the other. Press Every pair between their flags, and a list opens
 with every such pair in the recording.
 
-If your capture comes from a simulator, the list leaves out the scopes that all its wires share, so
-`top.i2c.scl` can be just `scl` there.
-
 You don't need the cursors for it. "Time between two wires" at the foot opens the same list on the row
 you pressed last. It starts with the time from one rise to the next, which for a clock is its periods.
 
@@ -250,6 +253,10 @@ thousands, so the odd one out is easy to spot.
   which must not be too short, press "3 under". Press it again to list them all. To take the limit
   away, drag it off the right end, or empty it.
 - **Put the longest first.** The list is in order of time. The mark beside Copy sorts it by length.
+- **Add up what each took.** To see what a chip draws each time it wakes, choose the current as the
+  channel beside the pairs, and charge where it says "as it starts". Each pair has its charge, and
+  beside their number stands what they come to together. With a limit pressed, that's of those pairs
+  alone. The mark beside Copy then also puts the most or the least charge first.
 - **Take them with you.** Copy and Download give the pairs listed as a table, with the units in its
   heads.
 
@@ -258,8 +265,9 @@ between. A request that nobody answers before the next request is in no pair, an
 second answer. A line under the figures counts those, and the edges whose partner may be lost in a
 gap. Press one of them, and the list has only those edges.
 
-In a long capture, the list has the first 10,000 pairs, or the 1,000 longest or shortest, and says so.
-The bars, the figures and the limit count all of them.
+In a long capture, the list has the first 10,000 pairs, the 1,000 longest or shortest, or the 10,000
+with the most or the least charge, and says so. The bars, the figures, the limit and the charge beside
+the count are of every pair.
 
 Press Every pair again to close the list. If you're merging captures, save the merge first.
 
@@ -384,6 +392,15 @@ an entry, and its list opens at the time you're looking at:
 Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
 and the one before from anywhere in the view. Each row has a small trace of what one channel did
 just then, and what that channel read as the row's item starts. Choose the channel in the list's head.
+
+If that channel is analog, "as it starts" over the figures is a dropdown too. Choose the least, the
+most or the mean over each row's own time, or the charge of a current, the energy of a power or the
+integral of anything else. That shows you the current during each I2C transfer, say, or the least supply
+voltage during each error. What you choose stays as you go from list to list, and Copy and Download give
+it as a column.
+
+The last three also have their sum over all the rows, beside their number. Rows that overlap each count
+in full. A list of so many items that only the ones in sight are decoded has no sum.
 
 **This window** keeps the list to what you see in the plot, and it follows as you move. A decoder's
 list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.
@@ -566,6 +583,26 @@ also has [its decode record](converter.md#writing-the-decode-into-the-recording)
 decoding done.
 
 To have one file from a link too, press Send it and Download the file.
+
+## Undo and redo
+
+On the Open page and in the [native viewer](native-viewer.md), Ctrl+Z takes back the last change you made,
+and Ctrl+Shift+Z makes it again. On a Mac, it's Cmd. Both are under the recording's name too, where Undo
+says what it would take back. That's the way to them on a phone.
+
+When you take a note, a decoder or a row away, or trim a channel, a line says so for 8
+seconds, with Undo beside it. If what comes back lies outside the window, the view goes there.
+
+Undo covers what Save would write: your notes, the decoders and their settings, the errors you expect,
+the rows and the persistence views. On a capture, that's also the channels' names and units, which of them
+you keep, and how they're moved and trimmed. It leaves alone where you look, the cursors and the
+[settings](#settings).
+
+- **One drag is one step**, and so is a run of presses on an arrow key.
+- **You can go back past a Save**, to how the recording was when you opened it. When you save a capture
+  or a merge, you go on with the recording that Save made, and Undo starts over. It also does when you add
+  a recording, or a channel worked out from others.
+- **In a field, the keys take back what you typed there.** A note you're writing counts once you add it.
 
 ## Opening a recording
 
@@ -780,6 +817,32 @@ scale moves them all, and a double click fits each to what's in view.
 Save keeps your rows in the sidecar. [Overlays](../../ANNOTATIONS.md#overlays) says how to write one
 by hand, with a name for the row and a look for each line.
 
+### A digital channel from an analog one
+
+A decoder takes digital channels, and so does a list of edges. If you recorded a line as an analog
+channel only, you can make a digital one from it. You set two levels: the new channel goes high when the
+trace gets up to one, and low when it gets down to the other. Noise between the two changes nothing. On
+the Open page and in the [native viewer](native-viewer.md):
+
+1. Right-click the trace, and choose Digital from V…, where V is your channel. On a touch screen it's in
+   the sheet that the row's name opens. You can also press + Row, then A channel worked out from others…,
+   and choose Digital.
+2. The two levels are now on the trace, a third and two thirds of the way between its low voltage and its
+   high one. Drag them, or type them in the fields under the trace. The row there is what you get, and it
+   says how many edges that makes in the whole recording. If noise or a small pulse gives you edges you
+   don't want, move the levels further apart.
+3. Point at an edge for the sample that made it, with its time and its value.
+4. Type a name over the one that's there, and press Add the row. To leave it all as it was, press Escape.
+
+If you want one level alone, drag the two together. Drag up from there to take the high one away again,
+or down for the low one.
+
+The new channel is one like any other: put a decoder on it, measure it, list its pulses. Your analog
+channel stays as it was recorded. Press the new one's name to see the levels it was made at. There, Change
+its levels… brings them back on the trace, and Take it out removes the channel. In a capture that you
+haven't saved yet, that's Remove. The converter can [make one too](converter.md#a-digital-channel-from-an-analog-one),
+and its docs say how exact the edges are.
+
 ## Settings
 
 On the Open page, press Ctrl+, or choose Settings… under the recording's name. What you change there
@@ -800,7 +863,7 @@ the list stays decoded, and the line under it says how much of it.
 
 For the plot's keys, click in the plot first, or press Tab until you get to it. With Tab, it shows
 the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd, except
-Ctrl+, on the Open page.
+Ctrl+, and the two for [undo and redo](#undo-and-redo) on the Open page.
 
 | In | Key | What it does |
 |---|---|---|
@@ -824,6 +887,8 @@ Ctrl+, on the Open page.
 | A row's lower edge | Home, End | the least height, the greatest |
 | A row's lower edge | Enter | the usual height |
 | A row's lower edge | . , > < | take a cursor along that row's edges |
+| A level of a new digital channel | ↑ ↓, Page Up, Page Down | move the level, ten times as far with Page Up and Page Down |
+| A level of a new digital channel | Escape | put the levels away, and add nothing |
 | An analog scale | ↑ ↓, + − | move the values, faster with Shift; zoom them |
 | An analog scale | Enter, Home | fit what's in view; show the whole range |
 | A decoder's name | Enter | open its settings |
@@ -831,6 +896,7 @@ Ctrl+, on the Open page.
 | Anywhere in the view | M | show what each channel does from A to B, or reads at A alone, or put the list away |
 | Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
+| Anywhere on the Open page but a field | Ctrl+Z, Ctrl+Shift+Z | take back the last change, or make it again |
 | Anywhere on the Open page | Ctrl+, | open the [settings](#settings), or shut them |
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the item, note or pair after the one selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |

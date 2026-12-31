@@ -4,7 +4,8 @@
 // pointer. The arrows move, Enter takes, Escape closes and gives the focus back to the button.
 
 import { autoUpdate, computePosition, flip, offset, shift, size, type ReferenceElement } from "@floating-ui/dom";
-import { el } from "./dom.ts";
+import type { Name } from "../render/names.ts";
+import { el, named, sayWhole } from "./dom.ts";
 
 /** A place on screen. */
 export interface Point {
@@ -16,6 +17,8 @@ export interface Point {
  * `aria-keyshortcuts` takes it ("ArrowUp") and as the menu shows it ("↑"), or the gesture. */
 export interface MenuItem {
   readonly label: string;
+  /** That with each channel's name whole, where it has one: over it, and for a screen reader. */
+  readonly whole?: string;
   readonly keys?: string;
   readonly shows?: string;
   readonly gesture?: string;
@@ -29,7 +32,7 @@ export interface MenuItem {
   /** It is a choice, on or off as this has it: pressed, it turns and its menu stays. */
   readonly ticked?: boolean;
   /** What it and those after it are of, said over it, where that isn't what the menu is of. */
-  readonly of?: string;
+  readonly of?: string | Name;
   /** Is given its element, to put more in it. */
   made?(e: HTMLElement): void;
   run(): void;
@@ -46,6 +49,7 @@ export const MENU_CSS = `
 .menu-list [role=menuitem][aria-disabled=true] { cursor: default; }
 .menu-list [role=menuitem][aria-disabled=true] > :not(.why) { opacity: .45; }
 .menu-list .lit { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
+.menu-list [role=menuitem] > svg { flex: none; align-self: center; }
 .menu-list input { flex: none; align-self: center; width: 14px; height: 14px; margin: 0; pointer-events: none; accent-color: var(--ink, CanvasText); }
 .menu-list .keys, .menu-list .why { color: var(--ink-2, GrayText); }
 .menu-list .says { flex: none; width: 9.5em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--ink-2, GrayText); font-variant-numeric: tabular-nums; }
@@ -166,13 +170,13 @@ abstract class Popover {
  * `part` naming its place. */
 export class Menu extends Popover {
   readonly #items: () => readonly MenuItem[];
-  readonly #of: () => string | null;
+  readonly #of: () => string | Name | null;
   #entries: HTMLElement[] = [];
   readonly #runs = new Map<HTMLElement, () => void>();
 
   /** `place` names the surface it is on ("corner", "selected", ...): the button's and the list's
    * parts carry it. `of` is what its entries are about, over them. */
-  constructor(place: string, name: string, items: () => readonly MenuItem[], boundary: () => Element | null, of: () => string | null = () => null) {
+  constructor(place: string, name: string, items: () => readonly MenuItem[], boundary: () => Element | null, of: () => string | Name | null = () => null) {
     const button = el("button", "menu-button", "⋯");
     button.type = "button";
     button.setAttribute("part", `button menu-button ${place}-menu-button`);
@@ -212,6 +216,7 @@ export class Menu extends Popover {
       } else if (item.gesture) e.append(el("span", "keys", item.gesture));
       if (item.disabled) e.setAttribute("aria-disabled", "true");
       if (item.title) e.title = item.title;
+      sayWhole(e, item.label, item.whole);
       item.made?.(e);
       const run = () => {
         if (item.disabled) return;
@@ -226,14 +231,15 @@ export class Menu extends Popover {
       return e;
     });
     const of = this.#of();
-    const head = (words: string) => {
-      const h = el("div", "of", words);
-      h.title = words;
+    const head = (of: string | Name) => {
+      const { shown, whole } = named(of);
+      const h = el("div", "of", shown);
+      h.title = whole;
       h.setAttribute("aria-hidden", "true");
       return h;
     };
     this.list.replaceChildren(...(of === null ? [] : [head(of)]), ...this.#entries.flatMap((e, i) => (items[i].of === undefined ? [e] : [head(items[i].of), e])));
-    if (of !== null) this.list.setAttribute("aria-label", of);
+    if (of !== null) this.list.setAttribute("aria-label", named(of).whole);
   }
 
   /** Its entries as they are now, where it's open: the one that has the focus keeps it. */
@@ -276,10 +282,10 @@ export class Menu extends Popover {
 export class ContextMenu extends Menu {
   #at: Point = { x: 0, y: 0 };
   #back: () => void = () => {};
-  readonly #given: { of: string; items: readonly MenuItem[] };
+  readonly #given: { of: string | Name; items: readonly MenuItem[] };
 
   constructor(name: string, boundary: () => Element | null) {
-    const given = { of: name, items: [] as readonly MenuItem[] };
+    const given = { of: name as string | Name, items: [] as readonly MenuItem[] };
     super("context", name, () => given.items, boundary, () => given.of);
     this.#given = given;
     // Another right click is on what lies under it, or on the page, not on its entries.
@@ -297,7 +303,7 @@ export class ContextMenu extends Menu {
   }
 
   /** Opens at a point on screen, over `items` of what `of` names, `back` giving the focus back. */
-  openAt(at: Point, of: string, items: readonly MenuItem[], back: () => void): void {
+  openAt(at: Point, of: string | Name, items: readonly MenuItem[], back: () => void): void {
     this.close(false);
     [this.#at, this.#back] = [at, back];
     Object.assign(this.#given, { of, items });

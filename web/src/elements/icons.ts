@@ -38,7 +38,9 @@ const PATHS = {
   expected: "M4.8 4.8l6.4 6.4M11.2 4.8l-6.4 6.4M1.8 8h12.4",
   back: "M13 8H3M7 4 3 8l4 4",
   forward: "M3 8h10M9 4l4 4-4 4",
-  reset: "M6.5 3 3 6.5 6.5 10M3 6.5h6.2a3.6 3.6 0 0 1 0 7.2H7",
+  undo: "M6 3.2 3 6.2l3 3M3 6.2h6.4a3.7 3.7 0 0 1 0 7.4H6",
+  redo: "M10 3.2l3 3-3 3M13 6.2H6.6a3.7 3.7 0 0 0 0 7.4H10",
+  reset: "M3 2.6v3.2h3.2M3.2 5.6a5.4 5.4 0 1 1-.6 3.2",
   whole: "M2 3v10M14 3v10M4.5 8h7M6.7 5.7 4.4 8l2.3 2.3M9.3 5.7 11.6 8l-2.3 2.3",
   fold: "M1.5 12h4V4h5v8h4M1.5 12h5.6V4h1.8v8h5.6",
   send: "M8 10V2M5 4.8 8 1.9l3 2.9M4.8 7.2H3v6.6h10V7.2h-1.8",
@@ -56,7 +58,11 @@ const PATHS = {
   join: "M2 3.5h12M2 6.8h12M4.5 12h7M8 8.5v7",
   worked: "M2 4.5h4M4 2.5v4M10 4.5h4M2.5 10.1l3 3M5.5 10.1l-3 3M10 10.4h4M10 12.8h4",
   keyboard: "M1.8 4h12.4v8H1.8zM4.6 6.8h.01M8 6.8h.01M11.4 6.8h.01M5.2 9.5h5.6",
+  levels: "M1 12h4V4h5v8h5",
 } as const;
+
+/** A finer line, dashed, across one. */
+const DASHED: Partial<Record<keyof typeof PATHS, string>> = { levels: "M1 8h14" };
 
 export type IconName = keyof typeof PATHS;
 
@@ -70,9 +76,18 @@ export function icon(name: IconName): SVGSVGElement {
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("aria-hidden", "true");
   svg.classList.add("ic");
-  const path = document.createElementNS(SVG, "path");
-  path.setAttribute("d", PATHS[name]);
-  svg.append(path);
+  const path = (d: string) => {
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+    return p;
+  };
+  path(PATHS[name]);
+  const dashed = DASHED[name];
+  if (dashed) {
+    const line = path(dashed);
+    for (const [of, is] of [["stroke-dasharray", "2 2"], ["stroke-width", "1"], ["stroke-linecap", "butt"]]) line.setAttribute(of, is);
+  }
   return svg;
 }
 

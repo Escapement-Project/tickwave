@@ -6,7 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Button, Context, Id, Layout, OpenUrl, Popup, PopupKind, Pos2, SetOpenCommand, Ui,
+    self, Align, Button, Context, Id, Layout, OpenUrl, Popup, PopupKind, Pos2, Role,
+    SetOpenCommand, Ui, WidgetInfo,
 };
 use escapement_tickwave_decode::recipe::{Analysis, Input, Recipe};
 use escapement_tickwave_egui::controls::menu_item;
@@ -268,7 +269,7 @@ impl Capture {
     }
 
     fn item_items(&mut self, ui: &mut Ui, item: &SelectedItem) {
-        heading(ui, &item.label);
+        heading(ui, &item.label, &item.label);
         if entry(ui, "Copy its value", None, None, None) {
             ui.ctx().copy_text(item.label.clone());
         }
@@ -337,7 +338,8 @@ impl Capture {
     }
 
     fn note_items(&mut self, ui: &mut Ui, id: &str) {
-        heading(ui, self.navigating.navigation.title(id).unwrap_or(id));
+        let title = self.navigating.navigation.title(id).unwrap_or(id);
+        heading(ui, title, title);
         // A program writes its own again: the reader's stands for it.
         let (words, about): (_, fn(String) -> About) =
             match self.navigating.navigation.generated(id) {
@@ -476,7 +478,8 @@ impl Capture {
         browser: Result<ToBrowser, &'static str>,
     ) {
         let length = self.time(span.end - span.start);
-        heading(ui, &format!("A to B, {length}"));
+        let title = format!("A to B, {length}");
+        heading(ui, &title, &title);
         if entry(ui, "Zoom to it", None, None, None) {
             self.state.go(navigation::around(span.clone(), self.length));
         }
@@ -566,16 +569,18 @@ fn short(name: &str) -> (bool, String) {
     (cut, short)
 }
 
-/// What the entries under it are for, at their words, which stand in from their buttons' edges.
-pub(super) fn heading(ui: &mut Ui, name: &str) {
+/// What the entries under it are for, at their words, which stand in from their buttons' edges: its
+/// `name`, and the `whole` of it on hover and for a screen reader.
+pub(super) fn heading(ui: &mut Ui, name: &str, whole: &str) {
     let (cut, short) = short(name);
     let inset = ui.spacing().button_padding.x;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(inset);
         let words = ui.weak(short);
-        if cut {
-            words.on_hover_text(name);
+        if cut || name != whole {
+            words.widget_info(|| WidgetInfo::labeled(Role::Label, true, whole));
+            words.on_hover_text(whole);
         }
     });
 }

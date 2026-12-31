@@ -14,6 +14,7 @@ use escapement_tickwave_egui::view::format::header::Header;
 use escapement_tickwave_egui::view::shape::ChannelShape;
 use escapement_tickwave_egui::{Folded, SelectedItem};
 use escapement_tickwave_format::edit::{self, Fields};
+use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_viewing::{
     Channel, Decoding, Item, Persistence, Shown, Times, Viewer, Viewing, decoding, stamp,
 };
@@ -116,7 +117,7 @@ impl Capture {
             hand: document.map(|d| d.carrying().0),
             agents_gone: document.map_or(0, Document::agents_gone),
             persistence: self.folding.shown().map(|id| {
-                let label = self.folding.lays.named().map(|(name, _)| name);
+                let label = self.folding.lays.named(By::Whole).map(|(name, _)| name);
                 let folded = self.folding.folded.clone().filter(|f| f.id == *id);
                 (id.to_owned(), label, folded)
             }),

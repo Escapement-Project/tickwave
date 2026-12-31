@@ -3,6 +3,7 @@
 
 import type { Analyses, AnalysisInfo } from "../decode/protocol.ts";
 import { LENGTHS_NAME } from "../render/lengths.ts";
+import type { Name } from "../render/names.ts";
 import { NAME_IN, NAME_X, type ListRow, type RowList } from "../render/listed.ts";
 import { depthOf, rowsOf, topsOf, wiresOf, without, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
 import type { RecordingInfo } from "../source.ts";
@@ -19,12 +20,12 @@ const OVER_COLUMN = 10;
 
 /** What the rows are made from. Channels are by their place in the recording. */
 export interface Listing {
-  /** The channels with a row, in order, and what the row is named: an overlaid row's is its first
+  /** The channels with a row, in order, and what the row is called: an overlaid row's is its first
    * trace's. */
-  readonly channels: ReadonlyMap<number, string>;
-  /** Every name in the recording, by place, and what a channel shows under. */
+  readonly channels: ReadonlyMap<number, Name>;
+  /** Every name in the recording, by place, and what a channel is called. */
   readonly info: Pick<RecordingInfo, "channels">;
-  readonly shown: (channel: number) => string;
+  readonly called: (channel: number) => Name;
   /** The group each channel is of, where the view shapes a merge. */
   readonly groups: ReadonlyMap<number, string>;
   readonly analyses: Analyses | null;
@@ -34,6 +35,9 @@ export interface Listing {
   readonly kept: ReadonlySet<string>;
   /** The digital channels with a row of how long each pulse lasts, under their own. */
   readonly lengths: ReadonlySet<number>;
+  /** The form that makes a digital channel from the analog one `of` (levels-form.ts), under the row `under`
+   * or in the place of `instead`. */
+  readonly levels: { readonly of: number; readonly under: number; readonly instead: number | null } | null;
   /** The groups whose rows are put away, by name: their heads stay. */
   readonly shut: ReadonlySet<string>;
   /** The analyses open, those open by themselves, and those without a row, by id. */
@@ -127,6 +131,7 @@ export function listOf(from: Listing): Listed {
   });
   const wide = from.width >= BESIDE_AT;
   const channel = wide || from.grips ? NAME_X : OVER_COLUMN;
+  if (from.levels) putLevels(rows, from.levels);
   const heads = tops.flatMap((top, of) => {
     const group = groupOf(top);
     const first = wiresOf(top, table)[0];
@@ -145,6 +150,18 @@ export function listOf(from: Listing): Listed {
     },
     blocks: tops.map((top, of) => ({ channels: wiresOf(top, table).map((w) => channels[w]), group: groupOf(top), kept: of < kept.length })),
   };
+}
+
+/** Has the form that makes a digital channel stand among `rows`: where the one it changes does, else under
+ * its trace. */
+function putLevels(rows: ListRow[], { of, under, instead }: NonNullable<Listing["levels"]>): void {
+  const at = (channel: number | null) => rows.findIndex(({ row }) => "channel" in row && row.channel === channel);
+  const [was, trace] = [at(instead), at(under)];
+  if (was < 0 && trace < 0) return;
+  const { whole: _, ...stood } = rows[was < 0 ? trace : was];
+  const line = { ...stood, row: { kind: "levels", of } as const, name: "", beside: "", depth: null, folds: false };
+  if (was < 0) rows.splice(trace + 1, 0, line);
+  else rows.splice(was, 1, line);
 }
 
 /** `row` with its channels by their place in the recording, and its analyses by theirs. */
@@ -175,11 +192,16 @@ function listed(from: Listing, row: ViewRow, { of, top, own, reads, depths, alon
   const decoders = from.analyses?.analyses ?? [];
   const inTree = own.length > 1 && "group" in top;
   const base = { row, of, beside: "", depth: inTree ? 0 : null, folds: false, place: null };
-  if (row.kind === "channel" || row.kind === "wire") return { ...base, name: from.channels.get(row.channel)! };
+  const names = (channels: readonly number[], by: string) => (["shown", "whole"] as const).map((is) => channels.map((c) => from.called(c)[is]).join(by));
+  if (row.kind === "channel" || row.kind === "wire") {
+    const { shown, whole } = from.channels.get(row.channel)!;
+    return { ...base, name: shown, whole: { name: whole } };
+  }
   if (row.kind === "more") {
     if (row.analyses.length === 0) return { ...base, name: "Fewer", folds: true };
     const count = row.analyses.length + row.wires.length;
-    return { ...base, name: `${count} more`, beside: [...row.wires.map(from.shown), ...row.analyses.map((k) => decoders[k].label)].join(", "), folds: true };
+    const [beside, whole] = names(row.wires, ", ").map((wires) => [...(wires === "" ? [] : [wires]), ...row.analyses.map((k) => decoders[k].label)].join(", "));
+    return { ...base, name: `${count} more`, beside, whole: { beside: whole }, folds: true };
   }
   const a = decoders[row.analysis];
   // None where those it stands on are left out of its rows.
@@ -191,7 +213,7 @@ function listed(from: Listing, row: ViewRow, { of, top, own, reads, depths, alon
   const inside = a.listed.length > 1 || a.listed.some(([, , , bits]) => bits !== null);
   const wiresShow = own.some((r) => r.kind === "wire");
   const shut = !from.open.has(a.id) && row.analysis !== citing;
-  const under = a.reads === null ? (wiresShow ? "" : reads[row.analysis].map(from.shown).join(" ")) : `on ${decoders[a.reads].label}`;
-  return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), folds: row.analysis !== citing && (inside || (alone && !from.wires)), place };
+  const [under, whole] = a.reads === null ? names(wiresShow ? [] : reads[row.analysis], " ") : [`on ${decoders[a.reads].label}`];
+  return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), ...(shut && { whole: { beside: whole } }), folds: row.analysis !== citing && (inside || (alone && !from.wires)), place };
 }
 

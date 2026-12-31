@@ -22,7 +22,7 @@ use crate::carry::{self, Opens};
 use crate::convert::Progress;
 use crate::folders::filename;
 use crate::merge::stem_of;
-use crate::sidecar::Sidecar;
+use crate::sidecar::{Agents, Sidecar};
 use crate::source::Source;
 
 /// Where a document's notes are kept, and Save writes them.
@@ -180,7 +180,7 @@ impl Document {
             Output::Sidecar => sidecar::beside(&recording),
             Output::SidecarCopy => self.baseline.path.clone(),
             Output::RecordingCopy => {
-                let sidecar = (&self.standing, &*self.gone);
+                let sidecar = (&self.standing, &self.agents);
                 let kept = opening(&self.opens, &self.hand, sidecar, &self.home, &self.header);
                 match kept.is_ok_and(|(hand, was, _)| as_it_came(&self.home, &was, &hand)) {
                     true => named("copy"),
@@ -262,7 +262,7 @@ impl Document {
         known: Option<Arc<Known>>,
     ) {
         let baseline = Arc::clone(&self.baseline);
-        let (standing, gone) = (Arc::clone(&self.standing), self.gone.clone());
+        let (standing, agents) = (Arc::clone(&self.standing), self.agents.clone());
         let leaves = self.leaves_agents(output);
         let capture = self.capture.clone();
         let viewer = Arc::clone(&self.viewer);
@@ -277,7 +277,7 @@ impl Document {
         let cutting = Arc::clone(&progress);
         self.run(ctx, "write annotations", After::Other, move || {
             let (hand, mut sidecar, said) =
-                opening(&opens, &hand, (&standing, &gone), &home, &header)?;
+                opening(&opens, &hand, (&standing, &agents), &home, &header)?;
             if leaves {
                 sidecar = Arc::new(without_agents(&sidecar, &hand, &header)?);
             }
@@ -287,7 +287,7 @@ impl Document {
                     // A sidecar of its own on disk is replaced; anything else is written new, with
                     // its includes, where it is to go, and over a file there once the reader says.
                     if home == (Home::File { placed: true }) {
-                        sidecar.replace(&hand, &gone, |new| {
+                        sidecar.replace(&hand, &agents, |new| {
                             new.check_size(&hand)?;
                             check(&hand, &new.included(), &header, false).map(drop)
                         })?;
@@ -409,12 +409,12 @@ fn without_agents(sidecar: &Sidecar, hand: &str, header: &Header) -> Result<Side
     }
 }
 
-/// `hand` with how the recording opens as `opens` has it, the sidecar it goes in, `standing` without
-/// the notes `gone`, and what Save says of it.
+/// `hand` with how the recording opens as `opens` has it, the sidecar it goes in, `standing`, which has
+/// the changes to the notes of `agents`, and what Save says of it.
 fn opening(
     opens: &Opens,
     hand: &str,
-    (standing, gone): (&Arc<Sidecar>, &[String]),
+    (standing, agents): (&Arc<Sidecar>, &Agents),
     home: &Home,
     header: &Header,
 ) -> Result<(String, Arc<Sidecar>, Option<String>), String> {
@@ -424,7 +424,7 @@ fn opening(
     // wrote, which is checked with the includes as they are now.
     let sidecar = match home {
         Home::File { placed: true } => {
-            let now = Sidecar::including(standing.path.clone(), hand.clone()).without(gone);
+            let now = Sidecar::including(standing.path.clone(), hand.clone()).with(agents);
             Arc::new(Sidecar {
                 hand: standing.hand.clone(),
                 ..now

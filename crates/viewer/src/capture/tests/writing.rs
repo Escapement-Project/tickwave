@@ -7,7 +7,7 @@ use super::*;
 const SIZE: egui::Vec2 = egui::vec2(1440.0, 900.0);
 /// One note, and a decoder that reads TX at 115,200 baud: the page's e2e/writing.spec.ts has the
 /// same.
-const SIDECAR: &str = r#"# Kept as it is.
+pub(super) const SIDECAR: &str = r#"# Kept as it is.
 format = "tickwave-annotations/1.1"
 recording_id = "blake3:3c5eabd275573da6dcbef563a0bca6b27646466225b3f4127ee1a70193ae4c6c"
 
@@ -52,14 +52,14 @@ fn uart_in(size: egui::Vec2) -> Option<(tempfile::TempDir, Scene)> {
 }
 
 /// `uart` with the byte on the card.
-fn on_item() -> Option<(tempfile::TempDir, Scene)> {
+pub(super) fn on_item() -> Option<(tempfile::TempDir, Scene)> {
     let (dir, mut scene) = uart()?;
     scene.go_to_byte();
     Some((dir, scene))
 }
 
 impl Scene {
-    fn go_to_byte(&mut self) {
+    pub(super) fn go_to_byte(&mut self) {
         let t = Instant::now();
         loop {
             let (decode, state) = self.decoding.decode.as_mut().unwrap();
@@ -87,13 +87,13 @@ impl Scene {
         nodes.iter().find(of).expect("a card").label.clone()
     }
 
-    fn focused(&mut self) -> String {
+    pub(super) fn focused(&mut self) -> String {
         let nodes = self.seen().0;
         let at = nodes.iter().find(|n| n.focused);
         at.map_or_else(String::new, |n| n.label.clone())
     }
 
-    fn key(&mut self, key: egui::Key) {
+    pub(super) fn key(&mut self, key: egui::Key) {
         self.whole(vec![pressed(key)]);
         self.whole(vec![]);
     }
@@ -106,12 +106,12 @@ impl Scene {
         });
     }
 
-    fn types(&mut self, words: &str) {
+    pub(super) fn types(&mut self, words: &str) {
         self.whole(vec![egui::Event::Text(words.into())]);
     }
 
     /// The Note of an item's card pressed, and the form there.
-    fn note(&mut self) {
+    pub(super) fn note(&mut self) {
         self.press("Note");
         self.begun();
     }
@@ -120,7 +120,7 @@ impl Scene {
         self.cursors.resolved_ticks()
     }
 
-    fn file(&self) -> String {
+    pub(super) fn file(&self) -> String {
         self.document().unwrap().text().to_owned()
     }
 
@@ -1393,7 +1393,7 @@ fn the_keyboard_alone_adds_changes_and_removes_a_note() {
 }
 
 /// A sidecar whose generator file holds one line with a label, a kind and a text.
-fn events_copy() -> (tempfile::TempDir, PathBuf) {
+pub(super) fn events_copy() -> (tempfile::TempDir, PathBuf) {
     let (dir, recording) = identify_copy(false);
     let hand = format!(
         "format = \"tickwave-annotations/1\"\nrecording_id = \"{CONTENT}\"\n\

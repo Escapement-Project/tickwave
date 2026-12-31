@@ -21,7 +21,7 @@ use super::*;
 use crate::testing::Gate;
 
 /// session50-cut converted, its analog channels named VDD and VI, Save writing to `to`.
-fn shaped(to: &Path) -> (Context, App) {
+pub(super) fn shaped(to: &Path) -> (Context, App) {
     let ctx = desktop_context();
     let mut app = app(None);
     crate::testing::set_save_to(&ctx, to.to_owned());
@@ -46,7 +46,7 @@ fn enter_typed(app: &mut App, ctx: &Context, label: &str, text: &str) {
     enter(app, ctx, label);
 }
 
-fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
+pub(super) fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
     app.tab
         .capture
         .as_mut()
@@ -57,7 +57,7 @@ fn list(app: &mut App) -> &mut crate::capture_list::Shaping {
 }
 
 /// The names of the channels taken, as the reader sees them, in the order of the rows.
-fn rows(app: &App) -> Vec<String> {
+pub(super) fn rows(app: &App) -> Vec<String> {
     let capture = app.tab.capture.as_ref().unwrap();
     let list = capture.stage.shaping().unwrap();
     let typed = list.names();
@@ -69,7 +69,7 @@ fn rows(app: &App) -> Vec<String> {
 }
 
 /// The conversion that adds a channel landed.
-fn added(app: &mut App, ctx: &Context) {
+pub(super) fn added(app: &mut App, ctx: &Context) {
     until(app, ctx, "the conversion begun", |app| {
         app.tab.opening.is_some()
     });
@@ -287,11 +287,20 @@ fn a_channel_worked_out_moves_with_what_it_is_from() {
     let [i, vi, _] = lie(&app);
     assert_eq!(i, vi);
     let (c, _) = list(&mut app).channel_named("VI").unwrap();
+    let (worked, _) = list(&mut app).channel_named("I").unwrap();
     list(&mut app).shape.set_offset(c, 1000);
     run_until(&mut app, &ctx, SIZE, "VI moved", |app| {
         lie(app)[1] == vi + 1000
     });
     assert_eq!(lie(&app), [vi + 1000, vi + 1000, 3000]);
+    let shape = &mut list(&mut app).shape;
+    shape.set_keep(c, Some(2000..9000));
+    assert_eq!(
+        shape.keep(worked),
+        Some(2000..9000),
+        "nor has it what VI drops"
+    );
+    shape.set_keep(c, None);
     listed(&mut app, &ctx, "on-i", 3000);
 
     press(&mut app, &ctx, "Save");

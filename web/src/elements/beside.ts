@@ -1,26 +1,34 @@
 // What stands beside each row of the shelf's list: what one channel did around the row's item,
-// small, and what it read there. The channel is chosen in the list's head, over the traces.
+// small, and what it read there. The channel is chosen in the list's head, over the traces, and over
+// the figures what they are: what it reads as the item starts, or of an analog one its least, its
+// most, its mean or its total over the item.
 
 import type { TraceStretch } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
 import { readAt } from "../prober.ts";
 import { formatMarks, formatValue } from "../readouts.ts";
-import { unscoped } from "../render/fit.ts";
+import type { Name } from "../render/names.ts";
 import { SmallTraces, type Recorded, type SmallRow } from "../render/small.ts";
-import type { AnalogChannel } from "../source.ts";
-import { el } from "./dom.ts";
+import { isAbort, type AnalogChannel } from "../source.ts";
+import { cutChosen, el, optionOf } from "./dom.ts";
+import { readFigures, type Figured } from "./figured.ts";
+import { FINGER_PX } from "./finger.ts";
+import { widestValue } from "./measure-rows.ts";
 import { valueAt } from "./measured.ts";
 
 /** The recording beside whose list the traces stand, as the view shows it. */
 export interface Beside extends Recorded {
   readonly palette: Palette;
-  /** The name channel `index` shows under. */
-  name(index: number): string;
+  /** What channel `index` is called. */
+  name(index: number): Name;
 }
 
 export interface BesideRow extends SmallRow {
   readonly value: HTMLElement;
 }
+
+/** The height of the line that says what the figures are, CSS pixels. */
+export const FIGURED = 18;
 
 export const BESIDE_CSS = `
 .list .beside { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-2, GrayText); white-space: nowrap; }
@@ -30,9 +38,15 @@ export const BESIDE_CSS = `
 .list .row > .value { text-align: right; font-size: 12.5px; overflow: hidden; }
 .list .row > canvas { background: var(--surface, Canvas); }
 .list:not(.traced) .row > :is(.value, canvas) { display: none; }
+/* As high as the words it stands in place of: its own height reaches over what is around it. */
+.list .figured select { height: 24px; min-height: 0; vertical-align: top; margin-block: ${(FIGURED - 24) / 2}px; padding: 0; border-color: transparent; background: none; color: var(--ink, CanvasText); font-size: 12.5px; font-weight: 600; text-align-last: right; field-sizing: content; }
+.list .figured select:hover { border-color: var(--rule, GrayText); }
+.list .figured select:focus-visible { outline-offset: -2px; }
 .list .row[aria-selected=true] > canvas { outline: 2px solid var(--ink, CanvasText); outline-offset: -2px; }
 .narrow .list .beside select { min-width: 0; height: 36px; font-size: 16px; text-overflow: ellipsis; }
 .narrow .list .beside .figures { display: none; }
+.narrow .list .figured select { font-size: 16px; }
+@media (pointer: coarse) { .list .figured select { margin-block: ${(FIGURED - FINGER_PX) / 2}px; } }
 `;
 
 /** In place of a channel's index: every wire the rows are of, and none. */
@@ -42,8 +56,15 @@ const NOTHING = -2;
 /** What a value the recording can't give reads as. */
 const NONE = "\u2013";
 
+/** What the figure is of a channel that has no others. */
+const STARTS = "as it starts";
+
 export class BesideRows {
   readonly el = el("label", "beside");
+  /** What the figure beside each row is. */
+  readonly figured = el("span", "figured");
+  readonly #starts = el("span", null, STARTS);
+  readonly #figures = el("select", null);
   readonly #select = el("select", null);
   readonly #scale = el("span", "figures");
   readonly #traces: SmallTraces;
@@ -56,10 +77,16 @@ export class BesideRows {
   #index = NOTHING;
   /** The wires the rows are of, all of which are drawn while `#index` is `ALL`. */
   #wires: readonly number[] = [];
-  /** What each row's channel read, once that was asked for. */
+  /** The figure chosen of an analog channel, by its place among them, whichever channel that is; and
+   * where it isn't the first, that of the one drawn. */
+  #figure = 0;
+  #over: Figured | null = null;
+  /** What each row's channel read, once that was asked for; and the ask for those over the rows. */
   readonly #values = new Map<string, string>();
+  #reading: AbortController | null = null;
 
-  constructor(changed: () => void, fail: (e: unknown) => void) {
+  /** `changed` where there is more to draw, `chosen` where the reader chose another figure. */
+  constructor(changed: () => void, chosen: () => void, fail: (e: unknown) => void) {
     [this.#changed, this.#fail] = [changed, fail];
     this.#traces = new SmallTraces({ changed, fail });
     this.#select.dataset.key = "beside";
@@ -71,6 +98,14 @@ export class BesideRows {
       changed();
     });
     this.el.append(this.#select, this.#scale);
+    this.#figures.dataset.key = "figure";
+    this.#figures.setAttribute("aria-label", "Figure beside each row");
+    this.#figures.addEventListener("change", () => {
+      this.#figure = this.#figures.selectedIndex;
+      this.#choose();
+      chosen();
+    });
+    this.figured.append(this.#starts, this.#figures);
   }
 
   /** Draws from `of` from here on: the channel chosen, else all of `wires`, which the rows are of,
@@ -82,26 +117,58 @@ export class BesideRows {
     const index = wires.length > 0
       ? (named(this.#chosenOf) + 1 || (wires.length > 1 ? 0 : wires[0] + 1)) - 1
       : ([named(this.#chosen), find((c) => c.kind === "analog"), named(wire), find(() => true)].find((i) => i >= 0) ?? NOTHING);
-    if (index !== this.#index || of?.source !== this.#of?.source || of?.info !== this.#of?.info) this.#values.clear();
+    if (index !== this.#index || of?.source !== this.#of?.source || of?.info !== this.#of?.info) this.#forget();
     [this.#of, this.#index, this.#wires] = [of, index, wires];
+    this.#choose();
     const on = of !== null && index !== NOTHING;
     this.#traces.take(of, !on ? [] : index === ALL ? wires : [index]);
     const both = wires.length > 1;
-    const names = unscoped(channels.map((_, i) => of!.name(i)));
-    const options = JSON.stringify([both, channels.map((c, i) => [c.kind, names[i]])]);
+    const options = JSON.stringify([both, channels.map((c, i) => [c.kind, of!.name(i)])]);
     if (this.#select.dataset.says !== options) {
       this.#select.dataset.says = options;
-      const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [new Option(names[i], String(i))]));
+      const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [optionOf(of!.name(i), String(i))]));
       this.#select.replaceChildren(...(both ? [new Option("both wires", String(ALL))] : []), ...each);
     }
     this.#select.value = String(index);
+    cutChosen(this.#select);
     return on;
   }
 
   /** The rows' keys stand for others now. */
   clear(): void {
     this.#traces.clear();
+    this.#forget();
+  }
+
+  #forget(): void {
     this.#values.clear();
+    this.#reading?.abort();
+    this.#reading = null;
+  }
+
+  /** The figure over each row, where it isn't what the channel reads as the row starts: the same one
+   * while it is of the same channel by the same name. */
+  get over(): Figured | null {
+    return this.#over;
+  }
+
+  /** Has the figure be the one chosen, of the channel drawn, which may have none to choose of. */
+  #choose(): void {
+    const [of, index, c] = [this.#of, this.#index, this.#analog];
+    const { figures: words = [], orders = null } = c?.statistics ?? {};
+    [this.#starts.hidden, this.#figures.hidden] = [words.length > 0, words.length === 0];
+    if (this.#figures.dataset.says !== words.join()) {
+      this.#figures.dataset.says = words.join();
+      this.#figures.replaceChildren(...words.map((w) => new Option(w)));
+    }
+    if (words.length > 0) this.#figures.selectedIndex = this.#figure;
+    const was = this.#over;
+    if (!of || !c || words.length === 0 || this.#figure === 0) this.#over = null;
+    else {
+      const now: Figured = { source: of.source, index, channel: c, name: of.name(index).whole, word: words[this.#figure], orders: this.#figure === words.length - 1 ? orders : null };
+      if (!was || (Object.keys(now) as (keyof Figured)[]).some((k) => was[k] !== now[k])) this.#over = now;
+    }
+    if (this.#over !== was) this.#forget();
   }
 
   get #analog(): AnalogChannel | null {
@@ -109,11 +176,21 @@ export class BesideRows {
     return c?.kind === "analog" ? c : null;
   }
 
-  /** What takes the most room that a value may read. */
+  /** What takes the most room that a value may read, whichever figure is chosen: a choice leaves the
+   * others where they are, and itself. */
   get widest(): readonly string[] {
     const c = this.#analog;
     const s = this.#traces.scale;
-    return this.#index === ALL ? [] : !c ? ["high"] : s ? [this.#says(c, s.lo), this.#says(c, s.hi)] : [];
+    return this.#index === ALL ? [] : !c ? ["high"] : s ? [this.#says(c, s.lo), this.#says(c, s.hi), ...(c.statistics ? [this.widestTotal] : [])] : [];
+  }
+
+  /** The widest that what the channel adds up to gets. */
+  get widestTotal(): string {
+    const c = this.#analog;
+    if (!c?.statistics) return "";
+    const widest = widestValue(c, null, null, c.statistics.unit);
+    // Of values that are never below 0 it isn't either.
+    return (this.#traces.scale?.lo ?? -1) >= 0 ? widest.slice(1) : widest;
   }
 
   #says(c: AnalogChannel, v: number | null): string {
@@ -130,7 +207,8 @@ export class BesideRows {
     const [value, unit] = hi.split("\u00a0");
     const scale = lo === "" ? "" : `${unit !== undefined && lo.endsWith(`\u00a0${unit}`) ? lo.slice(0, -unit.length - 1) : lo}\u2013${value}${unit === undefined ? "" : `\u00a0${unit}`}`;
     if (this.#scale.textContent !== scale) this.#scale.textContent = scale;
-    this.el.title = `Beside each row, ${time(stretch[1])} of ${this.#index === ALL ? "both wires" : of.name(this.#index)}${scale ? `, ${scale}` : ""}`;
+    this.el.title = `Beside each row, ${time(stretch[1])} of ${this.#index === ALL ? "both wires" : of.name(this.#index).whole}${scale ? `, ${scale}` : ""}`;
+    if (this.#over) this.#readOver(this.#over, rows);
     for (const r of rows) {
       const says = this.#index === ALL ? "" : (this.#value(r) ?? "");
       if (r.value.textContent !== says) r.value.textContent = says;
@@ -141,7 +219,7 @@ export class BesideRows {
    * sample or edge, else read by itself. */
   #value(r: BesideRow): string | null {
     const had = this.#values.get(r.key);
-    if (had !== undefined) return had;
+    if (had !== undefined || this.#over) return had ?? null;
     const reads = this.#traces.at(r.key, (t) => ({ exact: t.tile!.kind === "samples" || t.tile!.kind === "edges", reads: readAt(t, r.start) }));
     if (reads === null) return null;
     if (reads.reads?.length === 1 || reads.exact) {
@@ -153,13 +231,34 @@ export class BesideRows {
     this.#values.set(r.key, "");
     void this.#read(of, index, r.start).then(
       (says) => {
-        if (this.#of?.source !== of.source || this.#index !== index || !this.#values.has(r.key)) return;
+        if (this.#of?.source !== of.source || this.#index !== index || this.#over || !this.#values.has(r.key)) return;
         this.#values.set(r.key, says);
         this.#changed();
       },
       (e: unknown) => this.#fail(e),
     );
     return "";
+  }
+
+  /** Reads the figure over those of `rows` that don't have it: as many as a turn takes, and the rest as
+   * they are drawn again. */
+  #readOver(figured: Figured, rows: readonly BesideRow[]): void {
+    const wanted = rows.filter((r) => !this.#values.has(r.key));
+    if (this.#reading || wanted.length === 0) return;
+    const reading = (this.#reading = new AbortController());
+    readFigures(figured, Float64Array.from(wanted.flatMap((r) => [r.start, r.end])), reading.signal).then(
+      (got) => {
+        if (reading !== this.#reading) return;
+        this.#reading = null;
+        got.forEach((says, i) => this.#values.set(wanted[i].key, says));
+        this.#changed();
+      },
+      (e: unknown) => {
+        if (reading !== this.#reading) return;
+        this.#reading = null;
+        if (!isAbort(e)) this.#fail(e);
+      },
+    );
   }
 
   async #read(of: Beside, index: number, tick: number): Promise<string> {

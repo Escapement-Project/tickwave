@@ -212,7 +212,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .pop.worked { width: 400px; }
 .drawn { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .drawn .less { stroke: var(--ink-2); }
-.makes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.makes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .makes button { display: grid; justify-items: center; gap: 2px; padding: 6px 4px 5px; border: 1px solid var(--rule); border-radius: 6px; background: none; color: var(--ink); font: inherit; cursor: pointer; }
 .makes button:hover { background: var(--wash); }
 .makes button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 600; background: var(--wash); }
@@ -222,7 +222,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .worked .in > label { font-weight: 600; }
 .worked .in > canvas { width: 150px; height: 28px; background: var(--wash); border-radius: 3px; }
 .worked .in > .link { grid-column: 2 / -1; justify-self: start; height: 30px; }
-.worked [hidden] { display: none; }
+.pop.worked [hidden] { display: none; }
 .worked .swap { display: grid; }
 .worked [data-by] { grid-area: 1 / 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 8px; }
 .worked [data-by].off { visibility: hidden; }
@@ -241,7 +241,7 @@ button.primary:hover, .button:hover { background: var(--wash); }
 .worked .out:has(> .problem:not([hidden])) > :not(.problem) { visibility: hidden; }
 .worked .end { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
 .worked .end input { font-size: 13.5px; }
-.worked .end .button { padding: 4px 14px; font-size: 13.5px; min-height: 30px; }
+.worked .end .button { grid-column: 2; padding: 4px 14px; font-size: 13.5px; min-height: 30px; }
 /* How the page works. What is said under a choice keeps the room of the longest it says, so nothing
    under it moves. */
 .pop.settings { width: 368px; gap: 18px; }
@@ -429,6 +429,7 @@ tickwave-view { margin: 12px 0; }
 /* The fields of a sheet: each beside its name. */
 .fields { display: grid; gap: 8px; }
 .fields[hidden], .fields [hidden] { display: none; }
+.fields:has(> .button) { display: flex; flex-wrap: wrap; }
 .fields :is(details, .fields) { margin: 0; }
 .fields summary { cursor: pointer; }
 .fields summary + .fields { margin-top: 8px; }
@@ -453,6 +454,8 @@ tickwave-view { margin: 12px 0; }
 .take-row.analog { position: relative; }
 .take-row.analog .says { position: absolute; left: calc(var(--own, 28px) + 28px); bottom: 100%; }
 .take-row.off .own { color: var(--ink-2); }
+/* The flags of two levels stand there (web/src/elements/capture.ts). */
+.take-row[data-levels] > :is(.name, .unit, .says) { visibility: hidden; }
 .take-all { display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
 /* A recording's head, over the band that drags it: what isn't pressed itself lets a press through. */
 .take-head { display: grid; grid-template-columns: var(--column) minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; height: 100%; font-size: 13px; pointer-events: none; }

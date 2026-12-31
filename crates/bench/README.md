@@ -62,6 +62,8 @@ covers one pattern that has cost a round of measurement on full-size captures:
   warm; each alone, the clock's level lines across many columns, the channel's line through its
   samples and its samples many to a column; and the decode worker's image of the fold;
 - the edges of an analog channel's 1 M noisy samples, at one level and between two;
+- the digital trace two levels give of an analog channel of 10 M samples over 1,600 columns, as one
+  of them is dragged, and its edges counted;
 - what a recording holds, told in statements: over a short SWD session, over a jittered clock's
   million edges with a pass that only reads them beside it, and over a clock with an analog channel.
 

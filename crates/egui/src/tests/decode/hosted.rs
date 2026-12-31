@@ -287,3 +287,34 @@ fn a_hosts_list_of_the_decoders_names_what_each_reads_and_opens_its_settings() {
     h.run_steps(3);
     assert!(crate::tests::form_open(&h), "SWD's form");
 }
+
+/// A host takes a change back by giving the decode the analyses it had, their rows where they were. One
+/// that can't be bound leaves them all as they are.
+#[test]
+fn a_host_puts_the_analyses_back() {
+    let mut h = hosted(false);
+    let had = h.state().decode.recipe();
+    let lies = |v: &Hosted, id: &str| v.decode.row_of(&v.decoded, id).map(|row| row.at.min);
+    let first = |v: &Hosted| v.drawn.as_ref().map(|(_, top)| *top);
+    assert_eq!(lies(h.state(), "swd"), first(h.state()));
+    assert_eq!(lies(h.state(), "none"), None);
+
+    let v = h.state_mut();
+    v.decode.take_off(&mut v.decoded, "swd");
+    h.run_steps(2);
+    assert_eq!(h.state().decode.recipe().analyses.len(), 0);
+    assert_eq!(lies(h.state(), "swd"), None);
+    let v = h.state_mut();
+    v.decode.take_recipe(&mut v.decoded, &had);
+    frames_until(&mut h, |v| lies(v, "swd").is_some() && finished(&v.decode));
+    assert_eq!(h.state().decode.recipe(), had);
+    assert_eq!(lies(h.state(), "swd"), first(h.state()));
+
+    let mut other = had.clone();
+    other.analyses.truncate(1);
+    other.analyses[0].decoder = "none".into();
+    let v = h.state_mut();
+    v.decode.take_recipe(&mut v.decoded, &other);
+    h.run_steps(2);
+    assert_eq!(h.state().decode.recipe(), had);
+}

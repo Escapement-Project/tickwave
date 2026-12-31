@@ -114,7 +114,8 @@ test("a moved channel's and a merge's are where they are drawn, and take as long
   tickwave("merge", "web/fixtures/energy.tickwave", SLOPES, "-o", file);
   const whole = await openTickwave(file);
   assert.deepEqual(await whole.swings(out(whole.info), TENTHS, 0, r.info.length * 96, ANY), timed(96));
-  assert.equal(await merged.level(out(merged.mergedInfo), "20", "10 %"), "20\u00a0%");
+  assert.deepEqual(await merged.level(out(merged.mergedInfo), "20", "10 %"), { says: "20\u00a0%", value: null });
+  assert.deepEqual(await merged.level(out(merged.mergedInfo), "250 mV", "1 V"), { says: "250\u00a0mV", value: 0.25 });
   assert.equal(await moved.level(0, "half", "10 %"), null);
 });
 

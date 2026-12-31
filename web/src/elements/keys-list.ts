@@ -29,7 +29,7 @@ const keys = ({ wheel, settings }: KeysOf): readonly (readonly [string, string])
   ["M", "What each channel does from A to B"],
   ["E", "Every pair of edges like A and B"],
   ["Esc", "Shut what is open, take the cursors away"],
-  ...(settings ? ([[`${zoomKey()} ,`, "The settings"]] as const) : []),
+  ...(settings ? ([[`${zoomKey()} Z`, "Take back the last change"], [`${zoomKey()} ⇧ Z`, "Make it again"], [`${zoomKey()} ,`, "The settings"]] as const) : []),
   ["?", "These keys"],
 ];
 

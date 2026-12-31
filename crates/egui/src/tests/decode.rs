@@ -7,6 +7,7 @@ mod card;
 mod carried;
 mod changed;
 mod expected;
+mod figured;
 mod find;
 mod hosted;
 mod later;

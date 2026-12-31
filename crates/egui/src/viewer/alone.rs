@@ -49,6 +49,49 @@ impl<T> Drop for Alone<T> {
     }
 }
 
+/// What is read in parts, and can be stopped to go on later from where it stands.
+pub(crate) enum Stage<T, W> {
+    Runs(Alone<T>, Arc<AtomicBool>),
+    /// It stands here.
+    Stands(W),
+    Ended,
+}
+
+impl<T: Send + 'static, W: Send + 'static> Stage<T, W> {
+    /// Has it go on, or stop soon and give where it stands. `read` goes on from there, told whether to
+    /// stop, and whether to drop it all.
+    pub(crate) fn goes(
+        &mut self,
+        viewer: &Viewer,
+        on: bool,
+        read: impl FnOnce(W, &Recording, (&AtomicBool, &AtomicBool), &dyn Fn(T)) + Send + 'static,
+    ) {
+        *self = match std::mem::replace(self, Self::Ended) {
+            Self::Runs(parts, stop) => {
+                stop.store(!on, Ordering::Relaxed);
+                Self::Runs(parts, stop)
+            }
+            Self::Stands(from) if on => {
+                let stop = Arc::new(AtomicBool::new(false));
+                let stops = Arc::clone(&stop);
+                let parts = viewer.alone(move |recording, cancel, give| {
+                    read(from, recording, (&stops, cancel), give);
+                });
+                Self::Runs(parts, stop)
+            }
+            stands => stands,
+        };
+    }
+
+    /// The parts read since the last look, and whether there are no more to come.
+    pub(crate) fn take(&self) -> (Vec<T>, bool) {
+        match self {
+            Self::Runs(parts, _) => parts.take(),
+            _ => (Vec::new(), false),
+        }
+    }
+}
+
 /// Has a frame drawn as it goes, by a panic too.
 struct Repaints(egui::Context);
 
@@ -112,5 +155,19 @@ impl Viewer {
         let thread = std::thread::Builder::new().name("tickwave table".into());
         _ = thread.spawn(read);
         alone
+    }
+
+    /// Has a thread give what `read` does, or why there is nothing, once: read again as `insist` has it.
+    #[cfg(feature = "decode")]
+    pub(crate) fn answered<T: Send + 'static>(
+        &self,
+        read: impl Fn(&Recording, &AtomicBool) -> Result<T, Error> + Send + 'static,
+    ) -> Alone<Result<T, String>> {
+        self.alone(move |recording, cancel, give| {
+            match insist(cancel, &|_| {}, || read(recording, cancel)) {
+                Err(Error::Cancelled) => {}
+                read => give(read.map_err(|why| why.to_string())),
+            }
+        })
     }
 }

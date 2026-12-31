@@ -1,8 +1,10 @@
 // The messages between the page and the decoder's worker.
 
-import type { PairsAsk } from "../pairs.ts";
+import type { PairsAsk, TotalsAsk } from "../pairs.ts";
 import type { CyclesAsk } from "../readouts.ts";
+import type { Grid } from "../render/columns.ts";
 import type { DotsAsk, PulseAsk } from "../render/lengths.ts";
+import type { Thresholds } from "../source.ts";
 
 /** The first read of a recording's head, unless the page configures another (FORMAT.md). */
 export const FIRST_READ = 32 * 1024;
@@ -27,9 +29,19 @@ export type Request =
   | { id: number; op: "lengthDots"; key: string; channel: number; ask: DotsAsk }
   | { id: number; op: "pulseNear"; key: string; channel: number; ask: PulseAsk }
   | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
+  | { id: number; op: "figures"; key: string; channel: number; figure: string; spans: Float64Array; atMost: number }
+  /** Starts on what a channel comes to, and gives the number the next two take; goes on and gives a
+   * `TotalsRead`; lets it go. */
+  | { id: number; op: "totals"; key: string; ask: TotalsAsk }
+  | { id: number; op: "totalsOn"; key: string; totals: number }
+  | { id: number; op: "totalsClose"; key: string; totals: number }
   | { id: number; op: "swings"; key: string; channel: number; levels: readonly [string, string]; start: number; end: number; atMost: number }
-  /** How a level typed for a channel reads, or null where it is none. */
+  /** A level typed for a channel, or null where it is none. */
   | { id: number; op: "level"; key: string; channel: number; text: string; shown: string }
+  | { id: number; op: "rests"; key: string; channel: number; apart: number }
+  | { id: number; op: "crossingTrace"; key: string; channel: number; at: Thresholds; grid: Grid }
+  | { id: number; op: "crossingNear"; key: string; channel: number; at: Thresholds; tick: number; within: number }
+  | { id: number; op: "crossingCount"; key: string; channel: number; at: Thresholds }
   | { id: number; op: "overview"; key: string; channel: number; start: number; end: number; maxBucket: number }
   | { id: number; op: "sidecar"; key: string; url: string; recordingFile: string | null }
   /** The bundled annotations the parts meeting ticks `span` hold, with every part read before; all
@@ -51,7 +63,10 @@ export type Request =
   | { id: number; op: "sidecarText"; key: string; hand: string; base: string | null; recordingFile: string | null }
   /** The names a hand-written file includes, in its order: the file at `url`, else `hand`, which
    * `where` names in a syntax error. */
-  | { id: number; op: "includes"; url: string | null; hand: string | null; where: string };
+  | { id: number; op: "includes"; url: string | null; hand: string | null; where: string }
+  /** What the channels called `names` show under as one recording's (`RecordingInfo.shown`), those at
+   * `workedOut` worked out from others. */
+  | { id: number; op: "shownNames"; names: string[]; workedOut: number[] };
 
 export type Reply =
   | { id: number; ok: true; value: unknown }

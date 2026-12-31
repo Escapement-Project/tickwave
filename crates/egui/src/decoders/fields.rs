@@ -4,19 +4,22 @@
 use std::ops::{BitOrAssign, Range};
 
 use egui::{
-    Align, Align2, Button, ComboBox, Label, Layout, Response, RichText, Sense, TextEdit, TextStyle,
-    Ui, Vec2, vec2,
+    Align, Align2, Button, Color32, ComboBox, Label, Layout, Response, RichText, Role, Sense,
+    TextEdit, TextStyle, Ui, Vec2, WidgetInfo, vec2,
 };
 use escapement_tickwave_decode::{LinesDecl, PortDecl, SettingDecl, SettingType, grouped};
 use escapement_tickwave_present::decoding::Running;
 use escapement_tickwave_present::decoding::settings::{self, Typed, default_of};
 
 use super::{Stack, quiet};
+use crate::cells::cut_name;
 use crate::controls;
 use crate::icons::{self, Mark, named};
 use crate::keys::{self, KEYS};
+use crate::layout::Name;
 use crate::modal::words_font;
 use crate::palette::Palette;
+use crate::pick;
 use crate::pictures::Pictures;
 use crate::viewer::Viewer;
 
@@ -218,22 +221,42 @@ impl<'a> Wires<'a> {
             let salt = ("tickwave form port", t, port.name.as_ref());
             let now = channel.clone();
             let now = now.as_deref();
+            let (wide, shown) = (self.field(ui), now.map_or("none", |c| stack.name(c).shown));
+            let room = wide - pick::width(ui, &[String::new()]);
+            let words = cut_name(
+                ui.painter(),
+                shown,
+                &words_font(ui),
+                Color32::PLACEHOLDER,
+                room,
+            );
             let chooser = ComboBox::from_id_salt(salt)
-                .width(self.field(ui))
-                .truncate()
-                .selected_text(now.map_or("none", |c| stack.name(c)))
+                .width(wide)
+                .selected_text(words.0)
                 .show_ui(ui, |ui| {
                     if port.optional {
                         ui.selectable_value(channel, None, "none");
                     }
                     for c in stack.channels {
-                        let says = channel_named(stack.running, c, stack.name(c));
-                        ui.selectable_value(channel, Some(c.clone()), says);
+                        let name = stack.name(c);
+                        let says = |name| channel_named(stack.running, c, name);
+                        let on = channel.as_ref() == Some(c);
+                        let r = ui.selectable_value(channel, Some(c.clone()), says(name.shown));
+                        if name.is_short() {
+                            let whole = says(name.whole);
+                            r.widget_info(|| {
+                                WidgetInfo::selected(Role::Button, ui.is_enabled(), on, &whole)
+                            });
+                            r.on_hover_text(whole);
+                        }
                     }
                 })
                 .response;
             named(&chooser, &format!("{}: {called}", wire.called));
-            let says = now.map(|c| channel_named(stack.running, c, stack.name(c)));
+            if let Some(name) = now.map(|c| stack.name(c)).filter(Name::is_short) {
+                (ui.ctx()).accesskit_node_builder(chooser.id, |node| node.set_value(name.whole));
+            }
+            let says = now.map(|c| channel_named(stack.running, c, stack.name(c).whole));
             let (rect, trace) = ui.allocate_exact_size(self.trace, Sense::hover());
             ui.painter().rect_filled(rect, 0.0, self.p.wash);
             if let Some((c, stretch)) = &wire.trace {

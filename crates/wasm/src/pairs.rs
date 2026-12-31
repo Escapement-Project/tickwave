@@ -2,8 +2,8 @@
 //! at a time: the page fetches the next stretch's bytes while one is read.
 
 use std::cmp::Reverse;
+use std::mem::take;
 use std::ops::Range;
-use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_view::pairs::{
     self, EdgeKind, LISTED, LeftOut, Limit, Pair, PairEnd, PairReader, PairUnit,
@@ -14,9 +14,7 @@ use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
 use crate::Recording;
-use crate::reads::{blocks_here, both, f64s, object, ticks_of};
-
-static NEVER: AtomicBool = AtomicBool::new(false);
+use crate::reads::{NEVER, blocks_here, both, f64s, object, ticks_of};
 
 /// The most pairs listed in order of time.
 const IN_TIME: usize = 10_000;
@@ -169,39 +167,16 @@ impl Recording {
     /// Whether the bytes of `pairs`' stretch `k` are here, for `readPairs` to read it at once.
     #[wasm_bindgen(js_name = fetchPairs)]
     pub fn fetch_pairs(&self, pairs: &Pairs, k: usize) -> Result<Option<bool>, JsError> {
-        let (Some(&from), Some(&to)) = (pairs.cuts.get(k), pairs.cuts.get(k + 1)) else {
-            return Ok(Some(true));
-        };
-        self.ask(|v| {
-            let v = pairs.shaped.as_ref().unwrap_or(v);
-            let mut all = Ok(true);
-            for &c in &pairs.channels {
-                all = both(all, blocks_here(v, c, from, to)).map(|_| true);
-            }
-            all
-        })
+        self.ask(|v| pairs.stretch_here(v, k).map(|()| true))
     }
 
     /// Reads the next stretch of `pairs`. Whether it was the last.
     #[wasm_bindgen(js_name = readPairs)]
     pub fn read_pairs(&self, pairs: &mut Pairs) -> Result<Option<bool>, JsError> {
-        let Some(&until) = pairs.cuts.get(pairs.read + 1) else {
-            return Ok(Some(true));
-        };
-        let (reader, shaped, listed) = (&mut pairs.reader, &pairs.shaped, &mut pairs.listed);
-        let (lasting, by) = (&pairs.lasting, pairs.by);
-        let got = self.ask(|v| {
-            let v = shaped.as_ref().unwrap_or(v);
-            reader.read_each(v, until, &NEVER, &mut |p| {
-                if lasting.contains(&p.ticks) {
-                    by.take(listed, p);
-                }
-            })
-        })?;
-        if got.is_some() {
-            pairs.read += 1;
-        }
-        Ok(got)
+        let (by, mut listed) = (pairs.by, take(&mut pairs.listed));
+        let got = self.ask(|v| pairs.further(v, &mut |p| by.take(&mut listed, p)));
+        pairs.listed = listed;
+        got
     }
 
     /// The pairs read so far.
@@ -210,7 +185,7 @@ impl Recording {
         unchecked_return_type = "import('../../../web/src/pairs.ts').PairsRead"
     )]
     pub fn pairs_so_far(&self, pairs: &mut Pairs) -> JsValue {
-        let part = pairs.read as f64 / (pairs.cuts.len() - 1) as f64;
+        let part = pairs.part(1.0);
         let p = match &mut pairs.so_far {
             Some(p) if p.done => p,
             so_far => so_far.insert(pairs.reader.pairs()),
@@ -300,7 +275,55 @@ impl Recording {
     }
 }
 
+impl Pairs {
+    /// Asks for the blocks of stretch `k`, those that aren't here.
+    fn stretch_here(&self, v: &view::Recording, k: usize) -> Result<(), Error> {
+        let (Some(&from), Some(&to)) = (self.cuts.get(k), self.cuts.get(k + 1)) else {
+            return Ok(());
+        };
+        let v = self.shaped.as_ref().unwrap_or(v);
+        let mut all = Ok(());
+        for &c in &self.channels {
+            all = both(all, blocks_here(v, c, from, to)).map(|_| ());
+        }
+        all
+    }
+
+    /// Asks for the blocks of the next stretch.
+    pub(crate) fn here(&self, v: &view::Recording) -> Result<(), Error> {
+        self.stretch_here(v, self.read)
+    }
+
+    /// Reads the next stretch, and gives `each` those that last so long. Whether it was the last.
+    pub(crate) fn further(
+        &mut self,
+        v: &view::Recording,
+        each: &mut impl FnMut(Pair),
+    ) -> Result<bool, Error> {
+        let Some(&until) = self.cuts.get(self.read + 1) else {
+            return Ok(true);
+        };
+        let (v, lasting) = (self.shaped.as_ref().unwrap_or(v), &self.lasting);
+        let done = (self.reader).read_each(v, until, &NEVER, &mut |p| {
+            if lasting.contains(&p.ticks) {
+                each(p);
+            }
+        })?;
+        self.read += 1;
+        Ok(done)
+    }
+
+    pub(crate) fn done(&self) -> bool {
+        self.read + 1 >= self.cuts.len()
+    }
+
+    /// How much of them is read, from 0 to 1, where `last` is how much of the last stretch is.
+    pub(crate) fn part(&self, last: f64) -> f64 {
+        (self.read as f64 - 1.0 + last).max(0.0) / (self.cuts.len() - 1) as f64
+    }
+}
+
 /// A pair as three numbers: its edges' ticks and the time between them.
-fn numbers(p: Pair) -> [f64; 3] {
+pub(crate) fn numbers(p: Pair) -> [f64; 3] {
     [p.from as f64, p.to as f64, p.ticks as f64]
 }

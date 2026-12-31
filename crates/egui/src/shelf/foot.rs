@@ -2,8 +2,8 @@
 //! name.
 
 use egui::{
-    Align2, Color32, FontId, Galley, Id, Rect, Response, Role, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Align, Align2, Button, Color32, FontId, Galley, Id, Label, Layout, Rect, Response, Role,
+    ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{grouped, recipe::Recipe};
 use escapement_tickwave_present::decoding::{Count, Entry, Opens, Running, SearchFor};
@@ -16,7 +16,8 @@ use super::{Did, List, SIDE, ShelfState, within};
 use crate::cells::cut_name;
 use crate::decode::wires;
 use crate::draw::hatched;
-use crate::layout::shown_name;
+use crate::layout::Name;
+use crate::modal::{button_height, button_width};
 use crate::palette::Palette;
 use crate::viewer::Facts;
 
@@ -27,6 +28,8 @@ const PAD: f32 = 10.0;
 const GAP: f32 = 7.0;
 /// The key that opens the find, as its entry draws it.
 const KEY: f32 = 18.0;
+/// How wide the bar is that says how much is read.
+const BAR: f32 = 100.0;
 /// How wide the wire after a decoder's name may be.
 const WIRE: f32 = 132.0;
 /// What the time between two wires is called, where there is room for the names and where not.
@@ -47,11 +50,11 @@ pub(super) fn ids(entries: &[Entry], r: Option<&Running>) -> Vec<List> {
 
 /// What tells each of `entries` from the others of its name, where a decoder has any: the first wire it
 /// reads, or what it reads does, by the name the rows show that under.
-pub(super) fn first_wires(
+pub(super) fn first_wires<'n>(
     entries: &[Entry],
     held: Option<(&Running, &Recipe)>,
-    (facts, names): (&Facts, &[(usize, &str)]),
-) -> Vec<Option<String>> {
+    (facts, names): (&'n Facts, &[(usize, &'n str)]),
+) -> Vec<Option<Name<'n>>> {
     let wire = |e: &Entry| {
         let ((r, recipe), Opens::Decoder(k)) = (held?, e.opens) else {
             return None;
@@ -59,7 +62,7 @@ pub(super) fn first_wires(
         let decoders = (entries.iter()).filter(|o| matches!(o.opens, Opens::Decoder(_)));
         let alike = decoders.filter(|o| o.name == e.name).count();
         let first = *wires(r, recipe, facts, r.lanes[k].root).first()?;
-        (alike > 1).then(|| shown_name(names, facts, first).to_owned())
+        (alike > 1).then(|| Name::of(names, facts, first))
     };
     entries.iter().map(wire).collect()
 }
@@ -99,12 +102,12 @@ fn counted(e: &Entry) -> Option<&Count> {
 struct Laid {
     count: Option<(Arc<Galley>, f32)>,
     name: (Arc<Galley>, f32),
-    /// The wire after its name, and whether that was cut.
+    /// The wire after its name, and whether that was cut or shortened.
     wire: Option<(Arc<Galley>, bool)>,
 }
 
 impl Laid {
-    fn of(ui: &Ui, p: &Palette, (e, wire): (&Entry, Option<&str>), unsearched: bool) -> Self {
+    fn of(ui: &Ui, p: &Palette, (e, wire): (&Entry, Option<Name>), unsearched: bool) -> Self {
         let lay = |s: &str, font: &FontId| {
             (ui.painter()).layout_no_wrap(s.to_owned(), font.clone(), Color32::PLACEHOLDER)
         };
@@ -119,8 +122,11 @@ impl Laid {
                 None => None,
             },
             name: (lay(e.named(), &p.labels), lay(&e.name, &p.labels).size().x),
-            wire: wire
-                .map(|wire| cut_name(ui.painter(), wire, &p.small(), Color32::PLACEHOLDER, WIRE)),
+            wire: wire.map(|wire| {
+                let ink = Color32::PLACEHOLDER;
+                let (words, cut) = cut_name(ui.painter(), wire.shown, &p.small(), ink, WIRE);
+                (words, cut || wire.is_short())
+            }),
         }
     }
 
@@ -157,7 +163,7 @@ pub(super) fn show(
     ui: &mut Ui,
     p: &Palette,
     at: Rect,
-    (entries, firsts): (&[Entry], &[Option<String>]),
+    (entries, firsts): (&[Entry], &[Option<Name>]),
     (lists, r): (&[List], Option<&Running>),
     (state, wires, lays): (&ShelfState, bool, Option<&LaysEntry>),
     did: &mut Did,
@@ -167,7 +173,7 @@ pub(super) fn show(
     painter.hline(at.x_range(), at.top() + 0.5, Stroke::new(1.0, p.hair));
     let unsearched = state.unsearched;
     let laid: Vec<Laid> = (entries.iter().zip(firsts))
-        .map(|(e, wire)| Laid::of(ui, p, (e, wire.as_deref()), unsearched))
+        .map(|(e, wire)| Laid::of(ui, p, (e, *wire), unsearched))
         .collect();
     let all: f32 = (entries.iter().zip(&laid))
         .map(|(e, l)| l.wide(e.opens, true) + BETWEEN)
@@ -197,7 +203,7 @@ pub(super) fn show(
                     }
                     laid_over |= response.clicked();
                 };
-                let words = firsts.iter().map(Option::as_deref).zip(&laid);
+                let words = firsts.iter().copied().zip(&laid);
                 for ((e, (wire, laid)), list) in entries.iter().zip(words).zip(lists) {
                     let on = state.open.as_ref() == Some(list) && !state.aside;
                     let response = entry(ui, p, (e, wire, laid), (names, on), r);
@@ -276,6 +282,8 @@ type Pressed = (Response, egui::Painter, [Color32; 2]);
 /// while there is none, what they are called.
 pub(super) struct LaysEntry {
     pub named: Option<(String, Option<u64>)>,
+    /// That name with its wire's whole one.
+    pub whole: Option<String>,
     /// What a press does, in words.
     pub does: String,
     pub on: bool,
@@ -308,9 +316,10 @@ impl LaysEntry {
     fn show(&self, ui: &mut Ui, p: &Palette, names: bool) -> Response {
         let (words, wide) = self.laid(ui, p, names);
         let (response, painter, [ink, figure]) = plain(ui, p, "foot persistence", wide, self.on);
+        let name = self.whole.as_deref().unwrap_or(LAYS);
         let says = match self.count() {
-            Some(n) => format!("{n} {}", self.name()),
-            None => self.name().to_owned(),
+            Some(n) => format!("{n} {name}"),
+            None => name.to_owned(),
         };
         response.widget_info(|| WidgetInfo::selected(Role::Button, true, self.on, &says));
         let mut at = response.rect.left_center() + vec2(PAD + icons::ROOM / 2.0, 0.0);
@@ -346,7 +355,7 @@ fn opens_salt(opens: Opens) -> usize {
 fn entry(
     ui: &mut Ui,
     p: &Palette,
-    (e, wire, laid): (&Entry, Option<&str>, &Laid),
+    (e, wire, laid): (&Entry, Option<Name>, &Laid),
     (names, on): (bool, bool),
     r: Option<&Running>,
 ) -> Response {
@@ -426,13 +435,13 @@ fn entry(
 
 /// What the entry says in words, and the part of it that its figure leaves out: how many errors
 /// more the reader expects.
-fn says((e, wire): (&Entry, Option<&str>), r: Option<&Running>) -> (String, Option<String>) {
+fn says((e, wire): (&Entry, Option<Name>), r: Option<&Running>) -> (String, Option<String>) {
     let mut said = match counted(e) {
         Some(c) => format!("{} {}", c.says, e.named()),
         None => e.name.clone(),
     };
     if let Some(wire) = wire {
-        said = format!("{said} {wire}");
+        said = format!("{said} {}", wire.whole);
     }
     let expected = match e.opens {
         Opens::Errors => (r.and_then(|r| r.search(SearchFor::Errors))).map_or(0, |s| s.expected()),
@@ -456,6 +465,40 @@ fn share(opens: Opens, r: Option<&Running>) -> f32 {
         _ => None,
     });
     share.unwrap_or(1.0).clamp(0.0, 1.0) as f32
+}
+
+/// How much is read of what takes long, a `share`, and what stops that or has it go on: whether that
+/// was pressed. It is as wide whatever it says, its bar only where there is room.
+pub(super) fn meter(ui: &mut Ui, p: &Palette, (share, stopped): (f32, bool)) -> bool {
+    let words = ["Read on", "Stop"];
+    let button = words
+        .map(|w| button_width(ui, w))
+        .into_iter()
+        .fold(0.0, f32::max);
+    let figure = |share: f32| {
+        let says = format!("{:.0} %", (share * 100.0).floor());
+        (ui.painter()).layout_no_wrap(says, p.figures.clone(), p.ink_2)
+    };
+    let (says, room) = (figure(share), figure(1.0).size().x);
+    let gap = ui.spacing().item_spacing.x;
+    let all = BAR + room + button + 2.0 * gap;
+    let bar = all <= ui.available_width();
+    let wide = if bar { all } else { all - BAR - gap };
+    let row = Layout::left_to_right(Align::Center);
+    let size = vec2(wide, button_height(ui));
+    ui.allocate_ui_with_layout(size, row, |ui| {
+        if bar {
+            let (_, at) = ui.allocate_space(vec2(BAR, 6.0));
+            growing(ui.painter(), at, share, p, p.ink);
+        }
+        ui.allocate_ui_with_layout(vec2(room, size.y), row, |ui| {
+            ui.set_min_width(room);
+            ui.add(Label::new(says).extend());
+        });
+        let button = Button::new(words[usize::from(!stopped)]).min_size(vec2(button, 0.0));
+        ui.add(button).clicked()
+    })
+    .inner
 }
 
 /// How far something has come, in `room`: ink as far as it has, and hatched past there.

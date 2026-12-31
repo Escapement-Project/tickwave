@@ -19,7 +19,7 @@ use super::{Frame, Graph, Memory, ShapeChange, ShapeState};
 use crate::grip;
 use crate::keyboard;
 use crate::keys::{self, KEYS};
-use crate::layout::{Head, Layout, View, shown_name};
+use crate::layout::{Head, Layout, View, whole_name};
 use crate::met::Met;
 use crate::rows::Row;
 use crate::two_clocks::Lie;
@@ -405,20 +405,20 @@ impl Graph<'_> {
             .filter_map(|&r| match r {
                 Row::Trace(i) => Some(traces[i]),
                 Row::Lane(k) => Some(self.lanes[k]),
-                Row::Held(_) | Row::Under(_) => None,
+                Row::Held(_) | Row::Under(_) | Row::Made(_) => None,
             })
             .collect()
     }
 
-    /// The rows of channels, a decode's and those of pulse lengths left out, each with its place in
-    /// the order.
+    /// The rows of channels, a decode's, those of pulse lengths and one being made left out, each with
+    /// its place in the order.
     pub(super) fn own_rows(layout: &Layout) -> impl Iterator<Item = (usize, Row)> {
         (layout.order.iter().copied().enumerate())
-            .filter(|(_, r)| !matches!(r, Row::Held(_) | Row::Under(_)))
+            .filter(|(_, r)| !matches!(r, Row::Held(_) | Row::Under(_) | Row::Made(_)))
     }
 
-    /// The rows a grip and bars shape: neither an overlaid row, nor a derived channel's, which
-    /// moves with its first operand, nor one this version can't read.
+    /// The rows a grip and bars shape: neither an overlaid row, nor a derived channel's or one led,
+    /// which moves with another, nor one this version can't read.
     fn shaped_rows(&self, layout: &Layout, facts: &Facts) -> Vec<Shaped> {
         let channels = self.row_channels(layout);
         Self::own_rows(layout)
@@ -427,7 +427,8 @@ impl Graph<'_> {
             .filter_map(|(nth, (place, r))| {
                 let channel = channels[nth];
                 let kind = &facts.channels.get(channel)?.kind;
-                own_kind(kind).then(|| Shaped {
+                let led = self.shape.as_deref().is_some_and(|s| s.is_led(channel));
+                (own_kind(kind) && !led).then(|| Shaped {
                     place,
                     nth,
                     channel,
@@ -734,7 +735,7 @@ impl Graph<'_> {
         let offset = self.offset(c);
         let rect = Self::grip_rect(layout, row.rect);
         let label = || {
-            let name = shown_name(self.names, facts, c);
+            let name = whole_name(self.names, facts, c);
             grip_label(name, offset, facts.timebase, Self::step(held, c), false)
         };
         let g = grip_widget(ui, rect, f.id.with(("grip", c)), label);
@@ -855,7 +856,7 @@ impl Graph<'_> {
                 End::Start => "Start",
                 End::End => "End",
             };
-            let name = shown_name(self.names, facts, c);
+            let name = whole_name(self.names, facts, c);
             WidgetInfo::slider(
                 true,
                 at as f64,

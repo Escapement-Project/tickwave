@@ -37,7 +37,7 @@ impl Shaping {
     pub(super) fn met_fields(&self, g: usize) -> Option<MetFields> {
         let met = self.shape.met(g)?;
         let edge = |e: EdgeOf| EdgeFields {
-            channel: self.names_of(e.channel).0.to_owned(),
+            channel: self.name_of(e.channel).to_owned(),
             at: time_of(e.tick, self.timebase),
             rises: e.rises,
         };
@@ -50,7 +50,7 @@ impl Shaping {
             let rows = self.rows.iter().map(|r| r.channel);
             let mut channels = rows.chain(self.derived_in.iter().map(|d| d.channel));
             Some(EdgeOf {
-                channel: channels.find(|&c| self.names_of(c).0 == e.channel)?,
+                channel: channels.find(|&c| self.name_of(c) == e.channel)?,
                 tick: ticks_of(&e.at, self.timebase).ok()??,
                 rises: e.rises,
             })
@@ -62,27 +62,32 @@ impl Shaping {
         })
     }
 
-    /// Channel `channel`'s name in the merge, and the one it shows under.
-    pub(super) fn names_of(&self, channel: usize) -> (&str, &str) {
+    /// Channel `channel`'s name in the merge.
+    fn name_of(&self, channel: usize) -> &str {
         if let Some(row) = self.rows.iter().find(|r| r.channel == channel) {
-            return (&row.source, row.called());
+            return &row.source;
         }
         let derived = self.derived_in.iter().find(|d| d.channel == channel);
-        let name = derived.map_or("", |d| d.name.as_str());
+        derived.map_or("", |d| d.name.as_str())
+    }
+
+    /// What it is called: as it is shown, and in full.
+    pub(super) fn called_of(&self, channel: usize) -> [&str; 2] {
+        if let Some(row) = self.rows.iter().find(|r| r.channel == channel) {
+            return [self.shown(row), row.called()];
+        }
         let typed = self.added.iter().find(|(c, _)| *c == channel);
-        (
-            name,
-            typed.and_then(|(_, to)| to.as_deref()).unwrap_or(name),
-        )
+        let typed = typed.and_then(|(_, to)| to.as_deref());
+        [typed.unwrap_or(self.name_of(channel)); 2]
     }
 }
 
-/// Says that `met`, their channels called `names`, on `band` right of its `pill`, or under that where
-/// the band has a line for it.
+/// Says that `met`, whose channels are called `shown` and in full `whole`, on `band` right of its
+/// `pill`, or under that where the band has a line for it.
 pub(super) fn show(
     ui: &mut Ui,
     p: &Palette,
-    (met, names): (Met, [&str; 2]),
+    (met, [shown, whole]): (Met, [[&str; 2]; 2]),
     (band, pill): (Rect, Rect),
 ) {
     let font = egui::FontId::new(WORDS, p.figures.family.clone());
@@ -97,7 +102,7 @@ pub(super) fn show(
     // The font's characters are all as wide.
     let most = (room.width() - 2.0 * PAD) / text_width(ui, "0", &font);
     let least = called(["", ""]).chars().count();
-    let shorter = shorter(names, (most as usize).saturating_sub(least));
+    let shorter = shorter(shown, (most as usize).saturating_sub(least));
     let words = called(shorter.each_ref().map(String::as_str));
     let words = ui.painter().layout_no_wrap(words, font, p.ink_2);
     let size = words.size() + vec2(2.0 * PAD, 0.0);
@@ -106,12 +111,12 @@ pub(super) fn show(
         false => Align2::LEFT_CENTER.anchor_size(room.left_center(), size),
     };
     let r = ui.interact(at, ui.scope_id().with("met"), Sense::hover());
-    let whole = called(names);
+    let whole = called(whole);
     r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &whole));
     ui.painter().rect_filled(at, 4.0, p.surface);
     let from = at.min + Vec2::new(PAD, 0.0);
     ui.painter().galley(from, words, p.ink_2);
-    if shorter.each_ref().map(String::as_str) != names {
+    if called(shorter.each_ref().map(String::as_str)) != whole {
         r.on_hover_text(whole);
     }
 }

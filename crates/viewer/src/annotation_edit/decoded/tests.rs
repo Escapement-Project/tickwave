@@ -198,7 +198,7 @@ fn other_decoders_have_it_made_again_as_it_is_saved() {
     let mut on = wired();
     let mut document = on.recorded();
     let link = recipe("link");
-    document.take(&on.ctx, Change::Decoders(Ok(table("link"))));
+    document.take(&on.ctx, 0, Change::Decoders(Ok(table("link"))));
     on.finish(&mut document);
     let later = Too {
         on: true,
@@ -212,7 +212,7 @@ fn other_decoders_have_it_made_again_as_it_is_saved() {
     assert_eq!(document.write_line().as_deref(), Some("Decoding"));
     assert_eq!(document.occupied(), Some(UNDER_WAY));
     assert!(on.record(WIRE) == Some(command("wire")));
-    document.take(&on.ctx, Change::Decoders(Ok(table("last"))));
+    document.take(&on.ctx, 0, Change::Decoders(Ok(table("last"))));
     assert!(document.queued());
     on.gate.open();
     on.until(&mut document, |d| !d.busy() && !d.queued());
@@ -243,7 +243,7 @@ fn a_decode_begun_before_a_change_is_taken_where_it_still_holds() {
         document.set_decoded_too(&on.ctx, true, &recipe("wire"));
         on.until(&mut document, |_| on.decodes() == 1);
         match other {
-            true => document.take(&on.ctx, Change::Decoders(Ok(table("link")))),
+            true => document.take(&on.ctx, 0, Change::Decoders(Ok(table("link")))),
             false => document.put(&on.ctx, None, note("mine"), None),
         }
         on.until(&mut document, |d| !d.busy());
@@ -305,7 +305,7 @@ fn what_cannot_be_decoded_is_said_and_a_record_there_stays() {
     document.save(&on.ctx, None);
     on.finish(&mut document);
     assert!(on.record(WIRE) == Some(command("wire")));
-    document.take(&on.ctx, Change::Decoders(Ok(table("link"))));
+    document.take(&on.ctx, 0, Change::Decoders(Ok(table("link"))));
     on.finish(&mut document);
     document.save(&on.ctx, None);
     on.until(&mut document, |d| !d.busy());
@@ -333,7 +333,7 @@ fn what_cannot_be_decoded_is_said_and_a_record_there_stays() {
         "{problem}"
     );
     assert!(document.changed() && fs::read(on.at(WIRE)).unwrap() == was);
-    document.take(&on.ctx, Change::Decoders(Ok(table("link"))));
+    document.take(&on.ctx, 0, Change::Decoders(Ok(table("link"))));
     on.until(&mut document, |d| !d.busy());
     let says = document.decoded_too(&recipe("link")).says;
     assert_eq!(says, "Decoded as it's saved", "that was of the other");

@@ -11,7 +11,7 @@ egui = { version = "0.37.0", default-features = false }
 escapement-tickwave-decode = { version = "0.4.0", path = "../decode", default-features = false, optional = true }
 escapement-tickwave-decoders = { version = "0.4.0", path = "../decoders", features = ["recipe"], optional = true }
 escapement-tickwave-desktop = { version = "0.4.0", path = "../desktop", optional = true }
-escapement-tickwave-look = { version = "0.4.0", path = "../look", optional = true }
+escapement-tickwave-look = { version = "0.4.0", path = "../look" }
 escapement-tickwave-present = { version = "0.4.0", path = "../present", optional = true }
 escapement-tickwave-view = { version = "0.4.0", path = "../view", default-features = false }
 escapement-tickwave-viewing = { version = "0.4.0", path = "../viewing", optional = true }
@@ -36,7 +36,7 @@ default = ["live"]
 # A view of a recording a writer in this process is still writing, through its `Snapshot`.
 live = ["escapement-tickwave-view/live"]
 # Decode tracks: an analysis's items drawn under a graph.
-decode = ["dep:escapement-tickwave-decode", "escapement-tickwave-decode/record", "dep:escapement-tickwave-look", "dep:escapement-tickwave-present"]
+decode = ["dep:escapement-tickwave-decode", "escapement-tickwave-decode/record", "dep:escapement-tickwave-present"]
 # `Article`: a view for reading among an app's own words, which link to it and show parts of it, with
 # the reference decoders and what opens the app.
 article = ["decode", "dep:escapement-tickwave-decoders", "dep:escapement-tickwave-viewing"]

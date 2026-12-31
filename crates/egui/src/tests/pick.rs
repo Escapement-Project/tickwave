@@ -19,12 +19,28 @@ fn host(current: Option<usize>) -> H {
 
 /// `host`, of `many`.
 fn of(many: usize, current: Option<usize>) -> H {
-    let names: Vec<String> = (0..many).map(|k| format!("Wire {k}")).collect();
+    list(
+        (0..many)
+            .map(|k| [(); 2].map(|()| format!("Wire {k}")))
+            .collect(),
+        current,
+    )
+}
+
+/// `host`, of `names`, each as shown and whole.
+fn list(names: Vec<[String; 2]>, current: Option<usize>) -> H {
     let builder = Harness::builder().with_size(vec2(400.0, 500.0));
     builder.build_ui_state(
         move |ui, (current, taken): &mut (Option<usize>, Option<usize>)| {
-            let mut choices: Vec<Choice<'_>> = names.iter().map(|n| Choice::new(n)).collect();
-            choices[0] = Choice::new(&names[0]).heading("Wires");
+            let choices = names.iter().enumerate().map(|(k, [name, whole])| {
+                let choice = Choice::new(name).whole(whole);
+                if k == 0 {
+                    choice.heading("Wires")
+                } else {
+                    choice
+                }
+            });
+            let choices: Vec<Choice<'_>> = choices.collect();
             let p =
                 Pick::new(Id::unique("of"), "Of what", "Find a wire", &choices).current(*current);
             *taken = pick(ui, &palette(), &p).1.or(*taken);
@@ -164,5 +180,24 @@ fn the_focus_goes_into_a_list_and_back_to_its_button() {
         h.get_by_label("Wire 4").click();
         h.run_steps(3);
         assert!(h.state().1 == Some(4) && !on(&h));
+    }
+}
+
+/// A name shown short is found by its whole one too, which a screen reader has.
+#[test]
+fn a_short_name_is_found_by_its_whole_one_too() {
+    let names = [
+        "i2c.scl", "i2c.sda", "spi.scl", "spi.mosi", "spi.miso", "rst",
+    ];
+    let names = names.map(|name| [name.to_owned(), format!("bench.board.{name}")]);
+    for typed in ["i2c.sc", "board.i2c.sc"] {
+        let mut h = list(names.to_vec(), None);
+        opened(&mut h);
+        h.get_by_role(Role::TextInput).type_text(typed);
+        h.run_steps(3);
+        assert!(h.query_by_label("bench.board.i2c.scl").is_some(), "{typed}");
+        assert!(h.query_by_label("bench.board.spi.scl").is_none(), "{typed}");
+        press(&mut h, Key::Enter);
+        assert_eq!(h.state().1, Some(0), "{typed}");
     }
 }

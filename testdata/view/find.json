@@ -12,6 +12,8 @@
         {"fn": "matches", "args": {"typed": "held button", "text": "Button held"}, "expect": false, "note": "In the order they stand."},
         {"fn": "matches", "args": {"typed": "button reset", "text": "Button held"}, "expect": false, "note": "All of it, not some."},
         {"fn": "matches", "args": {"typed": "wire", "text": "test-wire-reset"}, "expect": true, "note": "A part of a word after its punctuation."},
+        {"fn": "matches", "args": {"typed": "i2c.scl", "text": "bench.board.i2c.scl_io"}, "expect": true, "note": "A wire by the name it shows under, the end of its path."},
+        {"fn": "matches", "args": {"typed": "bench.board.i2c.scl_io", "text": "bench.board.i2c.scl_io"}, "expect": true},
         {"fn": "matches", "args": {"typed": "held:", "text": "Button, held"}, "expect": true, "note": "The punctuation between words matches nothing."},
         {"fn": "matches", "args": {"typed": "0x48", "text": "No answer from 0x0048"}, "expect": true, "note": "A hex number however many digits it is written with."},
         {"fn": "matches", "args": {"typed": "0x4", "text": "No answer from 0x48"}, "expect": false, "note": "But not by its first digit."},

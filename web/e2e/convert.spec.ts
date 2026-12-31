@@ -340,7 +340,7 @@ test("a channel's time that doesn't read marks its field aria-invalid=\"true\", 
   const [moved, from, to] = ["Move libsigrok.D1 by", "Keep libsigrok.D1 from", "Keep libsigrok.D1 to"].map((l) => page.getByLabel(l, { exact: true }));
   await moved.fill("ten");
   await moved.press("Tab");
-  await expect(page.locator("#problem")).toHaveText("libsigrok.D1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.");
+  await expect(page.locator("#problem")).toHaveText("D1: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.");
   await expect(moved).toHaveAttribute("aria-invalid", "true");
   for (const f of [from, to]) await expect(f).toHaveAttribute("aria-invalid", "false");
   await moved.fill("-10");

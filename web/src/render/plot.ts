@@ -39,6 +39,7 @@ import {
 import { boxAt, DASH, drawTracks, LANE_PX, PALE, sameKey, stacked, trackGutter, trackHeight, NOTHING_DECODED, type Box, type Decoded, type DecodedPaint, type Picked, type TrackPlace, type TrackRow } from "./decoded.ts";
 import { onPaper, reducedMotion } from "../face.ts";
 import { LONGEST_SIDE, canvasRatio, clear, onColours, tallestCanvas } from "./canvas.ts";
+import { Names, type Name } from "./names.ts";
 import { elide, fitName } from "./fit.ts";
 import { drawHeld, inOneSheet } from "./strips.ts";
 import { grown, GROWS_TO } from "./heights.ts";
@@ -292,8 +293,8 @@ export class Plot {
   #info: RecordingInfo | null = null;
   #tracks: readonly Track[] = [];
   #laidOut: readonly Track[] = [];
-  /** The name a channel shows under, by its recorded name, where the page renamed it. */
-  shownNames: ReadonlyMap<string, string> = new Map();
+  /** What the channels are called. */
+  readonly names = new Names();
   #annotations: Resolved | null = null;
   #aliasNotes: AliasNotes = new Map();
   /** A note as it is being written, which stands in the lane before any other, and the annotations
@@ -317,6 +318,8 @@ export class Plot {
    * them. */
   lengths: ReadonlyMap<number, LengthRow> = new Map();
   readonly lengthHeights = new Map<number, number>();
+  /** The height of the form that makes a digital channel, which draws its row itself. */
+  levelsHeight = 0;
   /** The room each row's reading takes in the names column, by the row's id (`rowId`). */
   readings: ReadonlyMap<string, number> = new Map();
   /** The rows drawn with their key under their name, by id: what else stands by the name goes up
@@ -462,7 +465,7 @@ export class Plot {
   }
 
   setRecording(source: Source, info: RecordingInfo, channels: readonly number[]): void {
-    this.#info = info;
+    this.#info = this.names.info = info;
     // The rows this replaces may still be reading. What they find, or fail to, is not about these.
     const tracks: Track[] = channels.map(
       (i) =>
@@ -812,15 +815,21 @@ export class Plot {
     };
   }
 
-  /** The name row `r` shows under: its channel's, or its overlay's label. */
-  rowName(r: Row): string {
-    return r.overlay ? this.#overlayLabel(r.overlay) : this.shownName(r.track.channel);
+  /** What row `r` is called: its channel's name, or its overlay's label. */
+  rowName(r: Row): Name {
+    return this.#nameOf(r.track, r.overlay);
+  }
+
+  #nameOf(track: Track, o: OverlayRow | Planned["overlay"]): Name {
+    if (!o) return this.names.of(track.channel.name);
+    const by = (is: keyof Name) => this.#overlayLabel(o, is);
+    return { shown: by("shown"), whole: by("whole") };
   }
 
   /** An overlaid row's label: its own, else its shown traces' channel names joined by " / ". */
-  #overlayLabel(o: OverlayRow | NonNullable<Planned["overlay"]>): string {
+  #overlayLabel(o: OverlayRow | NonNullable<Planned["overlay"]>, is: keyof Name = "shown"): string {
     const own = this.overlays[o.index].label;
-    return own ?? o.traces.map((t) => this.shownName(t.track.channel)).join(" / ");
+    return own ?? o.traces.map((t) => this.names.of(t.track.channel.name)[is]).join(" / ");
   }
 
   /** The width an overlaid row's names column takes: its label and key at the left, and its marks
@@ -1005,6 +1014,7 @@ export class Plot {
     };
     const ownSize = (row: ListLine["row"]): Sized => {
       if (row.kind === "lengths") return { height: this.lengthHeights.get(row.of) ?? LENGTHS_PX, most: 0 };
+      if (row.kind === "levels") return { height: this.levelsHeight, most: 0 };
       if (row.kind === "decoder") return { height: overlapping.has(row.analysis) ? OVERLAPPING_PX : DECODER_PX, most: DECODER_MOST };
       const plan = "channel" in row ? plans.get(row.channel) : undefined;
       if (!plan) return { height: LANE_PX, most: 0 };
@@ -1352,10 +1362,16 @@ export class Plot {
     return o?.overlay.label === null ? keyWidth(this.#keyOf(o), (name) => this.nameWidth(name), (says) => this.measure(says, this.#font(AXIS_PX))) : this.nameWidth(line.name);
   }
 
-  /** The channels that have a row, in the tracks' order, each with the name it shows under: an
-   * overlaid row's is its first trace's, under the row's label. */
-  rowChannels(): Map<number, string> {
-    return new Map(this.#planned().map((p) => [p.track.index, p.overlay ? this.#overlayLabel(p.overlay) : this.shownName(p.track.channel)]));
+  /** The channel that stands for the row `channel` is drawn in: an overlaid row's first. */
+  rowHolding(channel: number): number {
+    const p = this.#planned().find((p) => p.overlay?.traces.some((t) => t.track.index === channel));
+    return p?.track.index ?? channel;
+  }
+
+  /** The channels that have a row, in the tracks' order, each with what the row is called: an overlaid
+   * row's is its first trace's, under the row's label. */
+  rowChannels(): Map<number, Name> {
+    return new Map(this.#planned().map((p) => [p.track.index, this.#nameOf(p.track, p.overlay)]));
   }
 
   /** The layout as this frame draws it: each row on its way to its place, quick at first. One under
@@ -1386,9 +1402,15 @@ export class Plot {
 
   // Frames -------------------------------------------------------------------------------------
 
-  /** The name channel `c` shows under: the page's for it, else its recorded one. */
+  /** The name channel `c` shows under: the page's for it, else its recorded one, without the scopes that
+   * all share. */
   shownName(c: { readonly name: string }): string {
-    return this.shownNames.get(c.name) ?? c.name;
+    return this.names.of(c.name).shown;
+  }
+
+  /** Channel `c`'s whole name, for a screen reader and what is copied. */
+  wholeName(c: { readonly name: string }): string {
+    return this.names.of(c.name).whole;
   }
 
   invalidate(): void {

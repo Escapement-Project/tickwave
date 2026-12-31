@@ -417,7 +417,7 @@ impl Table {
             (paint.rest).text(at, Align2::LEFT_CENTER, says, font, paint.p.ink_2);
         }
         let name = ["Lower level", "Higher level"][which];
-        let name = format!("{name} of {}", on.scene.channel(channel));
+        let name = format!("{name} of {}", on.scene.whole(channel));
         let id = ui.unique_id().with(("level", channel, which));
         let r = self.field(
             ui,
@@ -545,7 +545,7 @@ impl Table {
         ui.interact(rect, id, Sense::hover()).widget_info(|| {
             let figures = FIGURES.iter().zip(&cells);
             let figures = figures.map(|((head, _), cell)| format!(", {head} {}", cell.says));
-            let says = format!("{} of {}", count, on.scene.channel(line.channel));
+            let says = format!("{} of {}", count, on.scene.whole(line.channel));
             let says = figures.fold(says, |all, one| all + &one);
             WidgetInfo::labeled(Role::Row, true, says.replace(NBSP, " "))
         });

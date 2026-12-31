@@ -47,7 +47,9 @@ export interface Settings {
  * unit, such as `100 mV`: `output` stands for `reading`, and `zero` is the output at 0. */
 export type Derive =
   | { name: string; rule: "sensor"; from: string; output: string; reading: string; zero: string | null }
-  | { name: string; rule: "power" | "difference"; from: [string, string] };
+  | { name: string; rule: "power" | "difference"; from: [string, string] }
+  /** A digital channel: high from the sample of `from` at `high` or over until one at `low` or under. */
+  | { name: string; rule: "levels"; from: string; low: string; high: string };
 
 export const DEFAULTS: Settings = { channels: [], title: null, meta: [], level: 19, blockKib: 1024, units: [], rate: null, offsets: [], keeps: [], keepsBeginS: null, derived: [] };
 

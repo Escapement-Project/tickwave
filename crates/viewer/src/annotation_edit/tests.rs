@@ -73,7 +73,7 @@ values = {{ evidence = "17" }}
     );
     assert!(matches!(
         finish(&mut document),
-        Some(Landed::Shown { aliases: false })
+        Some(Landed::Shown { aliases: false, .. })
     ));
     let updated = hand.replace("label = \"Ready\"", "label = \"Ready to read\"");
     assert_eq!(document.hand, updated);
@@ -499,7 +499,7 @@ end = 376700000
     assert_eq!(document.problem(), Some(refused.as_str()), "the edit");
     let swd = "[[decode]]\nid = \"swd\"\ndecoder = \"swd\"\nversion = 1\n\
                inputs = { SWCLK = \"SWCLK\", SWDIO = \"SWDIO\" }\n";
-    document.take(&ctx, Change::Decoders(Ok(swd.into())));
+    document.take(&ctx, 0, Change::Decoders(Ok(swd.into())));
     settle(&mut document);
     let one_line = words.replace('\n', "; ");
     assert_eq!(
@@ -926,7 +926,7 @@ fn discarding_puts_the_baseline_back_in_the_viewer() {
     document.discard(&ctx);
     assert!(matches!(
         finish(&mut document),
-        Some(Landed::Discarded { .. })
+        Some(Landed::Back { made: Some(_), .. })
     ));
     assert!(!document.changed() && !document.notes_changed());
     assert_eq!(document.notes(), 0);
@@ -1118,7 +1118,7 @@ fn a_notes_times_stay_in_any_form_the_file_takes() {
 
 /// Of a note as its form had it, only what the reader changed is changed in the file: its comments,
 /// a field given as nothing and one that the form has no place for stay. One that has gone from the
-/// file meanwhile isn't written elsewhere, and the file's own error is said.
+/// file meanwhile is written anew after its others, and the file's own error is said.
 #[test]
 fn a_note_put_changes_only_what_the_reader_did() {
     let dir = tempfile::tempdir().unwrap();
@@ -1171,10 +1171,12 @@ fn a_note_put_changes_only_what_the_reader_did() {
     finish(&mut document);
     assert_eq!(document.take_wrote(), Some(Ok(())));
     assert_eq!(document.hand, longer);
-    document.put(&ctx, Some(&note), note.clone(), None);
-    assert_eq!(document.take_wrote(), Some(Err(GONE.into())));
     document.remove(&ctx, "two");
     assert_eq!(document.take_wrote(), Some(Err(GONE.into())));
+    document.put(&ctx, Some(&note), note.clone(), None);
+    finish(&mut document);
+    assert_eq!(document.take_wrote(), Some(Ok(())));
+    assert_eq!(document.hand, longer + added);
 }
 
 /// The role that comes with a note is declared as the note goes in, and isn't where the note can't.

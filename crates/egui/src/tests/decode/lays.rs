@@ -4,7 +4,6 @@
 use super::super::{Gate, Gated};
 use super::*;
 use crate::ViewerOptions;
-use crate::lays::LaySaid;
 use crate::{Cursors, Lays, Overview, Shown};
 use egui::accesskit::Role;
 use egui::{Key, vec2};
@@ -310,7 +309,7 @@ fn what_was_decoded_is_marked_wherever_the_view_looks() {
     assert_eq!(h.state().lays.marks(), marks);
 }
 
-/// The bin takes the view away, for the rows, and Undo brings it back as it was.
+/// The bin takes the view away, for the rows, and what the host kept of it puts it back as it was.
 #[test]
 fn a_view_taken_away_comes_back_whole() {
     let mut h = host(vec2(1200.0, 800.0), false);
@@ -320,12 +319,13 @@ fn a_view_taken_away_comes_back_whole() {
     zoom_in(&mut h);
     let was = h.state().lays.views().shown().unwrap().table.clone();
     assert_ne!(was.around, (-400, 1600), "zoomed in");
+    let then = h.state().lays.kept().unwrap().to_vec();
+    assert_eq!(h.state().lays.called(&then[0]), "SWCLK falls");
     press(&mut h, "Take this view away");
     assert!(h.state().lays.shown().is_none() && folded(&h).is_none());
     assert!(has(&h, "persistence"), "as if there had been none");
-    let said = h.state_mut().lays.take_said();
-    assert_eq!(said, Some(LaySaid::TakenAway("SWCLK falls".into())));
-    h.state_mut().lays.undo();
+    assert_eq!(h.state().lays.kept(), Some(&[][..]));
+    h.state_mut().lays.put_back(&then, &[]);
     h.run_steps(3);
     assert_eq!(h.state().lays.views().shown().unwrap().table, was);
     assert_eq!(full(&mut h).window, was.around.0..was.around.1);

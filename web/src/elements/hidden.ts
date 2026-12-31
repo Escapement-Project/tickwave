@@ -6,6 +6,8 @@ export interface HiddenHost {
    * out, in the recording's order. */
   all(): readonly string[];
   stored(): readonly string[];
+  /** Others are about to be hidden. */
+  changes(): void;
   /** Others are hidden from now on; `shown` came back last. */
   changed(shown: string | null): void;
 }
@@ -54,7 +56,14 @@ export class Hidden {
     [this.#back, this.#hid] = [new Set(shown), new Set(hid)];
   }
 
+  /** These alone are hidden, whatever the stored view leaves out. Taken as `stand` is. */
+  only(names: readonly string[]): void {
+    const stored = this.#host.stored();
+    this.stand = { shown: stored.filter((name) => !names.includes(name)), hid: names.filter((name) => !stored.includes(name)) };
+  }
+
   show(...names: readonly string[]): void {
+    this.#host.changes();
     const stored = this.#host.stored();
     this.#hid = new Set([...this.#hid].filter((name) => !names.includes(name)));
     this.#back = new Set([...this.#back, ...names.filter((name) => stored.includes(name))]);
@@ -62,6 +71,7 @@ export class Hidden {
   }
 
   hide(...names: readonly string[]): void {
+    this.#host.changes();
     const stored = this.#host.stored();
     this.#back = new Set([...this.#back].filter((name) => !names.includes(name)));
     this.#hid = new Set([...this.#hid, ...names.filter((name) => !stored.includes(name))]);

@@ -2,10 +2,12 @@
 //! asks for a span of a channel at a time (`reads`), or for the annotations the file bundles; where
 //! a call lacks bytes, it says which, and JavaScript fetches those, hands them in and asks again.
 
+mod crossings;
 mod lengths;
 mod pairs;
 mod reads;
 mod swings;
+mod totals;
 
 #[cfg(feature = "annotations")]
 use std::borrow::Cow;
@@ -23,8 +25,9 @@ use escapement_tickwave_format::header::{
 };
 #[cfg(feature = "annotations")]
 use escapement_tickwave_format::record::MAX_BUNDLE;
+use escapement_tickwave_look::{Tails, names};
 #[cfg(feature = "annotations")]
-use escapement_tickwave_present::persistence::{Anchor, Channel, Holds};
+use escapement_tickwave_present::persistence::{Anchor, By, Channel, Holds};
 use escapement_tickwave_view as view;
 #[cfg(feature = "annotations")]
 use serde::Serialize;
@@ -86,12 +89,23 @@ pub fn footer_start(tail: &[u8], file_len: f64) -> Result<f64, JsError> {
     Ok(trailer.footer_offset.min(tail_start) as f64)
 }
 
+/// The name each of a recording's channels shows under (`look`'s `names::shown`), from their own names
+/// and the places of those worked out from others.
+#[wasm_bindgen(js_name = shownNames)]
+pub fn shown_names(names: Vec<String>, worked_out: &[u32]) -> Vec<String> {
+    let of = |(c, name): (usize, _)| (String::as_str(name), worked_out.contains(&(c as u32)));
+    let channels: Vec<_> = names.iter().enumerate().map(of).collect();
+    let shown = names::shown(&channels);
+    shown.into_iter().map(str::to_owned).collect()
+}
+
 /// A recording as its footer says, and what a page asks of it.
 #[wasm_bindgen]
 pub struct Recording {
     /// The recording as a page reads it a span at a time (`reads`), over the bytes handed in.
     view: view::Recording,
     held: Arc<view::Held>,
+    tails: Tails,
     footer: Footer,
     header: String,
     /// The bytes the last call that read lacked.
@@ -123,6 +137,7 @@ impl Recording {
             header: String::from_utf8_lossy(stored).into_owned(),
             view,
             held,
+            tails: Tails::default(),
             footer,
             missing: RefCell::default(),
             files: OnceCell::new(),
@@ -378,7 +393,12 @@ fn called(table: &Persistence) -> Called {
         });
     }
     let at = &table.anchor;
-    [holds.every(at), holds.many(at, 1), holds.many(at, 2)]
+    let by = By::Shown;
+    [
+        holds.every(at, by),
+        holds.many(at, 1, by),
+        holds.many(at, 2, by),
+    ]
 }
 
 #[cfg(feature = "annotations")]

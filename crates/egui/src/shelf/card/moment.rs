@@ -20,6 +20,7 @@ use crate::decode::stretch::{Drawn, Stretch, drove, noted};
 use crate::decode::{Analysis, lead_in};
 use crate::draw::{Pen, driven_trace, small_trace, swatch};
 use crate::graph::Shown;
+use crate::layout::Name;
 use crate::palette::Palette;
 use crate::shelf::act::Act;
 use crate::shelf::rows::Key as RowKey;
@@ -204,8 +205,8 @@ impl Drawing<'_> {
         let tall = ((room - HEAD - foot) / shows as f32)
             .floor()
             .clamp(LEAST, MOST);
-        let names: Vec<&str> = rows.iter().map(|r| self.name(r)).collect();
-        let wide = |name: &&str| self.wide(ui, name, &self.inks.p.labels);
+        let names: Vec<Name<'_>> = rows.iter().map(|r| self.name(r)).collect();
+        let wide = |name: &Name<'_>| self.wide(ui, name.shown, &self.inks.p.labels);
         let left = names.iter().map(wide).fold(0.0, f32::max).min(NAMES) + GAP;
         let words = if width < 560.0 { FEW_WORDS } else { WORDS };
         let words = words.min(width * 0.4);
@@ -255,11 +256,17 @@ impl Drawing<'_> {
         galley.size().x.ceil()
     }
 
-    fn name(&self, row: &Row<'_>) -> &str {
+    fn name(&self, row: &Row<'_>) -> Name<'_> {
         match row {
-            Row::Wire(_, wire) => self.scene.channel(wire.channel),
-            Row::Analog(_, c) => self.scene.channel(*c),
-            Row::Beside(b) => self.scene.analyses[b.found.analysis].name,
+            Row::Wire(_, wire) => self.scene.named(wire.channel),
+            Row::Analog(_, c) => self.scene.named(*c),
+            Row::Beside(b) => {
+                let name = self.scene.analyses[b.found.analysis].name;
+                Name {
+                    shown: name,
+                    whole: name,
+                }
+            }
         }
     }
 
@@ -519,7 +526,7 @@ impl Drawing<'_> {
     fn row(
         &self,
         ui: &Ui,
-        (row, name): (&Row<'_>, &str),
+        (row, name): (&Row<'_>, Name<'_>),
         (line, rect): (Rect, Rect),
         (view, words): (&View, f32),
         did: &mut Did,
@@ -538,7 +545,7 @@ impl Drawing<'_> {
         let sense = if goes { Sense::click() } else { Sense::hover() };
         let r = ui.interact(line, salt, sense);
         let wrong = if says.wrong { "an error" } else { "" };
-        let said = [name, &says.text, &says.when, wrong];
+        let said = [name.whole, &says.text, &says.when, wrong];
         let said: Vec<&str> = said.into_iter().filter(|s| !s.is_empty()).collect();
         let role = if goes { Role::Button } else { Role::Label };
         r.widget_info(|| WidgetInfo::labeled(role, true, said.join(", ")));
@@ -548,7 +555,7 @@ impl Drawing<'_> {
             painter.rect_filled(right, 0.0, p.wash);
         }
         let room = rect.left() - GAP / 2.0 - line.left();
-        let (galley, was_cut) = cut_name(painter, name, &p.labels, p.ink_2, room);
+        let (galley, was_cut) = cut_name(painter, name.shown, &p.labels, p.ink_2, room);
         painter.galley(
             pos2(line.left(), y - galley.size().y / 2.0),
             galley,
@@ -581,11 +588,11 @@ impl Drawing<'_> {
             p.ink_2,
         );
         inks.focused(ui, &r);
-        self.answers(row, r, was_cut || short, &says, did);
+        self.answers(row, r, was_cut || short || name.is_short(), &says, did);
     }
 
     /// Goes to what the row found where that is pressed, or in to the item where its decoder is
-    /// only counted there, and says it whole where it is cut.
+    /// only counted there, and says it whole where it is cut, or its name is a short one.
     fn answers(&self, row: &Row<'_>, r: Response, short: bool, says: &Says, did: &mut Did) {
         let beside = match row {
             Row::Beside(b) if r.clicked() => Some(b),
@@ -605,7 +612,7 @@ impl Drawing<'_> {
         if matches!(row, Row::Beside(b) if b.counted) {
             r.on_hover_text("Zoom to the item, for what this decoder read then");
         } else if short {
-            let name = self.name(row);
+            let name = self.name(row).whole;
             r.on_hover_text(format!("{name}\n{} {}", says.text, says.when).trim_end());
         }
     }

@@ -4,16 +4,17 @@
 // of them in time and the shortest and the longest.
 
 import { isMergePreview } from "../merge-preview.ts";
-import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairOrder, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side } from "../pairs.ts";
+import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairOrder, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side, type TotalsRead } from "../pairs.ts";
 import { formatCount, plainFigure, TIME_UNITS } from "../readouts.ts";
-import { unscoped } from "../render/fit.ts";
+import type { Name } from "../render/names.ts";
 import { stretchOf } from "../render/small.ts";
 import { aborted, isAbort, type Ratio } from "../source.ts";
 import { Spread } from "../spread.ts";
 import { parseTime, typedTime, type TimeSpec } from "../time.ts";
 import type { Loaded } from "./base.ts";
 import type { CellShown } from "./cells.ts";
-import { el } from "./dom.ts";
+import { cutChosen, el, named, optionOf, titleChosen } from "./dom.ts";
+import type { Figured } from "./figured.ts";
 import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { Lists, type ListsHost } from "./lists.ts";
 import type { NoteSpan } from "./note-moment.ts";
@@ -57,6 +58,8 @@ export interface PairShown {
    * pair as the others usually do. */
   readonly room: number;
   readonly heading: string;
+  /** That with the whole names of its channels. */
+  readonly whole: string;
   /** When it starts, and how long it lasts. */
   readonly when: readonly [string, string | null];
   readonly cells: readonly CellShown[];
@@ -68,8 +71,8 @@ export interface PairShown {
 /** What the list asks of the view whose pairs it lists. */
 export interface PairsHost {
   loaded(): Loaded | null;
-  /** The name channel `index` is shown by. */
-  name(index: number): string;
+  /** What channel `index` is called. */
+  name(index: number): Name;
   /** The digital channels drawn, by their indices, from the top. */
   drawn(): readonly number[];
   /** The one whose row is under the pointer, or was pressed last; null for none. */
@@ -98,6 +101,9 @@ export interface PairsShelf {
   headed(): void;
   /** The pair selected is said otherwise. */
   said(p: PairShown): void;
+  /** What the channel beside the rows comes to over `summed`, once all is read; null where that
+   * can't be, or is of no use any more. */
+  total(): Promise<TotalsRead | null>;
   /** Brings the row of the pair selected into sight: the way back to where the list stood. */
   toSelected(): () => void;
   /** Does what takes the card, once a note being written on it is let go. */
@@ -108,6 +114,11 @@ export interface PairsShelf {
  * end, or whose partner may lie where nothing was recorded. */
 type Lone = 0 | 1 | "unsure";
 type Alone = Side | Lone;
+
+/** The orders the rows can be in: those the pairs are read in, and by what the channel beside them
+ * comes to over each. */
+type Order = PairOrder | "most" | "least";
+const byTotal = (order: Order): order is "most" | "least" => order === "most" || order === "least";
 
 interface Limit {
   readonly time: TimeSpec;
@@ -165,7 +176,9 @@ export class PairsList extends Lists {
   #held = false;
   #counting: Promise<void> | null = null;
   #countAgain = false;
-  #order: PairOrder = "time";
+  #order: Order = "time";
+  /** The channel beside the rows, where the figure there is its total. */
+  #total: Figured | null = null;
   #alone: Alone | null = null;
   /** The end that takes both edges since its chip was pressed, and which it took before. */
   #widened: { readonly end: 0 | 1; readonly from: EdgeKind } | null = null;
@@ -299,25 +312,22 @@ export class PairsList extends Lists {
     if (l.source.pairs) void this.#begin(l, ask);
   }
 
-  /** The name each channel has in the list, by its index: without the scopes that all of them share. */
-  #names(): string[] {
-    return unscoped((this.#pairs.loaded()?.info.channels ?? []).map((_, i) => this.#pairs.name(i)));
-  }
 
   /** What the sentence can be about: the channels drawn before those that aren't. Whether they have
    * other names now. */
   #sentence(l: Loaded): boolean {
-    const names = this.#names();
-    const all = this.#digital(l).map((i) => [i, names[i]] as const);
+    const all = this.#digital(l).map((i) => [i, this.#pairs.name(i)] as const);
     const says = JSON.stringify(all);
     const other = this.#wires[0].dataset.says !== says;
     this.#ends!.forEach((e, i) => {
       const [wire, kind] = [this.#wires[i], this.#kinds[i]];
       if (wire.dataset.says !== says) {
         wire.dataset.says = says;
-        wire.replaceChildren(...all.map(([index, name]) => new Option(name, String(index))));
+        wire.replaceChildren(...all.map(([index, name]) => optionOf(name, String(index))));
       }
       [wire.value, kind.value] = [String(e.channel), e.kind];
+      titleChosen(wire, "");
+      cutChosen(wire);
     });
     return other;
   }
@@ -597,15 +607,33 @@ export class PairsList extends Lists {
   }
 
   override get order(): ListSource["order"] {
+    const [most, least] = (this.#total?.orders ?? []).map((of) => `${of[0].toUpperCase()}${of.slice(1)} first`);
     return {
-      options: [["time", "In order of time"], ["longest", "Longest first"], ["shortest", "Shortest first"]],
+      options: [["time", "In order of time"], ["longest", "Longest first"], ["shortest", "Shortest first"], ...(this.#total ? [["most", most], ["least", least]] as const : [])],
       value: this.#order,
       usual: "time",
       take: (v) => {
-        this.#order = v as PairOrder;
+        this.#order = v as Order;
         this.#shelf.restart();
       },
     };
+  }
+
+  /** Every pair it counts, those it has no row for too. */
+  override summed(): ReturnType<ListSource["summed"]> {
+    const [r, a, cut] = [this.#read, this.#alone, this.#cut];
+    if (lone(a) || r?.count === 0) return null;
+    if (!r?.done) return undefined;
+    const ask = JSON.parse(this.#asked) as PairsAsk;
+    return a === null || !cut ? ask : { ...ask, lasting: ticksPast(a, cut) };
+  }
+
+  /** Pairs in order of a total that is no longer there go back to that of time. */
+  override totalled(of: Figured | null): void {
+    this.#total = of;
+    if (!byTotal(this.#order)) return;
+    if (!of) this.#order = "time";
+    this.#shelf.restart();
   }
 
   /** Whether every pair is among the first held. */
@@ -621,7 +649,8 @@ export class PairsList extends Lists {
     const a = this.#alone;
     const count = a === null ? r.count : a === "unsure" ? r.unsure.count : lone(a) ? r.alone[a].count : (this.#past?.[a] ?? held);
     const narrowed = a === null ? null : () => this.#narrow(a);
-    if (held > 0 && held < count && r.done) return { lead: this.inTime ? "the first " : `the ${this.#order} `, n: held, tail: ` of ${formatCount(count)}`, narrowed };
+    const lead = this.inTime || byTotal(this.#order) ? "the first " : `the ${this.#order} `;
+    if (held > 0 && held < count && r.done) return { lead, n: held, tail: ` of ${formatCount(count)}`, narrowed, partly: true };
     if (a !== null && !lone(a)) return { lead: "", n: count, tail: ` of ${formatCount(r.count)}`, narrowed };
     return { lead: a === null && r.done ? "all " : "", n: count, tail: r.done ? "" : " so far", narrowed };
   }
@@ -663,7 +692,7 @@ export class PairsList extends Lists {
     if (!this.#pairs.loaded()?.source.pairs) return NONE;
     this.#go();
     if (!this.#read) return null;
-    let rows = this.#listed(this.#read);
+    let rows = (await this.#ranked()) ?? this.#listed(this.#read);
     while (rows === null) {
       const sought = this.#sought!;
       const all = await sought.rows;
@@ -675,27 +704,36 @@ export class PairsList extends Lists {
     return Float64Array.from({ length: 2 * n }, (_, i) => rows[3 * (i % n) + (i < n ? 0 : 1)]);
   }
 
+  /** The rows by what the channel beside them comes to; null where they are in another order, or that
+   * can't be told. */
+  async #ranked(): Promise<Float64Array | null> {
+    const { summed, order } = { summed: this.summed(), order: this.#order };
+    if (!byTotal(order) || !summed) return null;
+    return (await this.#shelf.total())?.[order] ?? null;
+  }
+
   /** The rows as they are to be listed; null where `#sought` has them. */
   #listed(r: PairsRead): Float64Array | null {
     const a = this.#alone;
+    const by = byTotal(this.#order) ? "time" : this.#order;
     if (lone(a)) {
       const { first } = a === "unsure" ? r.unsure : r.alone[a];
       return Float64Array.from({ length: 3 * first.length }, (_, i) => (i % 3 === 2 ? NaN : first[Math.floor(i / 3)]));
     }
     const cut = this.#cut;
-    if (a === null || !cut) return this.#whole ? ordered(r.first, this.#order) : this.#order === "time" ? r.first : r[this.#order];
+    if (a === null || !cut) return this.#whole ? ordered(r.first, by) : by === "time" ? r.first : r[by];
     const [least, end] = ticksPast(a, cut);
     const past = (of: Float64Array) => kept(of, (t) => t >= least && t < end);
-    if (this.#whole) return ordered(past(r.first), this.#order);
+    if (this.#whole) return ordered(past(r.first), by);
     const furthest = a === "under" ? "shortest" : "longest";
     const held = past(r[furthest]);
     // Fewer than are listed: those are all there are.
-    if (held.length < r[furthest].length) return ordered(held, this.#order);
-    if (this.#order === furthest) return held;
-    const of = `${least} ${end} ${this.#order}`;
+    if (held.length < r[furthest].length) return ordered(held, by);
+    if (by === furthest) return held;
+    const of = `${least} ${end} ${by}`;
     if (this.#sought?.of !== of) {
-      if (this.#held || !r.done) return past(this.#order === "time" ? r.first : r[this.#order]);
-      this.#sought = { of, rows: this.#within([least, end], Infinity, this.#order) };
+      if (this.#held || !r.done) return past(by === "time" ? r.first : r[by]);
+      this.#sought = { of, rows: this.#within([least, end], Infinity, by) };
     }
     return null;
   }
@@ -727,15 +765,15 @@ export class PairsList extends Lists {
     const time = p.when[0];
     const past = p.ticks === null ? null : this.#pastBy(p.ticks);
     const long = p.ticks === null ? null : this.#time(p.ticks);
-    const words = long ?? p.heading;
     return {
       icon: "pairs",
       fault: past !== null,
       time,
       kind: null,
-      words: long === null ? words : () => el("span", "figures", long),
+      words: long === null ? p.heading : () => el("span", "figures", long),
+      whole: p.whole,
       marked: false,
-      said: `${time}  ${words}${past ? `, ${past}` : ""}`,
+      said: `${time}  ${long ?? p.whole}${past ? `, ${past}` : ""}`,
       start,
       end,
       pick: () => this.#pairs.select(this.#now(p)),
@@ -794,14 +832,14 @@ export class PairsList extends Lists {
   override async copied(from: number, to: number): ReturnType<ListSource["copied"]> {
     if (!this.#ends || !this.#read) return null;
     const edges = lone(this.#alone);
-    const heads = this.#ends.map((e) => `${this.#pairs.name(e.channel)} ${KINDS[e.kind].one}`);
+    const heads = this.#ends.map((e) => `${this.#pairs.name(e.channel).whole} ${KINDS[e.kind].one}`);
     const past = this.#limit && `${this.#wrong} ${this.#limit.says.replace("\u00a0", " ")}`;
     const lines = [edges ? "time (ms)\tedge" : [`${heads[0]} (ms)`, `${heads[1]} (ms)`, "length (ms)", ...(past ? [past] : [])].join("\t")];
     for (let i = from; i < to; i++) {
       const [a, b, t] = triple(this.#rows, i);
       if (edges) {
-        const { on, heading } = await this.#lone(a);
-        lines.push(`${this.host.ms(a, on[0])}\t${heading.replace(this.#names()[on[0]], () => this.#pairs.name(on[0]))}`);
+        const { on, whole } = await this.#lone(a);
+        lines.push(`${this.host.ms(a, on[0])}\t${whole}`);
       } else lines.push([this.host.ms(a, this.#ends[0].channel), this.host.ms(b, this.#ends[1].channel), plainFigure(this.#time(t), TIME_UNITS, "ms"), ...(past ? [this.#pastBy(t) ? "yes" : ""] : [])].join("\t"));
     }
     const n = lines.length - 1;
@@ -813,22 +851,23 @@ export class PairsList extends Lists {
   /** The pair of the edges at `start` and `end`, as the limit and the names are now. */
   #shown(start: number, end: number, ticks: number): PairShown {
     const [a, b] = this.#ends!;
-    const [first, second] = [this.#edge(a), this.#edge(b)];
     const long = this.#time(ticks);
     const past = this.#pastBy(ticks);
-    const names = this.#names();
+    const [of, onto] = [this.#pairs.name(a.channel), this.#pairs.name(b.channel)];
+    const heading = (is: keyof Name) => (a.channel !== b.channel ? `${of[is]} to ${onto[is]}` : `${of[is]} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`);
     const [from, to] = [this.host.time(start, a.channel), this.host.time(end, b.channel)];
     return {
       start,
       end,
       ticks,
       room: end - start,
-      heading: a.channel !== b.channel ? `${names[a.channel]} to ${names[b.channel]}` : `${names[a.channel]} ${a.kind === b.kind && a.kind !== "edge" ? "period" : "pulse"}`,
+      heading: heading("shown"),
+      whole: heading("whole"),
       when: [from, long],
       cells: [
-        cell(from, first, start, start),
+        this.#edgeCell(from, a, start),
         cell(past ?? "to the next", long, start, end, past !== null),
-        cell(to, second, end, end),
+        this.#edgeCell(to, b, end),
       ],
       span: { start, end, channels: this.#named([a, b]) },
       on: [a.channel, b.channel],
@@ -847,16 +886,18 @@ export class PairsList extends Lists {
     // Other edges may be asked for by now.
     if (!this.#read) throw aborted();
     const time = this.host.time(tick, of.channel);
-    const edge = this.#edge(of);
     const { num, den } = this.#timebase;
+    const name = this.#pairs.name(of.channel);
+    const heading = (is: keyof Name) => `${name[is]} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`;
     return {
       start: tick,
       end: tick,
       ticks: null,
       room: ((this.#read.median ?? 0) * num) / den / this.#rate,
-      heading: `${this.#names()[of.channel]} ${KINDS[of.kind].one}${a === "unsure" ? "" : ", in no pair"}`,
+      heading: heading("shown"),
+      whole: heading("whole"),
       when: [time, null],
-      cells: [cell(time, edge, tick, tick)],
+      cells: [this.#edgeCell(time, of, tick)],
       span: { start: tick, end: tick, channels: this.#named([of]) },
       on: [of.channel],
     };
@@ -872,8 +913,11 @@ export class PairsList extends Lists {
     return null;
   }
 
-  #edge(e: PairEnd): string {
-    return `${this.#names()[e.channel]} ${KINDS[e.kind].mark}`;
+  /** The cell of an edge of `e` at `tick`, `time` as it reads. */
+  #edgeCell(time: string, e: PairEnd, tick: number): CellShown {
+    const { shown, whole } = this.#pairs.name(e.channel);
+    const { mark } = KINDS[e.kind];
+    return { ...cell(time, `${shown} ${mark}`, tick, tick), whole: `${whole} ${mark}` };
   }
 
   #named(ends: readonly PairEnd[]): readonly string[] {
@@ -948,27 +992,31 @@ export class PairsList extends Lists {
   }
 
   #sayApart(): void {
-    const [r, ends, names] = [this.#read, this.#ends, this.#names()];
-    const chips: { readonly key: string; readonly n: number; readonly says: string; readonly on: boolean; press(): void }[] = [];
+    const [r, ends] = [this.#read, this.#ends];
+    const chips: { readonly key: string; readonly n: number; readonly says: Name; readonly on: boolean; press(): void }[] = [];
     if (r && ends) {
+      const of = (end: 0 | 1, says: (name: string) => string): Name => {
+        const { shown, whole } = this.#pairs.name(ends[end].channel);
+        return { shown: says(shown), whole: says(whole) };
+      };
       const unpaired = (end: 0 | 1) => {
         const { count } = r.alone[end];
         const k = KINDS[ends[end].kind];
         // On one wire each edge has its next: none is left out but at a gap or an end.
-        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: `${names[ends[end].channel]} ${count === 1 ? k.one : k.many} in no pair`, on: this.#alone === end, press: () => this.#narrow(end) });
+        if (count > 0 && ends[0].channel !== ends[1].channel) chips.push({ key: `lone ${end}`, n: count, says: of(end, (name) => `${name} ${count === 1 ? k.one : k.many} in no pair`), on: this.#alone === end, press: () => this.#narrow(end) });
       };
       unpaired(0);
       unpaired(1);
       const n = r.unsure.count;
-      if (n > 0) chips.push({ key: "unsure", n, says: `${n === 1 ? "edge" : "edges"} whose partner may not be recorded`, on: this.#alone === "unsure", press: () => this.#narrow("unsure") });
+      if (n > 0) chips.push({ key: "unsure", n, says: named(`${n === 1 ? "edge" : "edges"} whose partner may not be recorded`), on: this.#alone === "unsure", press: () => this.#narrow("unsure") });
       const [w, was] = [r.wider, this.#widened];
-      if (was) chips.push({ key: "wider", n: r.count, says: `with both edges of ${names[ends[was.end].channel]}`, on: true, press: () => this.#change(was.end, { kind: was.from }) });
+      if (was) chips.push({ key: "wider", n: r.count, says: of(was.end, (name) => `with both edges of ${name}`), on: true, press: () => this.#change(was.end, { kind: was.from }) });
       else if (w) {
         const under = this.#past?.wider;
         chips.push({
           key: "wider",
           n: w.count,
-          says: `with both edges of ${names[ends[w.end].channel]}, the shortest ${this.#time(w.shortest[2])}${under ? `, ${formatCount(under)} under ${this.#limit!.says}` : ""}`,
+          says: of(w.end, (name) => `with both edges of ${name}, the shortest ${this.#time(w.shortest[2])}${under ? `, ${formatCount(under)} under ${this.#limit!.says}` : ""}`),
           on: false,
           press: () => this.#widen(w.end),
         });
@@ -983,7 +1031,10 @@ export class PairsList extends Lists {
       b.type = "button";
       b.dataset.key = c.key;
       b.setAttribute("aria-pressed", String(c.on));
-      b.replaceChildren(el("b", null, formatCount(c.n)), el("span", null, c.says));
+      const { shown, whole } = c.says;
+      b.replaceChildren(el("b", null, formatCount(c.n)), el("span", null, shown));
+      b.title = whole === shown ? "" : whole;
+      b.ariaLabel = whole === shown ? null : `${formatCount(c.n)} ${whole}`;
       b.onclick = c.press;
       return b;
     }));

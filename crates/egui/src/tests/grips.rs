@@ -698,6 +698,53 @@ fn a_bars_keys_move_its_end_and_home_and_end_keep_the_datas_own() {
 }
 
 #[test]
+fn a_row_that_follows_another_lies_as_that_one_does_and_has_no_grip() {
+    let (mut h, _gate) = shaped(pulsed().write(), true);
+    let lane = drawn(&h).layout.lanes[3];
+    let rest = corners(&h, lane);
+    shape(&mut h).set_follows([(DIO3, DIO2)]);
+    h.run_steps(2);
+    assert!(h.query_by_label_contains("Move DIO3,").is_none());
+    let from = grip(&h, 2);
+    drag_held(&mut h, from, vec2(40.0, 0.0), 8, Modifiers::ALT, |_| ());
+    h.run_steps(2);
+    let by = offset(&mut h, DIO2);
+    assert_eq!((by, offset(&mut h, DIO3)), (40 * PER, by));
+    moved_by(&rest, &corners(&h, lane), 40.0, inside(&h, 40.0)).unwrap();
+    let shape = shape(&mut h);
+    shape.set_offset(DIO3, 5 * PER);
+    assert_eq!(shape.moves(), [(DIO2, by), (DIO3, by)]);
+    shape.set_keep(DIO2, Some(0..SECOND));
+    shape.set_keep(DIO3, Some(0..SECOND / 2));
+    let kept: Vec<_> = shape
+        .shaped()
+        .into_iter()
+        .map(|s| (s.channel, s.keep))
+        .collect();
+    assert_eq!(kept, [DIO2, DIO3].map(|c| (c, Some(0..SECOND))));
+    // What was asked of it meanwhile was of no effect.
+    shape.set_follows([]);
+    assert_eq!((shape.offset(DIO3), shape.keep(DIO3)), (0, None));
+}
+
+/// One that follows a channel which follows another lies as the last of them does.
+#[test]
+fn a_row_may_follow_one_that_follows() {
+    let mut shape = ShapeState::default();
+    shape.set_follows([(2, 1), (1, 0)]);
+    shape.set_offset(0, 7);
+    shape.set_keep(0, Some(3..9));
+    assert_eq!(shape.moves(), [(0, 7), (1, 7), (2, 7)]);
+    assert_eq!(shape.keep(2), Some(3..9));
+    shape.set_follows([(2, 1), (1, 2)]);
+    assert_eq!(
+        (shape.offset(1), shape.offset(2)),
+        (0, 0),
+        "round and round"
+    );
+}
+
+#[test]
 fn a_derived_or_overlaid_row_and_one_this_version_cant_read_have_no_grip_or_bars() {
     let (mut h, _gate) = shaped(pulsed().write(), true);
     let host = h.state_mut();

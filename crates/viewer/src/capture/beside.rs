@@ -74,7 +74,7 @@ impl Capture {
     /// Whether the reader writes a note, or has asked to while the sidecar is read.
     pub fn writes_note(&self) -> bool {
         let wants = self.annotating.wants.as_ref();
-        let writes = wants.is_some_and(|about| !matches!(about, About::Remove(_)));
+        let writes = wants.is_some_and(|about| !matches!(about, About::Remove(..)));
         writes || self.annotating.writing.is_some()
     }
 

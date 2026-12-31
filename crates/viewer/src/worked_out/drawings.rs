@@ -85,6 +85,25 @@ const BETWEEN: [Line; 6] = [
     &[[63.0, 25.0], [66.0, 28.0], [69.0, 25.0]],
 ];
 
+/// A trace with one step up and one down, and the level it crosses.
+const DIGITAL: [Line; 1] = [&[
+    [4.0, 32.0],
+    [24.0, 32.0],
+    [24.0, 8.0],
+    [56.0, 8.0],
+    [56.0, 32.0],
+    [80.0, 32.0],
+]];
+const LEVEL: [Line; 7] = [
+    &[[4.0, 20.0], [10.0, 20.0]],
+    &[[15.0, 20.0], [21.0, 20.0]],
+    &[[27.0, 20.0], [33.0, 20.0]],
+    &[[39.0, 20.0], [45.0, 20.0]],
+    &[[47.0, 20.0], [53.0, 20.0]],
+    &[[59.0, 20.0], [65.0, 20.0]],
+    &[[70.0, 20.0], [76.0, 20.0]],
+];
+
 /// A shunt, its two taps to an amplifier, and what comes out of that.
 const SHUNT: [Line; 2] = [
     &[
@@ -134,6 +153,12 @@ pub fn make(ui: &Ui, p: &Palette, make: Make, at: Rect) {
         Make::Power => lines(&d, p, &TIMES, &POWER),
         Make::Difference => lines(&d, p, &BETWEEN, &DIFFERENCE),
     }
+}
+
+/// Draws a digital channel from an analog one in `at`.
+pub fn digital(ui: &Ui, p: &Palette, at: Rect) {
+    let d = Drawing::in_room(ui.painter(), at, MAKE);
+    lines(&d, p, &LEVEL, &DIGITAL);
 }
 
 /// Draws a shunt and its amplifier in `at`.

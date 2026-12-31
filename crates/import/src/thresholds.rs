@@ -1,7 +1,6 @@
-//! A digital channel worked out from an analog one's readings: high from the first at or over one
-//! level until one at or under another.
+//! A digital channel worked out from an analog one's readings, by the rule
+//! `escapement_tickwave_look::thresholds` has.
 
-use std::iter::Peekable;
 use std::ops::Range;
 use std::vec;
 
@@ -11,45 +10,21 @@ use escapement_tickwave_format::model::{
     Analog, Break, Channel, ChannelData, Digital, Gap, Grid, Levels, Recording, Samples,
 };
 use escapement_tickwave_format::samples::{Product, value_f64};
+use escapement_tickwave_look::thresholds::{Level, Thresholds, Turn, time_ends};
 
 use crate::derive::{self, Derive};
 use crate::shape::{input_mapping, own_span};
 
-/// The two levels, `low` at most `high`.
-#[derive(Clone, Copy, Debug)]
-pub struct Thresholds {
-    pub low: f64,
-    pub high: f64,
-}
-
-impl Thresholds {
-    /// The level a reading of `x` sets: None between the two, and for a NaN.
-    pub fn reached(self, x: f64) -> Option<bool> {
-        (x >= self.high || x <= self.low).then_some(x >= self.high)
-    }
-
-    /// The level a reading of `x` sets where `level`, the one before it, isn't that: an edge, unless
-    /// `level` wasn't known.
-    pub fn turned(self, level: Option<bool>, x: f64) -> Option<bool> {
-        self.reached(x).filter(|&now| level != Some(now))
-    }
-}
-
 /// The edges of an analog channel's readings, as source ticks.
 pub struct Crossings {
-    at: Thresholds,
     readings: Box<dyn Iterator<Item = f64> + Send>,
     /// The next reading's.
     index: u64,
     grid: Grid,
     run: Break,
-    breaks: Peekable<vec::IntoIter<Break>>,
+    breaks: vec::IntoIter<Break>,
     end: i64,
-    level: Option<bool>,
-    /// Where the level stopped being known: past every tick while it is.
-    since: i64,
-    /// The last level that was known.
-    last: Option<bool>,
+    level: Level,
     initial: bool,
     gaps: Vec<Gap>,
 }
@@ -65,38 +40,27 @@ impl Crossings {
         // The encoder refuses a channel with no grid.
         let grid = Grid::new(a.period, a.phase).unwrap_or(Grid::WHOLE);
         Self {
-            at,
             readings,
             index: 0,
             grid,
             run: grid.first_run(a.first, 0),
-            breaks: a.breaks.clone().into_iter().peekable(),
+            breaks: a.breaks.clone().into_iter(),
             end: span.end,
-            level: None,
-            since: span.start,
-            last: None,
+            level: Level::new(at, None, span.start),
             initial: false,
             gaps: Vec::new(),
         }
     }
 
-    /// Where the time of the last reading taken ends, or `cap` if that is sooner, in `1/d` ticks:
-    /// past the tick the reading lies in.
-    fn read_to(&self, cap: i128) -> i64 {
-        let place = |index| self.grid.place(self.run, index);
-        let last = self.grid.floor(place(self.index - 1));
-        (self.grid.floor(place(self.index).min(cap))).max(last.saturating_add(1))
-    }
-
     /// Reads the rest: the channel but for its edges, which are counted.
     pub fn count(mut self) -> Digital {
         let count = self.by_ref().count() as u64;
+        let end = i128::from(self.end) * i128::from(self.grid.d());
+        self.level
+            .stops(|| time_ends(self.grid, self.run, self.index, end));
         Digital {
             initial: self.initial,
-            end: match self.level {
-                Some(_) => self.read_to(i128::from(self.end) * i128::from(self.grid.d())),
-                None => self.since,
-            },
+            end: self.level.since(),
             edges: Box::new(std::iter::empty()),
             count,
             gaps: self.gaps,
@@ -110,36 +74,30 @@ impl Iterator for Crossings {
     fn next(&mut self) -> Option<i64> {
         loop {
             let x = self.readings.next()?;
-            if let Some(run) = self.breaks.next_if(|b| b.index == self.index) {
-                if self.level.take().is_some() {
-                    self.since = self.read_to(self.grid.start(run));
-                }
+            if let Some(&run) = self.breaks.as_slice().first()
+                && run.index == self.index
+            {
+                self.breaks.next();
+                let start = self.grid.start(run);
+                (self.level).stops(|| time_ends(self.grid, self.run, self.index, start));
                 self.run = run;
             }
             let index = self.index;
             self.index += 1;
-            let Some(now) = self.at.turned(self.level, x) else {
+            let place = || self.grid.floor(self.grid.place(self.run, index));
+            let Some((level, tick, turn)) = self.level.reads(x, place) else {
                 continue;
             };
-            self.level = Some(now);
-            let last = self.last.replace(now);
-            let tick = self.grid.floor(self.grid.place(self.run, index));
-            let since = std::mem::replace(&mut self.since, i64::MAX);
-            if tick > since {
-                self.gaps.push(Gap {
+            match (turn, self.gaps.last_mut()) {
+                (Turn::Edge, _) => return Some(tick),
+                (Turn::Known { since }, _) if since < tick => self.gaps.push(Gap {
                     from: since,
                     to: tick,
-                    level: now,
-                });
-                continue;
-            }
-            // A pause can end in the tick it began in, which leaves no gap to state.
-            match (last, self.gaps.last_mut()) {
-                (None, _) => self.initial = now,
-                (Some(last), _) if last == now => {}
+                    level,
+                }),
                 // No edge may lie at a gap's end.
-                (Some(_), Some(gap)) if gap.to == tick => gap.level = now,
-                (Some(_), _) => return Some(tick),
+                (Turn::Instead, Some(gap)) => gap.level = level,
+                (Turn::Instead | Turn::Known { .. }, _) => self.initial = level,
             }
         }
     }

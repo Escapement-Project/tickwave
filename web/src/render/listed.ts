@@ -7,8 +7,9 @@ import type { Palette } from "../palette.ts";
 import { grown } from "./heights.ts";
 import { elide, elideName } from "./fit.ts";
 
-/** A row of a view: one of rows.ts's, or under the digital channel `of`, how long each of its pulses lasts. */
-export type ShownRow = ViewRow | { readonly kind: "lengths"; readonly of: number };
+/** A row of a view: one of rows.ts's, or under the digital channel `of`, how long each of its pulses lasts;
+ * or where a digital channel is being made from the analog one `of`, the form that makes it. */
+export type ShownRow = ViewRow | { readonly kind: "lengths"; readonly of: number } | { readonly kind: "levels"; readonly of: number };
 
 /** A row of a view's list, with what its names column says. A channel is its place in the recording,
  * an overlaid row its first trace's. */
@@ -19,6 +20,8 @@ export interface ListRow {
   readonly name: string;
   /** After its name in quiet ink while it has the room: a decoder's wires, or what it stands on. */
   readonly beside: string;
+  /** The two with their channels' names whole, where they have any. */
+  readonly whole?: { readonly name?: string; readonly beside?: string };
   /** How far in the tree under one set of wires it stands; null outside one. */
   readonly depth: number | null;
   /** Whether a control before its name folds it. */
@@ -58,6 +61,7 @@ export interface ListLine extends ListRow {
 export function rowId(row: ShownRow): string {
   if (row.kind === "channel" || row.kind === "wire") return `c${row.channel}`;
   if (row.kind === "lengths") return `l${row.of}`;
+  if (row.kind === "levels") return `v${row.of}`;
   if (row.kind === "bits") return `b${row.analysis}.${row.bits}`;
   if (row.kind === "more") return `m${row.analyses.join(".")}`;
   return `t${row.analysis}.${row.row}`;
@@ -195,7 +199,7 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
   ctx.textAlign = "left";
   for (const line of lines) {
     const height = list.band || line.height;
-    const inner = line.row.kind !== "channel" && line.row.kind !== "decoder";
+    const inner = !["channel", "decoder", "levels"].includes(line.row.kind);
     if (inner) {
       ctx.fillStyle = p.wash;
       ctx.globalAlpha = 0.5;

@@ -6,7 +6,6 @@ use std::ops::Range;
 
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::{ChannelShape, on_source_ticks};
-use escapement_tickwave_view::{ChannelInfo, ChannelKind};
 
 use crate::met::{EdgeOf, Met};
 use crate::two_clocks::Lie;
@@ -165,6 +164,8 @@ impl ViewState {
 pub struct ShapeState {
     offsets: Keyed<i64>,
     keeps: Keyed<Range<i64>>,
+    /// The channels that lie as another does, each with that one.
+    follows: Keyed<usize>,
     groups: Vec<(String, Vec<usize>)>,
     aligns: Keyed<i64>,
     /// The groups held, and how each is stretched.
@@ -173,8 +174,6 @@ pub struct ShapeState {
     read: Keyed<Ratio>,
     /// Each channel's step, by index: the axis ticks one tick of its source spans.
     steps: Vec<Ratio>,
-    /// Each channel worked out from others, with the first of those.
-    derived: Vec<(usize, usize)>,
     /// The channels that Save leaves out.
     left_out: Vec<usize>,
     /// The edges that met as each group was let go of, and how far apart its stretch's rounding left
@@ -236,22 +235,26 @@ impl<T> Keyed<T> {
 }
 
 impl ShapeState {
-    /// Channel `channel`'s move, in ticks; 0 where it has none. One worked out from others has the
-    /// first of theirs (`set_channels`).
+    /// Channel `channel`'s move, in ticks; 0 where it has none. One that follows another has that one's
+    /// (`set_follows`).
     pub fn offset(&self, channel: usize) -> i64 {
-        let of = self.derived.iter().find(|d| d.0 == channel);
-        let of = of.map_or(channel, |d| d.1);
-        self.offsets.get(of).copied().unwrap_or(0)
+        self.offsets.get(self.led(channel)).copied().unwrap_or(0)
     }
 
-    /// The recording's channels: one of them that is worked out from others moves with the first of
-    /// those.
-    pub fn set_channels(&mut self, channels: &[ChannelInfo]) {
-        let first = |(c, info): (usize, &ChannelInfo)| match info.kind {
-            ChannelKind::Derived { operands: (a, _) } => Some((c, a)),
-            _ => None,
-        };
-        self.derived = channels.iter().enumerate().filter_map(first).collect();
+    /// Has channels move with others and keep the same span, each given with the one it follows, which
+    /// may follow another in its turn: a channel worked out from others lies as the first of them
+    /// does. Such a channel has no grip, and `set_offset` and `set_keep` leave it as it is.
+    pub fn set_follows(&mut self, follows: impl IntoIterator<Item = (usize, usize)>) {
+        let follows: BTreeMap<usize, usize> = follows.into_iter().collect();
+        self.follows = Keyed::default();
+        for &channel in follows.keys() {
+            // As many steps as there are channels that follow, should they follow each other round.
+            let led =
+                (0..follows.len()).fold(channel, |c, _| follows.get(&c).copied().unwrap_or(c));
+            if led != channel {
+                self.follows.insert(channel, led);
+            }
+        }
     }
 
     /// The channels that Save leaves out: a note that is on others too goes by those.
@@ -263,10 +266,35 @@ impl ShapeState {
         self.left_out.contains(&channel)
     }
 
+    pub(crate) fn is_led(&self, channel: usize) -> bool {
+        self.follows.get(channel).is_some()
+    }
+
+    /// The channel whose own move and span are `channel`'s: itself where it follows none.
+    fn led(&self, channel: usize) -> usize {
+        self.follows.get(channel).copied().unwrap_or(channel)
+    }
+
+    /// `channels` with those that follow one of them, in order.
+    fn with_led(&self, mut channels: Vec<usize>) -> Vec<usize> {
+        let of = self
+            .follows
+            .0
+            .iter()
+            .filter(|(_, led)| channels.contains(led));
+        channels.extend(of.map(|f| f.0).collect::<Vec<_>>());
+        channels.sort_unstable();
+        channels.dedup();
+        channels
+    }
+
     /// Moves channel `channel` by `ticks` from where the recording has it, in place of the move
     /// it had, landed on whole ticks of its source (`landed`); 0 leaves it where the recording has
     /// it.
     pub fn set_offset(&mut self, channel: usize, ticks: i64) {
+        if self.is_led(channel) {
+            return;
+        }
         match self.landed(channel, ticks) {
             0 => self.offsets.remove(channel),
             ticks => self.offsets.insert(channel, ticks),
@@ -293,12 +321,15 @@ impl ShapeState {
 
     /// The span of channel `channel`'s own data it keeps, in its own ticks; None keeps all of it.
     pub fn keep(&self, channel: usize) -> Option<Range<i64>> {
-        self.keeps.get(channel).cloned()
+        self.keeps.get(self.led(channel)).cloned()
     }
 
     /// Keeps `keep` of channel `channel`'s own data, in its own ticks, as given; None keeps all of
     /// it.
     pub fn set_keep(&mut self, channel: usize, keep: Option<Range<i64>>) {
+        if self.is_led(channel) {
+            return;
+        }
         match keep {
             Some(k) => self.keeps.insert(channel, k),
             None => self.keeps.remove(channel),
@@ -405,7 +436,7 @@ impl ShapeState {
     }
 
     /// Where the ticks of channel `channel`, each as long as its own clock says, lie on the axis.
-    pub(crate) fn placing(&self, channel: usize) -> Lie {
+    pub fn placing(&self, channel: usize) -> Lie {
         let group = self.group_of(channel);
         Lie {
             align: self.moved(channel),
@@ -498,13 +529,8 @@ impl ShapeState {
     /// Every channel moved, by index, with its whole move: its own and its group's alignment.
     pub fn moves(&self) -> Vec<(usize, i64)> {
         let aligned = (self.aligns.keys()).flat_map(|g| self.groups.get(g).map(|(_, c)| c));
-        let mut channels: Vec<usize> = (self.offsets.keys())
-            .chain(self.derived.iter().map(|d| d.0))
-            .chain(aligned.flatten().copied())
-            .collect();
-        channels.sort_unstable();
-        channels.dedup();
-        (channels.into_iter())
+        let channels = (self.offsets.keys()).chain(aligned.flatten().copied());
+        (self.with_led(channels.collect()).into_iter())
             .map(|c| (c, self.moved(c)))
             .filter(|&(_, d)| d != 0)
             .collect()
@@ -516,9 +542,7 @@ impl ShapeState {
         let moves = self.moves();
         let mut channels: Vec<usize> = moves.iter().map(|m| m.0).collect();
         channels.extend(self.keeps.keys());
-        channels.sort_unstable();
-        channels.dedup();
-        (channels.into_iter())
+        (self.with_led(channels).into_iter())
             .map(|channel| ChannelShape {
                 channel,
                 by: self.moved(channel),
@@ -555,8 +579,11 @@ impl ShapeState {
 
     /// Each channel's kept span where its row shows it: moved with the channel.
     pub(crate) fn kept(&self) -> Vec<(usize, Range<i64>)> {
-        (self.keeps.0.iter())
-            .map(|&(c, ref k)| (c, self.onto(c, k.start)..self.onto(c, k.end)))
+        (self.with_led(self.keeps.keys().collect()).into_iter())
+            .filter_map(|c| {
+                let keep = self.keep(c)?;
+                Some((c, self.onto(c, keep.start)..self.onto(c, keep.end)))
+            })
             .collect()
     }
 }

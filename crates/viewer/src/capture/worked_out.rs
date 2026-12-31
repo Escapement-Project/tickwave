@@ -11,6 +11,7 @@ use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge::worked::{Change, worked};
 use escapement_tickwave_present::worked::Choice;
 
+use super::digital::Form;
 use super::made::read;
 use super::off::{OPENING, SAVING, UNFINISHED};
 use super::reworked::Rework;
@@ -18,11 +19,12 @@ use super::{Capture, Stage};
 use crate::capture_list::Shaping;
 use crate::source::Source;
 use crate::spool;
-use crate::worked_out::{With, Work, WorkedOut};
+use crate::worked_out::{Asked, With, Work, WorkedOut};
 
-/// The sheet for one, and the folder for what it makes of the recording.
+/// The sheet for one, a digital one's form, and the folder for what is made of the recording.
 pub struct Works {
     pub sheet: WorkedOut,
+    pub form: Option<Form>,
     pub spools: PathBuf,
     /// Why the channels worked out from others can't change now.
     pub off: Option<&'static str>,
@@ -40,6 +42,7 @@ impl Default for Works {
     fn default() -> Self {
         Self {
             sheet: WorkedOut::default(),
+            form: None,
             spools: spool::folder(),
             off: None,
             asked: None,
@@ -47,6 +50,14 @@ impl Default for Works {
             wrote: None,
             reads: None,
         }
+    }
+}
+
+impl Works {
+    /// What was being added couldn't be, and why: whether the form or the sheet that asked for it is
+    /// open, and says so.
+    pub fn failed(&mut self, why: &str) -> bool {
+        self.form.as_mut().is_some_and(|form| form.failed(why)) || self.sheet.failed(why)
     }
 }
 
@@ -60,6 +71,22 @@ impl Capture {
             Stage::Followed(_) => Some(UNFINISHED),
             _ => (!idle || self.works.asked.is_some()).then_some(busy),
         };
+        let off = self.works.off.is_some();
+        // It is on that one's row.
+        (self.works.form).take_if(|form| !self.rows.shows(form.levels.channel()));
+        if let Some(form) = &mut self.works.form {
+            form.levels.works(off);
+            // What was being added may have been cancelled.
+            form.adds.take_if(|_| !off);
+        }
+    }
+
+    /// The names there are, which no other channel can have.
+    pub(super) fn called(&self) -> Vec<String> {
+        match self.stage.shaping() {
+            Some(shaping) => shaping.called(),
+            None => self.own_names(),
+        }
     }
 
     /// The sheet, while it is open, before the graph is drawn, which would have its Escape.
@@ -68,16 +95,14 @@ impl Capture {
         if idle {
             self.works.sheet.rests();
         }
-        let choices = self.choices();
+        let (choices, analogs, called) = (self.choices(), self.analogs(), self.called());
         let (Some(by), shaping) = (&self.adds_from, self.stage.shaping()) else {
             return;
         };
         let with = With {
             choices: &choices,
-            names: &match shaping {
-                Some(shaping) => shaping.called(),
-                None => self.channels.iter().map(|c| c.name.as_str()).collect(),
-            },
+            analogs: &analogs,
+            names: &called,
             viewer: &self.viewer,
             channel: &|key| match shaping {
                 Some(shaping) => shaping.channel_of(key),
@@ -90,11 +115,19 @@ impl Capture {
             Some(shaping) => of_capture(shaping, d, spools),
             None => of_recording(&self.source, &self.viewer, d, spools),
         };
-        let Some(asked) = self.works.sheet.show(ctx, palette, by, &with, tries) else {
-            return;
+        let asked = match self.works.sheet.show(ctx, palette, by, &with, tries) {
+            None => return,
+            Some(Asked::Add(asked)) => asked,
+            Some(Asked::Levels(from)) => {
+                let of = self.channels.iter().position(|c| c.name == from);
+                if let Some(of) = of {
+                    self.digital_from(ctx, of);
+                }
+                return;
+            }
         };
         if let Some(shaping) = self.stage.shaping_mut() {
-            match shaping.add(asked) {
+            match shaping.add(asked, None) {
                 Ok(()) => self.works.sheet.adds(),
                 Err(why) => self.works.sheet.refused(why),
             }
@@ -121,7 +154,8 @@ impl Capture {
         if let Some(shaping) = self.stage.shaping() {
             return shaping.choices();
         }
-        let choice = |c: &ChannelInfo| {
+        let names = self.names();
+        let choice = |(at, c): (usize, &ChannelInfo)| {
             let added = match &c.kind {
                 ChannelKind::Analog => false,
                 // Of one channel, as a sensor's reading is.
@@ -131,11 +165,13 @@ impl Capture {
             (!c.unit.is_empty()).then(|| Choice {
                 key: c.name.clone(),
                 name: c.name.clone(),
+                shown: names.of(at).shown.to_owned(),
                 unit: c.unit.clone(),
                 added,
             })
         };
-        self.channels.iter().filter_map(choice).collect()
+        let channels = self.channels.iter().enumerate();
+        channels.filter_map(choice).collect()
     }
 }
 

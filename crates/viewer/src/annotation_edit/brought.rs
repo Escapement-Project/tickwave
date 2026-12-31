@@ -7,6 +7,7 @@ use std::sync::Arc;
 use escapement_tickwave_format::edit::{self, Fields, Op};
 
 use super::{Document, List, message, preview, unwritten, with_decoders};
+use crate::sidecar::Agents;
 
 /// `text` with `notes` after its own, one whose id it has already under another.
 fn with_notes(text: &str, notes: &[Fields]) -> Result<String, edit::Error> {
@@ -29,17 +30,21 @@ fn with_notes(text: &str, notes: &[Fields]) -> Result<String, edit::Error> {
 }
 
 impl Document {
-    /// The notes written by hand; none while one is being changed, or a question about them waits.
-    pub fn settled(&self) -> Option<&[Fields]> {
-        let asks = self.confirm_discard;
-        (self.idle() && self.queued.is_empty() && !asks).then_some(&self.entries)
+    /// Whether a question about them waits for the reader's answer.
+    pub fn asks(&self) -> bool {
+        self.confirm_discard
     }
 
-    /// The hand-written file's text, and the notes of agents that the reader has taken out, by their
-    /// ids; none while either changes, as `settled` has it.
-    pub fn stands(&self) -> Option<(&str, &[String])> {
+    /// The notes written by hand; none while one is being changed, or a question about them waits.
+    pub fn settled(&self) -> Option<&[Fields]> {
+        (self.idle() && self.queued.is_empty() && !self.asks()).then_some(&self.entries)
+    }
+
+    /// The hand-written file's text, and the notes of agents that the reader has taken out or put back;
+    /// none while either changes, as `settled` has it.
+    pub fn stands(&self) -> Option<(&str, &Agents)> {
         self.settled()?;
-        Some((&self.hand, &self.gone))
+        Some((&self.hand, &self.agents))
     }
 
     /// Takes `notes` after its own, and the decoders of `recipe`, their tables' TOML, in place of
@@ -62,7 +67,7 @@ impl Document {
         if hand == self.hand {
             return Ok(false);
         }
-        self.entries = edit::fields(&hand).map_err(message)?;
+        self.entries = Arc::new(edit::fields(&hand).map_err(message)?);
         self.list = List::read(&self.entries, &hand, &included, &self.header);
         self.hand = hand;
         preview(&self.viewer, Some((&self.hand, &included)))

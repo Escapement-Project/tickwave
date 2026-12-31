@@ -3,9 +3,10 @@
 // overview blocks they place, fetched by range and decoded on demand, kept in an LRU. Runs in the
 // worker; the unit tests run it in Node.
 
-import type { Pairs, PulseLengths, Recording as WasmRecording } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
-import type { PairsAsk, PairsPast, PairsRead } from "../pairs.ts";
+import type { Pairs, PulseLengths, Recording as WasmRecording, Totals } from "../../../crates/wasm/pkg/escapement_tickwave_wasm.js";
+import type { PairsAsk, PairsPast, PairsRead, TotalsAsk, TotalsRead } from "../pairs.ts";
 import { DISTINCT_AT_MOST, formatValue, PIECE_EDGES, type Cycles, type CyclesAsk } from "../readouts.ts";
+import type { Grid } from "../render/columns.ts";
 import type { DotsAsk, DotsDrawn, Pulse, PulseAsk } from "../render/lengths.ts";
 import {
   aborted,
@@ -19,18 +20,25 @@ import {
   type AnalogOverview,
   type Break,
   type Channel,
+  type ChannelLevels,
   type ContentId,
+  type Crossing,
+  type CrossingTrace,
   type DigitalOverview,
   type Edges,
   type Gap,
+  type Level,
   type Listed,
   type Mapping,
   mOf,
   type RecordingInfo,
+  type Rests,
   type Samples,
   type SourceHeader,
   type SpanStatistics,
   type Swings,
+  type Thresholds,
+  workedOut,
 } from "../source.ts";
 import type { Analysis, Called, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
@@ -77,6 +85,7 @@ interface HeaderDigital extends HeaderShaped, HeaderTables, HeaderNeeds {
   gaps?: [number, number, boolean][];
   /** How many gaps the list pages hold, where they are in pages. */
   gap_count?: number;
+  levels?: ChannelLevels;
 }
 
 /** How an analog channel's samples are stored (FORMAT.md, "Codings"). */
@@ -393,6 +402,18 @@ interface PairsHeld {
   next: Promise<boolean> | null;
 }
 
+interface TotalsHeld {
+  readonly rec: WasmRecording;
+  readonly totals: Totals;
+}
+
+/** What is read a turn at a time, as it is in the instance that has it, and what makes it in another
+ * where that one is gone. */
+interface InTurns<Held> {
+  held: Promise<Held>;
+  readonly again: (was: Held) => Promise<Held>;
+}
+
 export class Opened implements Tenant {
   readonly header: Header;
   readonly info: RecordingInfo;
@@ -411,7 +432,7 @@ export class Opened implements Tenant {
   readonly #starts: number[];
 
   private constructor(module: Module, awake: Awake, footer: Footer, bytes: Bytes) {
-    const { rec } = awake;
+    const { rec, api } = awake;
     [this.#module, this.#footer, this.#awake] = [module, footer, awake];
     this.#reader = this.#readerOf(bytes);
     this.#bytes = bytes;
@@ -461,6 +482,7 @@ export class Opened implements Tenant {
           ...(gaps.length > 0 && { gaps }),
           ...(paged && { paged: true }),
           ...(!plain(map) && { map }),
+          ...(c.levels && { levels: c.levels }),
           ...(shares(map) && { sourceTicks: [own, c.end] as const }),
         };
       }
@@ -526,6 +548,7 @@ export class Opened implements Tenant {
       timebase,
       length: h.length,
       channels,
+      shown: api.shownNames(channels.map((c) => c.name), Uint32Array.from(workedOut(channels))),
       bytes: footer.size,
       contentId: h.content_id,
       sources: h.sources,
@@ -848,30 +871,35 @@ export class Opened implements Tenant {
     });
   }
 
-  /** The pairs being read, by the number the page has for each: what starts them, and as they are in
-   * the instance that has them. */
-  readonly #pairs = new Map<number, { readonly start: () => Promise<PairsHeld>; held: Promise<PairsHeld> }>();
-  #pairsMade = 0;
+  /** The pairs being read, and what a channel comes to, by the number the page has for each. */
+  readonly #pairs = new Map<number, InTurns<PairsHeld>>();
+  readonly #totals = new Map<number, InTurns<TotalsHeld>>();
+  #made = 0;
 
   /** Starts reading the pairs `ask` wants, in stretches of `edges` edges or so, and gives the number
    * `pairsOn` reads them by. */
-  async pairs({ ends: [a, b], start, end, shape, lasting: [least, most] = [-Infinity, Infinity], by = "time" }: PairsAsk, edges = PIECE_EDGES): Promise<number> {
+  async pairs(ask: PairsAsk, edges = PIECE_EDGES): Promise<number> {
+    const start = this.#pairing(ask, edges);
+    const started = () => this.#ask((rec): PairsHeld | undefined => {
+      const pairs = start(rec);
+      return pairs && { rec, pairs, read: 0, given: 0, next: null };
+    });
+    const held = await started();
+    this.#pairs.set(++this.#made, { held: Promise.resolve(held), again: (was) => this.#pairsAgain(started, was) });
+    return this.#made;
+  }
+
+  /** What starts reading the pairs `ask` wants. */
+  #pairing({ ends: [a, b], start, end, shape, lasting: [least, most] = [-Infinity, Infinity], by = "time" }: PairsAsk, edges: number): (rec: WasmRecording) => Pairs | undefined {
     for (const c of [a.channel, b.channel]) this.#digital(c);
     const shapes = Float64Array.from(shape.flatMap(({ channel, by, keep }) => [channel, by, ...(keep ?? [NaN, NaN])]));
-    const started = () =>
-      this.#ask((rec): PairsHeld | undefined => {
-        const pairs = rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges, least, most, by);
-        return pairs && { rec, pairs, read: 0, given: 0, next: null };
-      });
-    const held = await started();
-    this.#pairs.set(++this.#pairsMade, { start: started, held: Promise.resolve(held) });
-    return this.#pairsMade;
+    return (rec) => rec.pairs(a.channel, a.kind, b.channel, b.kind, start, end, shapes, edges, least, most, by);
   }
 
   /** Reads pairs `n` on, for `ms` or to their end, and gives what is read so far. The next stretch's
    * bytes are asked for while one is read. */
   pairsOn(n: number, signal?: AbortSignal, ms = 80): Promise<PairsRead> {
-    return this.#pairsIn(n, async (p) => {
+    return this.#inTurn(this.#pairs, n, async (p) => {
       const until = performance.now() + ms;
       while (!(await this.#pairsFurther(p, signal)) && performance.now() < until);
       return this.#pairsGiven(p);
@@ -885,11 +913,11 @@ export class Opened implements Tenant {
   }
 
   pairsPast(n: number, floor: number, ceil: number): Promise<PairsPast | null> {
-    return this.#pairsIn(n, (p) => p.rec.pairsPast(p.pairs, floor, ceil));
+    return this.#inTurn(this.#pairs, n, (p) => p.rec.pairsPast(p.pairs, floor, ceil));
   }
 
   pairsUnder(n: number, times: Float64Array): Promise<Float64Array | null> {
-    return this.#pairsIn(n, (p) => p.rec.pairsUnder(p.pairs, times));
+    return this.#inTurn(this.#pairs, n, (p) => p.rec.pairsUnder(p.pairs, times));
   }
 
   /** Reads the next stretch of `p`, the bytes of the one after it asked for meanwhile. Whether it was
@@ -911,18 +939,19 @@ export class Opened implements Tenant {
     this.#pairs.delete(n);
   }
 
-  /** What `f` gives of pairs `n` in the instance awake. Where the one they were read in is gone, they are
-   * read again first, as far as the page has them: what a limit parts is what it was last given. */
-  #pairsIn<T>(n: number, f: (p: PairsHeld) => T | Promise<T>): Promise<T> {
+  /** What `f` gives of number `n` of `all` in the instance awake. Where the one that had it is gone, it
+   * is made again first: pairs as far as the page has them, as what a limit parts is what it was last
+   * given. */
+  #inTurn<Held extends { readonly rec: WasmRecording }, T>(all: ReadonlyMap<number, InTurns<Held>>, n: number, f: (held: Held) => T | Promise<T>): Promise<T> {
     return this.#reading(async () => {
       for (;;) {
-        const p = this.#pairs.get(n);
-        if (!p) throw new Error(`${this.#name}: no pairs ${n} are being read`);
+        const p = all.get(n);
+        if (!p) throw new Error(`${this.#name}: number ${n} is not being read`);
         const { held } = p;
         const was = await held;
         if (was.rec === this.#awake?.rec) return this.#in(() => f(was));
         // Unless another request has begun to.
-        if (p.held === held) p.held = this.#pairsAgain(p.start, was).catch((e: unknown) => ((p.held = held), Promise.reject(e)));
+        if (p.held === held) p.held = p.again(was).catch((e: unknown) => ((p.held = held), Promise.reject(e)));
       }
     });
   }
@@ -938,14 +967,79 @@ export class Opened implements Tenant {
     return this.#ask(() => this.#rec.statistics(channel, start, end, atMost), signal);
   }
 
+  figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+    return this.#ask((rec) => rec.figures(channel, figure, spans, atMost), signal);
+  }
+
+  /** Starts on what `ask` wants added up, and gives the number `totalsOn` goes on with it by. */
+  async totals({ channel, over, atMost }: TotalsAsk, edges = PIECE_EDGES): Promise<number> {
+    const [spans, pairing] = over instanceof Float64Array ? [over, null] : [new Float64Array(), this.#pairing(over, edges)];
+    // A pair is where the page has it, and the channel's samples where the recording does.
+    const by = over instanceof Float64Array ? 0 : (over.shape.find((s) => s.channel === channel)?.by ?? 0);
+    const start = () => this.#ask((rec): TotalsHeld | undefined => {
+      const pairs = pairing?.(rec);
+      return pairing && !pairs ? undefined : { rec, totals: rec.totals(channel, by, atMost, spans, pairs) };
+    });
+    const held = await start();
+    this.#totals.set(++this.#made, { held: Promise.resolve(held), again: start });
+    return this.#made;
+  }
+
+  /** Goes on with totals `n` for `ms`, or to their end, and gives what they come to so far. */
+  totalsOn(n: number, signal?: AbortSignal, ms = TURN_MS): Promise<TotalsRead> {
+    return this.#inTurn(this.#totals, n, async ({ rec, totals }) => {
+      const until = performance.now() + ms;
+      const further = this.#only(rec, "while it added a channel up", () => rec.readTotals(totals));
+      while (!(await this.#ask(further, signal)) && performance.now() < until);
+      return this.#in(this.#only(rec, "while it added a channel up", () => rec.totalsSoFar(totals)));
+    });
+  }
+
+  /** Lets totals `n` go: with the collector, as a turn may still be on its way to them. */
+  totalsClose(n: number): void {
+    this.#totals.delete(n);
+  }
+
   swings(channel: number, [a, b]: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
     const c = this.info.channels[channel] as AnalogChannel;
     const says = (value: number) => formatValue(value, c.resolution, c.unit, c.significant);
     return this.#ask(() => this.#rec.swings(channel, a, b, start, end, atMost, says), signal);
   }
 
-  level(channel: number, text: string, shown: string): string | null {
+  level(channel: number, text: string, shown: string): Level | null {
     return this.#rec.level(channel, text, shown) ?? null;
+  }
+
+  rests(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null> {
+    return this.#ask((rec) => rec.rests(channel, apart), signal);
+  }
+
+  crossingTrace(channel: number, { low, high }: Thresholds, { x0, per, count, skip = 0 }: Grid, signal?: AbortSignal): Promise<CrossingTrace> {
+    return this.#ask((rec) => rec.crossingTrace(channel, low, high, x0 + skip * per, per, count), signal);
+  }
+
+  crossingNear(channel: number, { low, high }: Thresholds, tick: number, within: number, signal?: AbortSignal): Promise<Crossing | null> {
+    return this.#ask((rec) => rec.crossingNear(channel, low, high, tick, within), signal);
+  }
+
+  /** Counted over `samples` samples at a time, a few stretches' bytes asked for at once, and other requests
+   * have their turn between. */
+  async crossingCount(channel: number, { low, high }: Thresholds, signal?: AbortSignal, samples = 2 ** 17): Promise<number> {
+    const { count } = this.info.channels[channel] as AnalogChannel;
+    let [edges, next, turn] = [0, 0, performance.now()];
+    const some = async () => {
+      while (next < count) {
+        const from = next;
+        next += samples;
+        const more = await this.#ask((rec) => rec.crossingCount(channel, low, high, from, from + samples), signal);
+        edges += more;
+        if (performance.now() - turn < TURN_MS) continue;
+        await new Promise((go) => setTimeout(go));
+        turn = performance.now();
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, some));
+    return edges;
   }
 
   /** How many of digital channel `channel`'s edges lie in `[start, end)`, from the index: each

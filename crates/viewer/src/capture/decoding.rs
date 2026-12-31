@@ -359,32 +359,38 @@ impl Decoding {
         *self.shape.lock().unwrap_or_else(|e| e.into_inner()) = shape;
     }
 
-    /// After a Discard, the decode takes the decoders the sidecar's `[[decode]]` tables give, none
-    /// where it has none, starting again where the reader had changed them; `recipe` takes them too,
-    /// so nothing is written back. Where the decoders are the sidecar's, it starts again only where
-    /// the aliases changed, as after any change.
+    /// The document has a text back that it had: the decode takes the decoders that its `[[decode]]`
+    /// `tables` give, in place of its own, and the errors `expected` there. `recipe` takes them too, so
+    /// nothing is written back. Where the `aliases` changed, it binds again, as after any change.
     pub(super) fn take_back(
         &mut self,
         ctx: &egui::Context,
         source: &Source,
         viewed: &Viewed,
         aliases: bool,
-        tables: &[Analysis],
+        (tables, expected): (&[Analysis], Vec<Expected>),
     ) {
-        self.expect_written = self.expect_saved.clone();
-        self.expect(self.expect_saved.clone());
-        let Some((decode, _)) = &self.decode else {
-            return;
-        };
+        self.expect_written.clone_from(&expected);
+        self.expect(expected);
+        self.problem = None;
         let recipe = Recipe::from_tables(tables).unwrap_or_else(|error| {
             self.problem = Some(error.to_string());
             Recipe::default()
         });
-        let bound = decode.recipe();
-        if bound != recipe {
+        let took = match &mut self.decode {
+            Some((decode, state)) => {
+                if decode.recipe() != recipe {
+                    decode.take_recipe(state, &recipe);
+                }
+                decode.recipe() == recipe
+            }
+            None => recipe.analyses.is_empty(),
+        };
+        self.recipe.clone_from(&recipe);
+        if !took {
             self.start(ctx, source, viewed, recipe);
         } else if aliases {
-            self.start(ctx, source, viewed, bound);
+            self.restart();
         }
     }
 }

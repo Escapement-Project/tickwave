@@ -61,7 +61,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
 use reads::{Apart, Blocks, NotYet};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -2478,16 +2478,18 @@ pub fn why_none(
 
 /// `why_none`, its channels under the names `shown` gives `channels`, by their recorded names;
 /// where two channels would read alike, each under its own. Held to testdata/view/why-none.json.
-pub fn why_none_shown(
-    inputs: &[(String, recipe::Input)],
-    channels: &[String],
-    shown: &[(&str, &str)],
+pub fn why_none_shown<'a>(
+    inputs: &'a [(String, recipe::Input)],
+    channels: &'a [String],
+    shown: impl Fn(&'a str) -> &'a str,
     edges: impl Fn(&str) -> Option<u64>,
 ) -> Option<String> {
-    let names: Vec<&str> = channels.iter().map(|c| shown_as(shown, c)).collect();
-    let apart = (names.iter().enumerate()).all(|(i, n)| !names[..i].contains(n));
-    let shown = if apart { shown } else { &[] };
-    why_none_named(inputs, edges, |c| shown_as(shown, c))
+    let says = why_none_named(inputs, &edges, &shown)?;
+    let mut names = HashSet::new();
+    match channels.iter().all(|c| names.insert(shown(c))) {
+        true => Some(says),
+        false => why_none(inputs, edges),
+    }
 }
 
 /// `why_none`, each channel in the words under `named`'s name for it.
@@ -2513,13 +2515,6 @@ fn why_none_named<'a>(
         .map(|&(p, c)| format!("{p}'s channel, {}, has no edges.", named(c)))
         .collect();
     (!silent.is_empty()).then(|| silent.join(" "))
-}
-
-/// The name channel `c` shows under: `shown`'s, by recorded name, else its own.
-pub fn shown_as<'a>(shown: &[(&'a str, &'a str)], c: &'a str) -> &'a str {
-    (shown.iter())
-        .find(|(of, _)| *of == c)
-        .map_or(c, |&(_, n)| n)
 }
 
 /// The port a wire decoder reads its clock on, by its name, as the decoders name theirs: SWD's
@@ -4489,14 +4484,16 @@ inputs = { transfers = { analysis = "wire" } }
                     })
                     .collect();
                 let channels = strings(&args["channels"]);
-                let shown: Vec<(&str, &str)> = (args["shown"].as_array().unwrap().iter())
-                    .map(|p| (p[0].as_str().unwrap(), p[1].as_str().unwrap()))
-                    .collect();
+                let pairs = args["shown"].as_array().unwrap();
+                fn shown<'a>(pairs: &'a [serde_json::Value], c: &'a str) -> &'a str {
+                    let pair = pairs.iter().find(|p| p[0] == *c);
+                    pair.map_or(c, |p| p[1].as_str().unwrap())
+                }
                 let edges = |c: &str| {
                     let k = channels.iter().position(|x| x == c)?;
                     args["edges"][k].as_u64()
                 };
-                let words = why_none_shown(&inputs, &channels, &shown, edges);
+                let words = why_none_shown(&inputs, &channels, |c| shown(pairs, c), edges);
                 assert_eq!(words.as_deref(), row["expect"].as_str(), "[{i}]");
                 checked += 1;
             }

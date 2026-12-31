@@ -7,6 +7,7 @@ import type { Annotation, DeclaredPersistence, PersistenceAnchor } from "../anno
 import type { PersistState, Usual } from "../decode/protocol.ts";
 import type { ViewDecode } from "../decode/tracks.ts";
 import { formatCount } from "../readouts.ts";
+import type { Name } from "../render/names.ts";
 import { isAbort } from "../source.ts";
 import type { Loaded } from "./base.ts";
 import type { Entry } from "./foot.ts";
@@ -24,9 +25,9 @@ export interface LaysHost {
   notes(): readonly Annotation[];
   readNotes(): Promise<void>;
   decode(): ViewDecode | null;
-  shownName(channel: string): string;
+  nameOf(channel: string): Name;
   /** What a table of the sidecar's is taken at, "every rise of SCL", or `several`, "SCL rises". */
-  called(table: DeclaredPersistence, several: boolean): string;
+  called(table: DeclaredPersistence, several: boolean, whole?: boolean): string;
   /** The view that shows, by its id; and showing another, or with null the timeline. */
   shown(): string | null;
   show(id: string | null): void;
@@ -36,7 +37,7 @@ export interface LaysHost {
   said(): void;
   /** From A to B on the timeline, where both are set. */
   stretch(): Ticks | null;
-  say(text: string, ms: number, undo?: () => void): void;
+  say(text: string, ms: number): void;
   fail(e: unknown): void;
 }
 
@@ -145,11 +146,12 @@ export class Lays implements Laying {
     return this.#host.loaded()?.info.channels.some((c) => c.name === at.channel && c.kind === "digital") === true;
   }
 
-  /** "every rise of SCL": of what isn't one of the sidecar's views before they can be set up, nothing. */
-  every(at: PersistenceAnchor): string {
-    const said = this.#setup?.every(at);
+  /** "every rise of SCL", or by the wire's `whole` name: of what isn't one of the sidecar's views before
+   * they can be set up, nothing. */
+  every(at: PersistenceAnchor, whole = false): string {
+    const said = this.#setup?.every(at, whole);
     const table = said === undefined && this.#tables.find((t) => anchorKey(t.anchor) === anchorKey(at));
-    return said ?? (table ? this.#host.called(table, false) : "");
+    return said ?? (table ? this.#host.called(table, false, whole) : "");
   }
 
   get setup(): Setup | null {
@@ -331,7 +333,7 @@ export class Lays implements Laying {
     }
     return {
       channels: info.channels.flatMap((c, i) =>
-        c.kind === "unavailable" ? [] : [{ name: c.name, shown: this.#host.shownName(c.name), digital: c.kind === "digital", unit: c.kind === "analog" ? c.unit : null, edges: edges[i] }]),
+        c.kind === "unavailable" ? [] : [{ name: c.name, ...this.#host.nameOf(c.name), digital: c.kind === "digital", unit: c.kind === "analog" ? c.unit : null, edges: edges[i] }]),
       decoders: bound && vd!.decoding ? await vd!.decoding.laid() : [],
       noted: [...noted].map(([kind, { count, channels }]) => ({ kind, count, channels: [...channels] })),
     };
@@ -466,8 +468,7 @@ export class Lays implements Laying {
   }
 
   takeAway(): void {
-    const name = this.stood?.name;
-    if (this.#ask("takeAway")?.did) this.#host.say(`${name}: taken away`, 8000, () => this.#ask("undo"));
+    this.#ask("takeAway");
   }
 
   takeAt(at: PersistenceAnchor): void {

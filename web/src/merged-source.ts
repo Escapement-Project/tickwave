@@ -5,8 +5,10 @@
 // multiple. Every input starts at tick 0; a view shaping the preview moves each one by its
 // alignment. Nothing is resampled: every edge and sample keeps its tick, mapped.
 
+import type { TotalsAsk, TotalsReading } from "./pairs.ts";
 import type { Cycles, CyclesAsk } from "./readouts.ts";
-import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, product, tickOf, type Channel, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
+import type { Grid } from "./render/columns.ts";
+import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, placedTrace, product, spansBy, tickOf, type Channel, type Crossing, type CrossingTrace, type DigitalChannel, type Edges, type Gap, type Level, type Overview, type Ratio, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -126,7 +128,7 @@ export class MergedSource implements Source {
   readonly #names: readonly string[];
   readonly #ratios: readonly Ratio[];
   readonly #timebase: Ratio;
-  readonly #info: RecordingInfo;
+  #info: RecordingInfo;
 
   /** `noted` where notes come along, for a view to keep them room. */
   constructor(inputs: readonly MergeInput[], noted = false) {
@@ -151,6 +153,11 @@ export class MergedSource implements Source {
 
   get mergedInfo(): RecordingInfo {
     return this.#info;
+  }
+
+  /** The names its channels show under (`RecordingInfo.shown`), which the page has to ask for. */
+  set shown(shown: readonly string[]) {
+    this.#info = { ...this.#info, shown };
   }
 
   #merged(): RecordingInfo {
@@ -185,6 +192,7 @@ export class MergedSource implements Source {
           start: scaled(channelStart(c), q),
           end: scaled(c.end, q),
           ...(c.gaps && { gaps: mergedGaps(c, c.gaps, q) }),
+          ...(c.levels && { levels: { ...c.levels, of: renamed[input].get(c.levels.of) ?? c.levels.of } }),
           map: merged,
           ...(q.den !== 1 && { sourceTicks: [own(channelStart(c), c.sourceTicks?.[0]), own(c.end, c.sourceTicks?.[1])] as const }),
         };
@@ -275,6 +283,26 @@ export class MergedSource implements Source {
     return source.statistics!(c, s, e, atMost, signal);
   }
 
+  figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+    const { source, c, spans: own } = this.#sampledIn(channel, spans);
+    return source.figures!(c, figure, own, atMost, signal);
+  }
+
+  /** Of stretches alone: there are no pairs here. */
+  totals(ask: TotalsAsk): Promise<TotalsReading> {
+    const { source, c, spans } = this.#sampledIn(ask.channel, ask.over as Float64Array);
+    return source.totals!({ ...ask, channel: c, over: spans });
+  }
+
+  #sampledIn(channel: number, spans: Float64Array): { source: Source; c: number; spans: Float64Array } {
+    const { input, channel: c } = this.#origins[channel];
+    const own = spansBy(spans, (start, end) => {
+      const { s, e } = this.#sampled(channel, start, end);
+      return [s, e];
+    });
+    return { source: this.#inputs[input].source, c, spans: own };
+  }
+
   /** As `statistics` takes the same time: its times are in the source's ticks, which a merge leaves
    * as they are. */
   async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
@@ -282,9 +310,33 @@ export class MergedSource implements Source {
     return placed(await source.swings!(c, levels, s, e, atMost, signal), (t) => scaled(t, q));
   }
 
-  level(channel: number, text: string, shown: string): Promise<string | null> {
+  level(channel: number, text: string, shown: string): Promise<Level | null> {
     const { input, channel: c } = this.#origins[channel];
     return this.#inputs[input].source.level!(c, text, shown);
+  }
+
+  rests(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null> {
+    const { source, c } = this.#sampled(channel, 0, 0);
+    return source.rests!(c, apart, signal);
+  }
+
+  /** To within one of the input's ticks. */
+  async crossingTrace(channel: number, at: Thresholds, grid: Grid, signal?: AbortSignal): Promise<CrossingTrace> {
+    const { source, c, q } = this.#sampled(channel, 0, 0);
+    const times = q.num / q.den;
+    const got = await source.crossingTrace!(c, at, { ...grid, x0: grid.x0 / times, per: grid.per / times }, signal);
+    return placedTrace(got, times, (t) => scaled(t, q));
+  }
+
+  async crossingNear(channel: number, at: Thresholds, tick: number, within: number, signal?: AbortSignal): Promise<Crossing | null> {
+    const { source, c, s, q } = this.#sampled(channel, tick, tick);
+    const got = await source.crossingNear!(c, at, s, (within * q.den) / q.num, signal);
+    return got && { ...got, tick: scaled(got.tick, q) };
+  }
+
+  crossingCount(channel: number, at: Thresholds, signal?: AbortSignal): Promise<number> {
+    const { source, c } = this.#sampled(channel, 0, 0);
+    return source.crossingCount!(c, at, signal);
   }
 
   #sampled(channel: number, start: number, end: number): { source: Source; c: number; s: number; e: number; q: Ratio } {

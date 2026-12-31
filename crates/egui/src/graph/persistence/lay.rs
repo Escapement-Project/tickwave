@@ -9,6 +9,7 @@ mod says;
 use std::sync::Arc;
 
 use egui::{Key, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui, vec2};
+use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_view::persistence::Persistence;
 
 use super::super::names;
@@ -264,6 +265,7 @@ impl Graph<'_> {
             lanes: Vec::new(),
             held: Vec::new(),
             under: Vec::new(),
+            made: Rect::NOTHING,
             order: Vec::new(),
             overlaid: Vec::new(),
             heads: Vec::new(),
@@ -440,7 +442,9 @@ impl Graph<'_> {
         key.draw(ui, &over, layout.plot.with_min_y(on.lain.head.bottom()));
         let washed = over.washed;
         if let (Some((r, _, scale)), Some(t)) = (&scale, t) {
-            part.name_persist_scale(scale, t, *r, &kept.persist, &|| t.label.clone());
+            part.name_persist_scale(scale, t, *r, &kept.persist, &|| {
+                t.said(t.rows[*r].traces.iter().copied())
+            });
         }
         let memory = &mut kept.plot;
         let named = |part: &Graph<'_>| part.lay_says(&folded, lays);
@@ -492,7 +496,7 @@ impl Graph<'_> {
         let key = folded.anchors.first().map_or("", |a| a.key.as_str());
         let keys = self.keys_said_with(true, "fits the window around each occurrence", "");
         let of = lays.views().shown();
-        let of = of.map_or(String::new(), |v| lays.every(&v.table.anchor));
+        let of = of.map_or(String::new(), |v| lays.every(&v.table.anchor, By::Whole));
         format!("Persistence view of {of}, {key}. {keys}")
     }
 

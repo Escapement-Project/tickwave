@@ -435,6 +435,7 @@ version = "0.4.0"
 dependencies = [
  "escapement-tickwave-files",
  "escapement-tickwave-format",
+ "escapement-tickwave-look",
  "itoa",
  "memchr",
  "memmap2",

@@ -5,10 +5,11 @@ use std::ops::Range;
 use egui::{Pos2, Response, Ui};
 use escapement_tickwave_decode::Id as ItemId;
 use escapement_tickwave_present::decoding::{Common, Running, bring};
+use escapement_tickwave_present::figures::Figure;
 
 use super::pairs::Does;
 use super::rows::Key as RowKey;
-use super::whole::Whole;
+use super::whole::{To, Whole};
 use super::{Asks, Cited, Did, Export, FormAsk, List, Narrow, Over, Pinned, Shelf, Stands, Writes};
 use crate::decode::{DecodeState, Told};
 use crate::graph::Shown;
@@ -31,6 +32,10 @@ pub(super) enum Act {
     Pairs(Does),
     /// The channel of the small traces.
     Trace(usize),
+    /// What the figure beside each trace is, none for what its channel reads as the row starts.
+    Figure(Option<Figure>),
+    /// Stops adding up what the rows come to, or goes on.
+    Turn,
     /// The settings of the analysis of this id, by the control that asked.
     SetUp(String, Response),
     /// To what a row stands for, which lies there.
@@ -60,8 +65,12 @@ pub(super) enum Act {
     /// From what is selected to the list it has the place of.
     Back,
     Export(Export),
-    /// Reads all the rows of the open list through for this, or no further.
-    Whole(Option<Box<Whole>>),
+    /// Reads all the rows of the open list through for this.
+    Whole(Box<Whole>),
+    /// Has this file go there, once the figure of each of these rows is read for it.
+    Figured(To, Export, Vec<Range<i64>>),
+    /// Reads no further for a file or a copy.
+    WriteNoMore,
     NotesMenu(Pos2),
     /// To the persistence view that showed last, or back from it.
     Lay,
@@ -168,6 +177,8 @@ impl Shelf<'_> {
             Act::Again => self.state.view.again(),
             Act::Pairs(does) => self.pairs(does, asks),
             Act::Trace(channel) => self.state.channel = Some(channel),
+            Act::Figure(figure) => self.state.figures.choose(figure),
+            Act::Turn => self.state.figures.turn(),
             Act::SetUp(id, opener) => {
                 if let Some((_, state)) = &mut self.decoded {
                     state.edit_decoder(&id, &opener);
@@ -206,11 +217,9 @@ impl Shelf<'_> {
             Act::Unselect => self.unselect(asks),
             Act::Back => self.state.in_front = false,
             Act::Export(export) => self.state.export = Some(export),
-            Act::Whole(whole) => {
-                if let Some(r) = r {
-                    self.state.reads_whole(r, whole.map(|whole| *whole));
-                }
-            }
+            Act::Whole(whole) => self.state.reads_whole(r, Some(*whole)),
+            Act::Figured(to, file, rows) => self.state.figures.write(to, file, rows),
+            Act::WriteNoMore => self.state.reads_whole(r, None),
             Act::NotesMenu(at) => asks.notes_menu = Some(at),
         }
     }

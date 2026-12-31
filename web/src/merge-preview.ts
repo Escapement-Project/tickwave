@@ -3,6 +3,7 @@
 import type { Annotation } from "./annotations.ts";
 import { MergedSource } from "./merged-source.ts";
 import { absolute, bundledIn, registerLoader, sourceFor, type BundledRead, type Loader } from "./registry.ts";
+import { shownNames } from "./wasm/client.ts";
 
 /** The notes that come along: in the recording at `src`, of the merge's channels, `loose` having by
  * input the ids of those on no channel. */
@@ -56,6 +57,7 @@ export async function previewMerge(inputs: readonly { readonly src: string; read
     }),
   );
   const merged = new MergedSource(opened, notes !== null);
+  merged.shown = await shownNames(merged.mergedInfo.channels);
   if (made === 0) registerLoader(loader);
   const src = `tickwave-merge:${++made}`;
   previews.set(src, { merged, notes });

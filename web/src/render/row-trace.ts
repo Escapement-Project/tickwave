@@ -5,7 +5,7 @@ import type { Palette } from "../palette.ts";
 import { rgba } from "../palette.ts";
 import { lengthAt } from "../roles.ts";
 import { axisPeriod, channelExtent, channelStart, endLosses, knownSpans, lostSpans, rebased, sampleTicks, spanned, type AnalogChannel, type Channel, type RecordingInfo } from "../source.ts";
-import { analogFromOverview, analogFromSamples, columnsOver, digitalFromEdges, digitalFromLevels, LineFit, lineRuns, lineSamples, type AnalogColumns, type Grid } from "./columns.ts";
+import { analogFromOverview, analogFromSamples, columnsOver, digitalFromEdges, digitalFromLevels, LineFit, lineRuns, lineSamples, type AnalogColumns, type DigitalColumns, type Grid } from "./columns.ts";
 import { dashRuns } from "./overlay.ts";
 import type { ValueRange } from "./scale.ts";
 import { looks } from "./shade.ts";
@@ -221,7 +221,7 @@ export function lostIn(c: Channel, layers: readonly Layer[]): readonly { from: n
 
 /** Shades row `r` over `spans`, in order by where they start. Those less than a device pixel apart
  * are one, as the native viewer has them, so no shade lies over another. */
-export function shadeLost({ ctx, palette, dpr }: TraceFrame, r: Band, spans: readonly (readonly [number, number])[]): void {
+export function shadeLost({ ctx, palette, dpr }: Pick<TraceFrame, "ctx" | "palette" | "dpr">, r: Band, spans: readonly (readonly [number, number])[]): void {
   if (spans.length > 0) drawHeld(ctx);
   ctx.fillStyle = palette.wash;
   let at: [number, number] | null = null;
@@ -467,6 +467,24 @@ class Shapes {
       ctx.restore();
     }
   }
+}
+
+/** Draws a digital trace of `grid`'s columns in `r`, in the traces' own look, and shades where its level
+ * isn't known. */
+export function drawColumns(f: Pick<TraceFrame, "ctx" | "palette" | "dpr" | "plotLeft" | "timebase">, r: Band, cols: DigitalColumns, grid: Grid, unknown: readonly (readonly [number, number])[]): void {
+  const { ctx, palette, dpr } = f;
+  const lw = Math.max(1, Math.round(palette.lineWeight * dpr));
+  const { yH, yL, layers } = levels(dpr, r, lw);
+  const left = Math.round(f.plotLeft * dpr);
+  const line = new Path2D();
+  const fills = digitalTrace(cols, looks(cols, 0, grid.count, lw, grid.per, f.timebase), grid.count, { left, yH, yL, lw }, line);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  Object.assign(ctx, { lineJoin: "miter", lineWidth: lw, strokeStyle: palette.trace });
+  ctx.stroke(line);
+  if (fills) drawFills(ctx, { fills, left, layers }, [{ px0: left, px1: left + grid.count, colour: palette.trace, weight: palette.lineWeight, dash: null, alpha: 1 }]);
+  ctx.restore();
+  shadeLost(f, r, unknown);
 }
 
 /** Where digital row `r`'s levels sit at line width `lw`, in device pixels, and its fills' layers. */

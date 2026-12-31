@@ -177,6 +177,11 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+A channel shows under the name you give it with `Graph::names`, else under its recorded one without the
+scopes that all of the recording's channels share: `testbench.board.i2c.scl` can be `i2c.scl`. The
+pointer over it, a screen reader and what is copied have the whole name. For words of yours beside the
+graph, `Viewer::names` gives both, and a `ChannelSheet` takes them.
+
 `Graph::kept` keeps the first channels of `Graph::order` at the top, where they stay in sight as the
 others scroll under them. A decoder stays there with all its rows. A row then moves only among those
 kept or among the others. Where the kept ones would take over three fifths of what shows, they scroll
@@ -339,9 +344,9 @@ were.
 
 `Lays::read` takes in the tables of the recording's file, and `written` gives back what a save is to
 write: the file's own, and those the reader changed. A view that was only opened isn't among them. Once
-you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. `take_said` gives
-what to tell the reader, such as a view that was taken away, which `undo` brings back. You draw those
-words yourself.
+you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. For an Undo of
+yours, `kept` gives every view as it stands, and `put_back` has those that a change left be as they were
+before it. `take_said` says when the file holds no more views, for you to tell the reader.
 
 ### How long each pulse lasts
 
@@ -350,6 +355,23 @@ beside the `Viewer` shows: a dot for each pulse, where it starts and how long it
 rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, as
 the reader asks with `RowWay::Lengths` in the channel's sheet or your menu. The recording is gone over once
 for each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
+
+### A digital channel from an analog one
+
+With the `decode` feature, `Graph::two_levels` shows a form for a digital channel that is high once an
+analog one reaches one level and low once it falls to another. Both levels lie on the analog channel's
+trace, where the reader drags them, and start at a third and two thirds of the way between the two values
+that the signal rests at. A row under that one has the channel's name, fields for the levels, how many
+edges they give in the whole recording, and the digital trace. The pointer near an edge shows the sample
+that made it.
+
+You keep a `TwoLevels` while the form is open and give it to the graph in every frame. Its trace and its
+count are read away from your frames. `TwoLevels::asked` says what the reader asked: to put it away, or to
+make the channel, with its name and both levels. Making it is yours, for example with the `levels` rule of
+`escapement-tickwave-import`. While you do, `TwoLevels::works` holds the levels still, and
+`TwoLevels::refused` says why there is no channel. For other levels of a channel made so,
+`TwoLevels::changes` puts the form in that one's place. The channel's sheet and your menu ask for either
+with `RowWay::Digital` and `RowWay::Levels`, once your `ChannelRow` says that they can.
 
 ## The viewer
 
@@ -873,8 +895,7 @@ and a bar shows at full ink while it is pointed at, dragged or focused. While it
 focused, a bar says beside it what the channel keeps, as "1.200 ms to 3.400 ms". AccessKit reads a
 grip as a group named for what it moves and where that lies now, and a bar as a slider at its end's
 time. A derived channel's row, an overlaid row and the row of a channel this version can't read have
-neither. Once `ShapeState::set_channels` has the recording's channels, a derived one moves with the
-first of those it's worked out from.
+neither, nor has one that follows another (`ShapeState::set_follows`), which moves and is trimmed with it.
 
 The graph changes the host's `ShapeState` itself and says what a frame changed in
 `Shown::shape_change`: `ShapeChange::Moved`, `Trimmed`, `TrimmedAll`, `Reordered` or `Aligned`, one a frame. A
@@ -1213,8 +1234,9 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   and the pairs over it are in the attention ink, a press away from a list of their own. A pair that's selected
   is lit on the plot and has a card, whose Measure and Note ask as an item's do (`Asks::measure`,
   `Writes::AboutPair`), and `ShelfState::pair` says which it is. All of the recording is read for the answer, on
-  a thread of its own. It can be stopped and gone on with. Over a capture that your reader moves and trims, give
-  `Shelf::shaped` the shape that the graph draws.
+  a thread of its own. It can be stopped and gone on with. While the figure beside the small traces is a
+  charge, an energy or an integral, the pairs can go by the most or the least of it too. Over a capture that
+  your reader moves and trims, give `Shelf::shaped` the shape that the graph draws.
 - **Errors that are expected**, such as the NAKs of a bus scan, count as none. The crossed-out cross at the
   end of an error's chip marks all that say the same, and the chip goes behind the others. The list, the
   foot's count, the strip and the rows then show the rest alone, and the card of an expected one says
@@ -1225,6 +1247,14 @@ The shelf is as tall as what it holds, up to a bit under half the view. Its uppe
   whole range has on the plot, and what it read as the item starts: "as it starts" stands over those
   figures. That's the first analog channel or, in a recording that has none, the first wire the decoder
   reads that isn't its clock. The reader can choose another over the list. Only the rows in sight are read.
+- **The figure beside the traces** is a choice where their channel is an analog one. "As it starts" is a
+  dropdown there, with the least, the most and the mean over each row's own time, and the charge of a current,
+  the energy of a power or the integral of anything else. What's chosen stays from list to list. A charge, an
+  energy or an integral also has its sum over all the rows, beside how many there are or, where that leaves no
+  room, beside the dropdown. Copy and Save have any of them as a last column. All that is read on threads of
+  its own, the rows in sight before the sum, and Escape or Stop stops a sum that takes long. A row that would
+  take more than 4,000,000 samples has a dash, and so has the sum with it. A list that has only some of its
+  rows decoded has no sum.
 - **A list of any length** scrolls from its first row to its last. Where all the items of its chain, every
   analysis's with their parts, are more than 150,000 (`DecodeOptions::list_at_most`), only the rows around
   those in sight are decoded, and the counts give the list its length. A row that isn't decoded yet shows
@@ -1383,7 +1413,9 @@ settings" until pressed again, which puts the reader's back, and any other chang
 `Settings::can_switch` says whether the reader's analyses differ from the recording's tables, their order
 included.
 
-`Decode::recipe` gives the recipe as the reader has changed it, so you can save it.
+`Decode::recipe` gives the recipe as the reader has changed it, so you can save it. `Decode::take_recipe`
+has the decode go on with one you kept, for an Undo of yours. What's the same in both goes on as it is.
+`Decode::row_of` says where an analysis's first row lies, if you want to bring it into sight.
 
 ## The demo
 

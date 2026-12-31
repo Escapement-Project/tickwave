@@ -1974,6 +1974,8 @@ dependencies = [
  "csv",
  "escapement-tickwave-files",
  "escapement-tickwave-format",
+ "escapement-tickwave-look",
+ "escapement-tickwave-view",
  "fastrand",
  "indicatif",
  "itoa",
@@ -2005,6 +2007,7 @@ version = "0.4.0"
 dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-view",
+ "fastrand",
  "serde_json",
 ]
 

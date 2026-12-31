@@ -435,7 +435,7 @@ export class Card {
       this.#title.prepend(icon(mark));
     }
     this.#title.classList.toggle("wrong", wrong);
-    write(this.#heading, heading, s ? [heading, this.#host.analysis(s.analysis).name, s.citation].join("\n") : heading);
+    write(this.#heading, heading, s ? [heading, this.#host.analysis(s.analysis).name, s.citation].join("\n") : (p?.whole ?? heading));
     const expected = s?.error?.expected ? s.error : null;
     const [start, long] = (n ?? p)?.when ?? timesOf(s?.when ?? "");
     write(this.#start, start);
@@ -453,7 +453,7 @@ export class Card {
     this.#acts?.moment.drawn();
     this.follow();
     clearTimeout(this.#telling);
-    const tell = n || p || s || this.#why !== null ? [heading, ...(expected ? ["expected"] : [])].join(", ") : "";
+    const tell = n || p || s || this.#why !== null ? [p?.whole ?? heading, ...(expected ? ["expected"] : [])].join(", ") : "";
     this.#telling = setTimeout(() => this.#told.textContent !== tell && (this.#told.textContent = tell), TOLD_AFTER);
     // One that isn't here any more gives the focus to the card, not to the page.
     if (focused === null) return;

@@ -247,7 +247,7 @@ pub(crate) fn read(
             (f.traces[i].channel, row.any(|t| !t.shift.is_none()))
         }
         Row::Lane(k) => (f.lanes[k], !f.shifts.of(f.lanes[k]).is_none()),
-        Row::Held(_) | Row::Under(_) => return None,
+        Row::Held(_) | Row::Under(_) | Row::Made(_) => return None,
     };
     let (grid, around) = (held.answer.grid, &held.answer.around);
     let tick = f.view.tick(p.x).floor() as i64;
@@ -273,7 +273,7 @@ pub(crate) fn read(
     let probed = Probed {
         row,
         rect,
-        name: f.name(channel).to_owned(),
+        name: f.named(channel).whole.to_owned(),
         reading: Reading {
             channel,
             traces: vec![channel],
@@ -388,7 +388,7 @@ fn read_overlaid<'h>(
         let pen = overlay_pen(f.palette, overlay, place, f.ink, f.pixels_per_point);
         (probed.swatches).push((pen, f.palette.swatch(overlay, place)));
     }
-    probed.name = row_label(overlay, channels.iter().map(|&c| f.name(c)));
+    probed.name = row_label(overlay, channels.iter().map(|&c| f.named(c).whole));
     probed.reading.traces = channels;
     probed
 }
@@ -742,7 +742,7 @@ pub(crate) fn tallest(
             .chain(flag_word)
             .map(str::to_owned)
             .collect(),
-        Row::Lane(_) | Row::Held(_) | Row::Under(_) => vec!["0".to_owned(); 6],
+        Row::Lane(_) | Row::Held(_) | Row::Under(_) | Row::Made(_) => vec!["0".to_owned(); 6],
     };
     size_of(&lay_out(ui, &lines, palette, false, false), &[], false).y
 }
@@ -844,7 +844,10 @@ pub(crate) fn place(
     let beside = |size: Vec2| {
         let x = across(size.x, plot.right());
         let (b, a) = (row.bottom() + GAP, row.top() - GAP - size.y);
-        let fits = |y: f32| y >= visible.top() && y + size.y <= visible.bottom();
+        // Nor over what the row of a digital channel being made has to press.
+        let clear = |y: f32| !egui::Rangef::new(y, y + size.y).intersects(layout.made.y_range());
+        let shown = |y: f32| y >= visible.top() && y + size.y <= visible.bottom();
+        let fits = |y: f32| shown(y) && clear(y);
         let y = match (below, fits(b), fits(a)) {
             (true, true, _) | (false, true, false) => Some(b),
             (false, _, true) | (true, false, true) => Some(a),
@@ -969,7 +972,7 @@ impl LaidOut {
         // The ranges under a reading across [x0, x1] of the traces its row shows, as y spans.
         let read: Vec<&TraceRow<'_>> = match probed.row {
             Row::Trace(i) => f.layout.row_traces(i).map(|t| &f.traces[t]).collect(),
-            Row::Lane(_) | Row::Held(_) | Row::Under(_) => Vec::new(),
+            Row::Lane(_) | Row::Held(_) | Row::Under(_) | Row::Made(_) => Vec::new(),
         };
         let trace_y = |x0: f32, x1: f32| -> Vec<(f32, f32)> {
             let (a, b) = (

@@ -39,6 +39,36 @@ export interface PairsAsk {
 
 export type PairOrder = "time" | "longest" | "shortest";
 
+/** What an analog channel comes to, its charge or whatever its values add up to over time, over many
+ * stretches. */
+export interface TotalsAsk {
+  readonly channel: number;
+  /** Two ticks each, or each pair of edges that this asks for. */
+  readonly over: Float64Array | PairsAsk;
+  /** The most samples it reads for one of them. */
+  readonly atMost: number;
+}
+
+/** The same as far as it is worked out. */
+export interface TotalsRead {
+  readonly done: boolean;
+  /** How much of them that is, from 0 to 1. */
+  readonly part: number;
+  /** All together: null where none holds a sample that counts, and not finite where one of them takes
+   * too many. */
+  readonly sum: number | null;
+  /** Of pairs, once all are read, those with the most, the most first, and those with the least: three
+   * numbers each, as `PairsRead.first`. */
+  readonly most: Float64Array;
+  readonly least: Float64Array;
+}
+
+export interface TotalsReading {
+  /** Goes on for one turn. */
+  on(signal?: AbortSignal): Promise<TotalsRead>;
+  close(): void;
+}
+
 /** The sides of a limit, and what each is called. */
 export const SIDES = ["under", "over"] as const;
 export type Side = (typeof SIDES)[number];

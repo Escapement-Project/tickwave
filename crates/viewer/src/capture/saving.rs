@@ -162,6 +162,7 @@ impl Capture {
         match done.unwrap_or_else(stopped) {
             Ok(written) => {
                 shaping.saved_to(destination);
+                self.undoing.begins();
                 Some(written)
             }
             Err(why) => {

@@ -7,6 +7,7 @@ import type { Plot } from "../render/plot.ts";
 import { DRAG_PX, type Loaded } from "./base.ts";
 import { SmallCapture, type CapturePictures } from "./capture-pictures.ts";
 import { el } from "./dom.ts";
+import type { Listing } from "./listing.ts";
 import type { Met } from "../shape-rules.ts";
 import type { ShapingEditor } from "./shaping.ts";
 
@@ -16,7 +17,8 @@ export const CAPTURE: unique symbol = Symbol.for("tickwave-view/capture/1");
 
 /** Children of the view that the page puts at its rows. */
 export interface CaptureOwn {
-  /** In the names' column, by the channel's name in the recording. */
+  /** In the names' column, by the channel's name in the recording. One has `data-levels` while the flags of
+   * two levels stand over all but its name there. */
   readonly rows: ReadonlyMap<string, HTMLElement>;
   /** Across the band over a group's rows, by the group's name. The band drags the group, under a field
    * of the page's too, where that lets a press through until it has the focus. */
@@ -88,6 +90,8 @@ export interface CaptureHost {
   readonly addRow: HTMLElement;
   readonly over: HTMLElement;
   readonly editor: ShapingEditor;
+  /** Where the form that makes a digital channel stands, while there is one. */
+  levels(): Listing["levels"];
   /** The pointer is off the plot. */
   left(): void;
   loaded(): Loaded | null;
@@ -295,6 +299,10 @@ export class Capture implements CaptureView {
     // Those of a group that is shut are put away, not left over.
     const { channels } = this.#host.loaded()!.info;
     for (const [i, group] of plot.groups) if (this.#shut.has(group)) drawn.add(channels[i].name);
+    // Nor is the one that the form of two levels stands in the place of.
+    const levels = this.#host.levels();
+    if (levels?.instead != null) drawn.add(channels[levels.instead].name);
+    for (const [name, e] of this.#own.rows) e.toggleAttribute("data-levels", plot.list!.band === 0 && levels !== null && name === channels[levels.of].name);
     const past = [...this.#rows].flatMap(([name, s]) => (drawn.has(name) ? [] : [s]));
     if (past.length !== this.#past.childElementCount || past.some((s, i) => s !== this.#past.children[i])) this.#past.replaceChildren(...past);
   }

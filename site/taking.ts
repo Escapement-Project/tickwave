@@ -10,8 +10,10 @@ import { sayName } from "../web/src/elements/dom.ts";
 import { icon } from "../web/src/elements/icons.ts";
 import { closeButton } from "../web/src/elements/sheet.ts";
 import { wayOf, type EdgeOf, type Met } from "../web/src/shape-rules.ts";
-import type { Ratio } from "../web/src/source.ts";
+import { Names, type Name } from "../web/src/render/names.ts";
+import type { Ratio, RecordingInfo } from "../web/src/source.ts";
 import { driftText } from "../web/src/two-clocks.ts";
+import { levelAlone } from "../web/src/two-levels.ts";
 import { alignLabel, channelAbout, count, edgesSaid, foldLabel, holdLabel, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
 import { rescale } from "./carry.ts";
 import { derivedAbout, operands, renamed } from "./derive.ts";
@@ -68,6 +70,8 @@ export interface TakingHost {
   /** Which channels are taken changed, or a name. */
   taken(): void;
   named(): void;
+  /** The reader is done with a field at a row: a tick, a name or a unit. */
+  changed(): void;
   /** A channel's times, or a recording's alignment, were typed. */
   shaped(row: Row): void;
   aligned(head: Head): void;
@@ -121,12 +125,17 @@ export class Taking {
   #clocks: Readonly<Record<string, GroupClock>> = {};
   /** By a head's name. */
   readonly #mets = new Map<string, Met>();
+  /** The names of the recording that the view shows, and by a row's key the shorter one that its own
+   * name shows as. */
+  #recorded = new Names();
+  readonly #short = new Map<string, string>();
 
   /** `under` stands under the rows. */
   constructor(under: HTMLElement, host: TakingHost) {
     [this.#under, this.#host] = [under, host];
     this.#all.append(this.#every, this.#kept);
     this.#every.addEventListener("change", () => this.every());
+    this.#all.addEventListener("change", () => this.#host.changed());
   }
 
   /** In the order Save stores them. */
@@ -149,6 +158,12 @@ export class Taking {
   /** The name channel `key` gets. */
   nameOf = (key: string): string => this.row(key)?.name.value.trim() || key;
 
+  /** That, and as it's shown until Save gives it. */
+  called = (key: string): Name => {
+    const [row, whole] = [this.row(key), this.nameOf(key)];
+    return { shown: row && whole === row.own ? this.ownOf(row).shown : whole, whole };
+  };
+
   /** The rows anew: `channels`, under the recordings `heads` of a merge. */
   put(channels: readonly Taken[], heads: readonly string[] = []): void {
     this.#edges.clear();
@@ -161,12 +176,20 @@ export class Taking {
     this.#count();
   }
 
-  /** A row for `d`, a channel worked out here, under the first it's worked out from. */
-  add(d: Derive, unit: string): Row {
-    const row = this.#row({ key: d.name, own: d.name, input: 0, analog: true, unit, about: "" }, d);
+  /** A row for `d`, a channel worked out here, under the first it's worked out from; `unit` is null for a
+   * digital one. */
+  add(d: Derive, unit: string | null): Row {
+    const row = this.#row({ key: d.name, own: d.name, input: 0, analog: unit !== null, unit, about: "" }, d);
     this.#rows.splice(this.#rows.findIndex((r) => r.key === operands(d)[0]) + 1 || this.#rows.length, 0, row);
     this.#count();
     return row;
+  }
+
+  /** `row` in the place of `was`, taken as that is. */
+  swap(was: Row, row: Row): void {
+    row.take.checked = was.take.checked;
+    this.#rows = this.#rows.filter((r) => r !== row).map((r) => (r === was ? row : r));
+    this.#count();
   }
 
   drop(row: Row): void {
@@ -176,9 +199,17 @@ export class Taking {
 
   /** What `row`'s channel is: for one worked out here from what, by the names typed. */
   about({ derive, analog, key, about }: Row): string {
-    if (derive) return derivedAbout(renamed(derive, derive.name, this.nameOf));
+    if (derive) return derivedAbout(renamed(this.#inUnits(derive), derive.name, (key) => this.called(key).shown));
     const n = this.#edges.get(key);
     return n === undefined ? about : channelAbout(analog, n);
+  }
+
+  /** `d` with its two levels in the unit its channel has now. */
+  #inUnits(d: Derive): Derive {
+    if (d.rule !== "levels") return d;
+    const from = this.row(d.from);
+    const says = (level: string) => levelAlone(Number(level), from?.typedUnit?.value.trim() ?? from?.unit ?? "");
+    return { ...d, low: says(d.low), high: says(d.high) };
   }
 
   /** Takes every channel, or none where every one is taken. */
@@ -204,12 +235,35 @@ export class Taking {
     return keptSaid(this.taken.length, this.#rows.length);
   }
 
-  /** What of it the view takes, `shown` the names of the recording's channels it shows. */
-  own(shown: ReadonlySet<string>): CaptureOwn {
+  /** `row`'s own name. */
+  ownOf(row: Row): Name {
+    return { shown: this.#short.get(row.key) ?? row.own, whole: row.own };
+  }
+
+  /** The names typed are others, or the recording is: each own name shows short, but where another
+   * channel goes by that. */
+  #sayNames(): void {
+    const taken = new Map(this.#rows.flatMap((r) => [[r.own, r], [r.name.value.trim(), r]]));
+    this.#short.clear();
+    for (const r of this.#rows) {
+      const { shown } = this.#recorded.of(r.key);
+      if (r.key === r.own && shown !== r.own && (taken.get(shown) ?? r) === r) this.#short.set(r.key, shown);
+      const says = this.ownOf(r).shown;
+      if (r.opens.textContent === says) continue;
+      r.opens.replaceChildren();
+      sayName(r.opens, says);
+    }
+  }
+
+  /** What of it the view takes that shows the recording `info`. */
+  own(info: RecordingInfo): CaptureOwn {
+    this.#recorded = new Names(info);
+    this.#sayNames();
+    const shown = new Set(info.channels.map((c) => c.name));
     const rows = this.#rows.filter((r) => shown.has(r.key));
     const g = document.createElement("canvas").getContext("2d")!;
     g.font = `600 13px ${getComputedStyle(document.documentElement).getPropertyValue("--font-figures") || "monospace"}`;
-    const longest = Math.ceil(Math.max(0, ...rows.map((r) => g.measureText(r.own).width)));
+    const longest = Math.ceil(Math.max(0, ...rows.map((r) => g.measureText(r.opens.textContent!).width)));
     const wide = Math.min(OWN.most, Math.max(OWN.least, longest));
     for (const r of rows) r.el.style.setProperty("--own", `${wide}px`);
     return { rows: new Map(rows.map((r) => [r.key, r.el])), heads: new Map(this.#heads.map((h) => [h.name, h.el])), all: this.#all, under: this.#under, wider: wide - OWN.least, rename: (name) => this.#rename(name), mets: new Map(this.#mets), met: (group, met) => this.#meet(group, met) };
@@ -296,7 +350,10 @@ export class Taking {
   #sayMets(): void {
     for (const { name, met: el } of this.#heads) {
       const met = this.#mets.get(name);
-      const called = (e: EdgeOf) => make("b", "", { textContent: this.nameOf(e.channel) });
+      const called = (e: EdgeOf) => {
+        const { shown, whole } = this.called(e.channel);
+        return make("b", "", { textContent: shown, title: whole === shown ? "" : whole });
+      };
       el.replaceChildren(...(met ? [called(met.moved), ` ${wayOf(met.moved)} on `, called(met.onto), ` ${wayOf(met.onto)}`] : []));
     }
   }
@@ -328,11 +385,12 @@ export class Taking {
       const f = saved.rows.get(r.key);
       if (!f) continue;
       r.take.checked = f.take;
-      r.name.value = f.name;
+      r.name.value = r.name.title = f.name;
       if (r.typedUnit) r.typedUnit.value = f.unit;
       if (r.times) for (const [i, el] of timesOf(r.times).entries()) el.value = f.times[i] ?? "";
     }
     for (const h of this.#heads) aligned(h.align, saved.aligns.get(h.name) ?? "");
+    this.#sayMets();
     this.#count();
   }
 
@@ -377,6 +435,7 @@ export class Taking {
     const take = make("input", "take", { type: "checkbox", checked: true });
     take.setAttribute("aria-label", `Take ${c.key}`);
     const opens = make("button", "own", { type: "button", title: `${c.own}: move it, or keep part of it` });
+    opens.setAttribute("aria-label", c.own);
     sayName(opens, c.own);
     if (derive) opens.title = `${c.own}: what it's worked out from`;
     opens.setAttribute("aria-haspopup", "dialog");
@@ -388,8 +447,9 @@ export class Taking {
     const row: Row = { ...c, el, take, opens, name, typedUnit, says, times: derive ? null : this.#times(c.key), derive };
     const box = make("label", "tick-box");
     box.append(take);
-    el.append(box, opens, name, ...(typedUnit ? [typedUnit] : derive ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
+    el.append(box, opens, name, ...(typedUnit ? [typedUnit] : c.analog ? [make("span", "unit", { textContent: c.unit ?? "" })] : []), says);
     take.addEventListener("change", () => this.#took());
+    el.addEventListener("change", () => this.#host.changed());
     opens.addEventListener("click", () => this.#host.open(row));
     name.addEventListener("input", () => {
       name.title = name.value;
@@ -398,6 +458,7 @@ export class Taking {
         take.checked = true;
         this.#took();
       }
+      this.#sayNames();
       this.#sayMets();
       this.#host.named();
     });
