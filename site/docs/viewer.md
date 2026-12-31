@@ -569,11 +569,11 @@ To have one file from a link too, press Send it and Download the file.
 
 ## Undo and redo
 
-On the Open page, Ctrl+Z takes back the last change you made, and Ctrl+Shift+Z makes it again. On a Mac,
-it's Cmd. Both are under the recording's name too, where Undo says what it would take back. That's
-the way to them on a phone.
+On the Open page and in the [native viewer](native-viewer.md), Ctrl+Z takes back the last change you made,
+and Ctrl+Shift+Z makes it again. On a Mac, it's Cmd. Both are under the recording's name too, where Undo
+says what it would take back. That's the way to them on a phone.
 
-When you take a note, a decoder or a row away, or trim a channel, a line over the plot says so for 8
+When you take a note, a decoder or a row away, or trim a channel, a line says so for 8
 seconds, with Undo beside it. If what comes back lies outside the window, the view goes there.
 
 Undo covers what Save would write: your notes, the decoders and their settings, the errors you expect,
@@ -583,7 +583,7 @@ you keep, and how they're moved and trimmed. It leaves alone where you look, the
 
 - **One drag is one step**, and so is a run of presses on an arrow key.
 - **You can go back past a Save**, to how the recording was when you opened it. When you save a capture
-  or a merge, the page goes on with the recording it made, and Undo starts over. It also does when you add
+  or a merge, you go on with the recording that Save made, and Undo starts over. It also does when you add
   a recording, or a channel worked out from others.
 - **In a field, the keys take back what you typed there.** A note you're writing counts once you add it.
 
