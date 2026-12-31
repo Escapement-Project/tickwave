@@ -3694,11 +3694,18 @@ fn a_change_to_the_settings_as_bound_keeps_what_use_the_recordings_settings_kept
     assert!(offers(&h, "Use my settings"), "the reader's kept");
 }
 
-/// The rows in sight of the list that is open, from the top: where each is, and what it says.
+/// The rows in sight of the list that is open, from the top: where each is, and what it says but for
+/// what its trace reads, which comes in later.
 fn rows<S>(h: &Harness<'_, S>) -> Vec<(egui::Rect, String)> {
     use egui_kittest::kittest::NodeT;
     let mut rows: Vec<_> = (h.query_all_by_role(egui::accesskit::Role::ListBoxOption))
-        .map(|n| (n.rect(), n.accesskit_node().label().unwrap_or_default()))
+        .map(|n| {
+            let says = n.accesskit_node().label().unwrap_or_default();
+            let read = ["  high", "  low"]
+                .iter()
+                .find_map(|v| says.strip_suffix(v));
+            (n.rect(), read.unwrap_or(&says).to_owned())
+        })
         .collect();
     rows.sort_by(|a, b| a.0.top().total_cmp(&b.0.top()));
     rows

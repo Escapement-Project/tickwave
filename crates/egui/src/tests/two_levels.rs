@@ -421,9 +421,9 @@ fn the_trace_is_there_before_the_count_and_the_last_one_until_the_next() {
 #[test]
 fn a_channel_that_rests_at_one_value_has_one_level_and_no_edge() {
     let (mut h, _gate) = form_of(&Capture::new(10_000, 40_000, |_| 2_000_000));
+    settled(&mut h);
     let row = drawn(&h).layout.traces[0];
     assert!((place(&h, "both").center().y - row.center().y).abs() < 1.0);
-    settled(&mut h);
     assert_eq!(edges(&h), "0 edges");
 }
 
