@@ -336,7 +336,7 @@ impl One<'_> {
         }
         let left = pos2(at.left() + before, at.center().y - galley.size().y / 2.0);
         painter.galley(left, galley, ground);
-        r.widget_info(|| WidgetInfo::selected(Is::Button, true, true, "expected"));
+        r.widget_info(|| WidgetInfo::selected(Is::Button, true, true, tr!("expected")));
         self.inks().focused(ui, &r);
         let of = (self.scene().r).and_then(|r| {
             let of = Fault::common(r, kept.at.0, &kept.about.faults)?;
