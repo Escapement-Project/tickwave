@@ -1,6 +1,7 @@
 //! What a channel worked out from others takes (testdata/view/worked-out.json holds both viewers to
 //! the same): the inputs of a current, a power and a difference, with the channels that each can be,
-//! and a shunt's resistance times its amplifier's gain.
+//! a shunt's resistance times its amplifier's gain, and the two levels of a digital channel as they are
+//! dragged.
 
 /// What can be worked out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -25,13 +26,45 @@ impl Make {
             Self::Power => "P",
             Self::Difference => "Difference",
         };
-        let free = |name: &String| !taken.clone().any(|t| t == name);
-        let mut numbered = (2..).map(|n| format!("{own} {n}"));
-        Some(own.to_owned())
-            .filter(free)
-            .or_else(|| numbered.find(free))
-            .unwrap_or_default()
+        numbered(own.to_owned(), taken)
     }
+}
+
+/// What a digital channel made from the one called `of` is called while nobody says.
+pub fn digital_name<'a>(of: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
+    numbered(format!("{of} digital"), taken)
+}
+
+/// `own`, or where one of `taken` is that, with the first number after it that none has.
+fn numbered<'a>(own: String, taken: impl Iterator<Item = &'a str> + Clone) -> String {
+    let free = |name: &String| !taken.clone().any(|t| t == name);
+    let mut more = (2..).map(|n| format!("{own} {n}"));
+    match free(&own) {
+        true => own,
+        false => more.find(free).unwrap_or_default(),
+    }
+}
+
+/// One of the two levels that a digital channel is made at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum End {
+    Low,
+    High,
+}
+
+/// The levels, the low one first, as the reader takes the one `held` to `to`: neither goes past the
+/// other. Where they are one, the way it goes says which is held.
+pub fn dragged([low, high]: [f64; 2], held: End, to: f64) -> (End, [f64; 2]) {
+    let held = match held {
+        End::High if low == high && to < low => End::Low,
+        End::Low if low == high && to > high => End::High,
+        held => held,
+    };
+    let at = match held {
+        End::Low => [to.min(high), high],
+        End::High => [low, to.max(low)],
+    };
+    (held, at)
 }
 
 /// An analog channel to work from.
@@ -130,12 +163,33 @@ mod tests {
                     )
                 }
                 "product" => json!(product(&text(a, "a"), &text(a, "b"))),
+                "digital_name" => {
+                    let taken: Vec<String> = serde_json::from_value(a["taken"].clone()).unwrap();
+                    json!(digital_name(
+                        &text(a, "of"),
+                        taken.iter().map(String::as_str)
+                    ))
+                }
+                "dragged" => {
+                    let held = match a["held"].as_str().unwrap() {
+                        "low" => End::Low,
+                        "high" => End::High,
+                        other => panic!("{other}"),
+                    };
+                    let at = serde_json::from_value(a["at"].clone()).unwrap();
+                    let (held, at) = dragged(at, held, a["to"].as_f64().unwrap());
+                    let held = match held {
+                        End::Low => "low",
+                        End::High => "high",
+                    };
+                    json!([held, at])
+                }
                 other => panic!("{other}"),
             };
             assert_eq!(is, row["expect"], "{a}");
             read += 1;
         }
-        assert_eq!(read, 14, "the table's rows");
+        assert_eq!(read, 23, "the table's rows");
     }
 
     #[test]

@@ -5,11 +5,11 @@ import type { Derive } from "../web/src/convert/protocol.ts";
 
 /** `d` with each channel it's worked out from by the name `of` gives it, and its own from `name`. */
 export function renamed(d: Derive, name: string, of: (channel: string) => string): Derive {
-  return d.rule === "sensor" ? { ...d, name, from: of(d.from) } : { ...d, name, from: [of(d.from[0]), of(d.from[1])] };
+  return d.rule === "sensor" || d.rule === "levels" ? { ...d, name, from: of(d.from) } : { ...d, name, from: [of(d.from[0]), of(d.from[1])] };
 }
 
 /** The channels `d` is worked out from. */
-export const operands = (d: Derive): readonly string[] => (d.rule === "sensor" ? [d.from] : d.from);
+export const operands = (d: Derive): readonly string[] => (typeof d.from === "string" ? [d.from] : d.from);
 
 /** `100mV` as `100 mV`. */
 const spaced = (figure: string) => figure.trim().replace(/^([-+−]?[\d.]+)\s*/, "$1 ");
@@ -23,6 +23,10 @@ export function derivedAbout(d: Derive): string {
       return `from ${d.from[0]} × ${d.from[1]}`;
     case "difference":
       return `from ${d.from[0]} − ${d.from[1]}`;
+    case "levels": {
+      const [low, high] = [spaced(d.low), spaced(d.high)];
+      return `from ${d.from}: high from ${high}, low ${low === high ? "below it" : `from ${low}`}`;
+    }
   }
 }
 

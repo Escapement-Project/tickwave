@@ -50,7 +50,9 @@
         {"fn":"derived_about","args":{"derived":{"name":"I","rule":"sensor","from":"VSENSE","output":"100mV","reading":"1mA","zero":"3 mV"}},"expect":"from VSENSE: 100 mV is 1 mA, 0 at 3 mV","note":"Each figure as typed, a space before its unit."},
         {"fn":"derived_about","args":{"derived":{"name":"T","rule":"sensor","from":"A0","output":" 10 mV ","reading":"-1.5°C","zero":null}},"expect":"from A0: 10 mV is -1.5 °C","note":"A sensor that gives nothing at 0 says nothing of it."},
         {"fn":"derived_about","args":{"derived":{"name":"P","rule":"power","from":["VDD","I"]}},"expect":"from VDD × I","note":"A power by its two."},
-        {"fn":"derived_about","args":{"derived":{"name":"D","rule":"difference","from":["DP","DN"]}},"expect":"from DP − DN","note":"A difference, with a minus sign."}
+        {"fn":"derived_about","args":{"derived":{"name":"D","rule":"difference","from":["DP","DN"]}},"expect":"from DP − DN","note":"A difference, with a minus sign."},
+        {"fn":"derived_about","args":{"derived":{"name":"RX","rule":"levels","from":"V","low":"1.1V","high":"2.2 V"}},"expect":"from V: high from 2.2 V, low from 1.1 V","note":"A digital channel, by its two levels."},
+        {"fn":"derived_about","args":{"derived":{"name":"RX","rule":"levels","from":"V","low":"1.5 V","high":"1.5V"}},"expect":"from V: high from 1.5 V, low below it","note":"Both levels are one."}
       ]
     },
     {
