@@ -1,11 +1,11 @@
 //! A dropdown's list (`pick`), which opens on the choice it says.
 
-use egui::{Id, Key, Rect, Role, vec2};
+use egui::{Event, Id, Key, PointerButton, Pos2, Rect, Role, TextEdit, Ui, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 
 use super::palette;
-use crate::pick::{Choice, Pick, pick};
+use crate::pick::{Choice, Pick, offers, pick};
 
 /// How many choices there are, more than the list shows at once.
 const MANY: usize = 40;
@@ -200,4 +200,87 @@ fn a_short_name_is_found_by_its_whole_one_too() {
         press(&mut h, Key::Enter);
         assert_eq!(h.state().1, Some(0), "{typed}");
     }
+}
+
+/// What is lit in the list.
+fn washed<S>(h: &Harness<'_, S>) -> Option<Rect> {
+    let wash = palette().wash;
+    (h.output().shapes.iter()).find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == wash => Some(r.rect),
+        _ => None,
+    })
+}
+
+/// Holds the second of a list's rows, shown while the first is lit, to answering at each of its corners
+/// as on its words: it lights, and `taken` once pressed.
+fn answers_all_over(
+    shows: impl Fn(&mut Ui, &mut bool) + Clone + 'static,
+    open: fn(&mut Harness<'_, bool>),
+) {
+    for corner in 0..4 {
+        let builder = Harness::builder().with_size(vec2(400.0, 300.0));
+        let mut h = builder.build_ui_state(shows.clone(), false);
+        open(&mut h);
+        h.run_steps(3);
+        let first = washed(&h).unwrap();
+        assert!(first.width() > 200.0, "{first:?}");
+        let row = first.translate(vec2(0.0, first.height()));
+        let inside = row.shrink(1.0);
+        let at: Pos2 = [
+            inside.left_top(),
+            inside.right_top(),
+            inside.left_bottom(),
+            inside.right_bottom(),
+        ][corner];
+        h.event(Event::PointerMoved(at));
+        h.run_steps(2);
+        assert_eq!(washed(&h), Some(row), "{at:?}");
+        for pressed in [true, false] {
+            let (button, modifiers) = (PointerButton::Primary, Default::default());
+            h.event(Event::PointerButton {
+                pos: at,
+                button,
+                pressed,
+                modifiers,
+            });
+            h.run_steps(2);
+        }
+        assert!(*h.state(), "{at:?}");
+    }
+}
+
+/// Of a name of one letter as of any other, ticked or not.
+#[test]
+fn a_choice_answers_on_all_of_its_row() {
+    for several in [false, true] {
+        let shows = move |ui: &mut Ui, taken: &mut bool| {
+            let choices = ["V", "I", "D"].map(|name| match several {
+                true => Choice::new(name).ticked(false),
+                false => Choice::new(name),
+            });
+            let p = Pick::new(Id::unique("of"), "Of what", "Find a wire", &choices);
+            *taken |= pick(ui, &palette(), &p.multi(several)).1 == Some(1);
+        };
+        answers_all_over(shows, |h| {
+            h.get_by_role_and_label(Role::Button, "Of what").click();
+        });
+    }
+}
+
+/// So does what a field offers.
+#[test]
+fn what_a_field_offers_answers_on_all_of_its_row() {
+    let shows = |ui: &mut Ui, taken: &mut bool| {
+        let id = Id::unique("typed");
+        let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+        let field = TextEdit::singleline(&mut text).hint_text("A wire");
+        let field = ui.add(field.desired_width(300.0));
+        *taken |= offers(&palette(), &field, &mut text, &["V", "I", "D"]) && text == "I";
+        ui.data_mut(|d| d.insert_temp(id, text));
+    };
+    answers_all_over(shows, |h| {
+        h.get_by_role(Role::TextInput).focus();
+        h.run_steps(3);
+        h.key_press(Key::ArrowDown);
+    });
 }

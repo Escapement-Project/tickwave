@@ -7,9 +7,10 @@
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align2, Atom, AtomExt as _, Button, Color32, Id, Key, Label, Popup, PopupCloseBehavior, Rect,
-    Response, RichText, Role, Sense, Shape, TextEdit, TextFormat, TextStyle, TextWrapMode, Ui,
-    UiBuilder, Vec2, WidgetInfo, WidgetText, pos2, style::ScrollAnimation, vec2,
+    Align2, Atom, AtomExt as _, Button, Color32, Id, InnerResponse, Key, Label, Popup,
+    PopupCloseBehavior, Rect, Response, RichText, Role, Sense, Shape, TextEdit, TextFormat,
+    TextStyle, TextWrapMode, Ui, UiBuilder, Vec2, WidgetInfo, WidgetText, pos2,
+    style::ScrollAnimation, vec2,
 };
 use escapement_tickwave_present::rank;
 
@@ -499,7 +500,13 @@ fn in_words(
     if choice.ticked.is_none() && (choice.hint.is_some() || choice.whole.is_some()) {
         (row.inner).widget_info(|| WidgetInfo::labeled(Role::Button, true, choice.said()));
     }
-    row.inner
+    all_of(ui, row)
+}
+
+/// What `row` holds, answering beside it and in the room around it too.
+fn all_of(ui: &Ui, row: InnerResponse<Response>) -> Response {
+    let around = row.inner.id.with("around");
+    row.inner | ui.interact(row.response.rect, around, Sense::CLICK)
 }
 
 /// `row`, of a choice with a `mark`: that first, then its words, and its hint as far right as there is
@@ -592,7 +599,7 @@ fn offered(ui: &mut Ui, palette: &Palette, says: &str, lit: bool) -> Response {
         ui.set_width(ui.available_width());
         ui.add(Button::new(says).frame(false))
     });
-    row.inner
+    all_of(ui, row)
 }
 
 /// Under `field`, which holds `text`, those of `choices` that match it, best first, from when it
