@@ -1999,29 +1999,26 @@ export class TickwaveView extends TickwaveElement {
 
   /** The height the page gives the plot's box, or null where it gives the element none.
    *
-   * It is the box's with the canvas collapsed: without a height from the page, the box only wraps the
+   * It is what the box grows to from nothing: without a height from the page, the box only wraps the
    * canvas. Neither the box with the canvas in it nor the last layout tells the two apart: a line
-   * appearing shrinks a given box below the canvas. Collapsed, the canvas shrinks the page for the
-   * measure, and where the page's end is in sight the browser clamps its scroll; putting the canvas
-   * back doesn't scroll back, so the measure puts the scroll back too, before anything is painted. */
+   * appearing shrinks a given box below the canvas. The page is shorter for the measure, and where its
+   * end is in sight the browser clamps its scroll; that doesn't come back by itself, so the measure
+   * puts it back, before anything is painted.
+   *
+   * The box stays one that scrolls, with all its rows in it: Firefox drops a wheel's turn it hasn't
+   * scrolled by yet where either changes. */
   #givenHeight(): number | null {
-    const canvas = this.#plot.canvas;
     const page = scroller(this);
     const at = page?.scrollTop ?? 0;
-    const height = canvas.style.height;
-    const { maxHeight } = this.#scroll.style;
-    const capped = this.#scroll.classList.contains("capped");
+    const { style } = this.#scroll;
+    const { maxHeight, minHeight } = style;
     const within = this.#scroll.scrollTop;
-    canvas.style.height = "0px";
-    this.#scroll.style.maxHeight = "";
-    this.#scroll.classList.remove("capped");
+    Object.assign(style, { maxHeight: "", minHeight: "0", flexBasis: "0" });
     // Whole pixels, and none past the box, which the canvas would stretch. The browser rounds what
     // gives the room back to a 60th.
     const box = Math.floor(this.#withoutUnder(() => this.#scroll.getBoundingClientRect().height) + 0.02);
-    canvas.style.height = height;
-    this.#scroll.style.maxHeight = maxHeight;
-    this.#scroll.classList.toggle("capped", capped);
-    this.#scroll.scrollTop = within;
+    Object.assign(style, { maxHeight, minHeight, flexBasis: "" });
+    if (this.#scroll.scrollTop !== within) this.#scroll.scrollTop = within;
     if (page && page.scrollTop !== at) page.scrollTop = at;
     return box > this.#underRows + 1 ? box : null;
   }
@@ -2085,8 +2082,7 @@ export class TickwaveView extends TickwaveElement {
     const under = this.#under;
     const stood = this.#stood?.put === scrollTop ? this.#stood : null;
     const was = classList.contains("capped");
-    classList.remove("capped");
-    Object.assign(style, { maxHeight: "", minHeight: "" });
+    Object.assign(style, { maxHeight: "", minHeight: "0" });
     const box = this.#withoutUnder(() => this.#scroll.clientHeight);
     const held = box < height - 1;
     const rows = held ? box : height;
@@ -2099,12 +2095,11 @@ export class TickwaveView extends TickwaveElement {
       const took = this.#tools?.shelf.limit(...this.#shelfRoom(all, given > 0)) ?? under.height;
       if (given > 0) most = Math.max(all - took, this.#rowsLeft);
       else most = Math.max(rows - took, Math.min(rows, this.#rowsLeft));
-      style.minHeight = "0";
-    }
+    } else style.minHeight = "";
     if (most < height && !held) style.maxHeight = `${most}px`;
     const capped = most < height - 1;
     classList.toggle("capped", capped);
-    this.#scroll.scrollTop = scrollTop;
+    if (this.#scroll.scrollTop !== scrollTop) this.#scroll.scrollTop = scrollTop;
     // Without it the page is shorter too, as in `#givenHeight`.
     if (page && page.scrollTop !== at) page.scrollTop = at;
     if (stood) stood.put = this.#scroll.scrollTop;

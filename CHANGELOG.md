@@ -12,6 +12,8 @@
 
 - A find that you type while the recording is still loading says "all" only once it has looked everywhere. It
   said "all 0" for a moment.
+- In Firefox, a turn of the wheel over the rows no longer gets lost when the view is laid out at the same
+  moment.
 
 ### The command line
 
