@@ -20,9 +20,8 @@ pub struct SetupStand {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowStand {
-    /// Its place among the recording's channels, and its name there.
+    /// Its place among the recording's channels.
     pub channel: usize,
-    pub source: String,
     pub take: bool,
     pub name: String,
     pub unit: String,

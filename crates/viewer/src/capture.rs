@@ -1288,8 +1288,9 @@ impl Capture {
         }
         let listed = shaping.order();
         self.stand_as(ctx, shown, &listed);
-        // A merge made again: its steps are of the same channels. One with a channel added begins anew.
-        if shown.own_names() == self.own_names() {
+        // The steps of a merge made again are of its channels still. A capture's are of the channels it
+        // had, so it begins anew.
+        if self.stage.merging().is_some() {
             self.take_expected(ctx);
             self.undoing = std::mem::take(&mut shown.undoing);
             self.undoing.refiled();
@@ -1325,7 +1326,7 @@ impl Capture {
         let TakenSetup {
             rows,
             decoders,
-            hidden,
+            mut hidden,
         } = taken;
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
@@ -1338,6 +1339,9 @@ impl Capture {
         }
         match Recipe::from_tables(&decoders) {
             Ok(recipe) => {
+                // Those hidden that go now stay so for Undo, which brings them back.
+                let goes = |id: &&String| !decoders.iter().any(|d| d.id == **id);
+                hidden.extend(self.decoding.hidden().iter().filter(goes).cloned());
                 self.decoding.hide(hidden);
                 self.decode(ctx, recipe);
                 let text = annotations::recipe_text(&decoders);

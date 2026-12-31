@@ -8,7 +8,7 @@ use super::*;
 use crate::setup_stand::{HeadStand, Rest};
 
 /// In the table's order.
-const WORDS: [What; 36] = [
+const WORDS: [What; 37] = [
     NOTE_ADDED,
     NOTE_TAKEN_OUT,
     NOTE_CHANGED,
@@ -36,6 +36,7 @@ const WORDS: [What; 36] = [
     CHANNEL_MOVED,
     CHANNEL_TAKEN,
     CHANNEL_LEFT_OUT,
+    CHANNEL_REMOVED,
     RECORDING_MOVED,
     RECORDING_HELD,
     RECORDING_LET_GO,
@@ -203,7 +204,6 @@ fn rows_joined_say_with_which() {
 fn setup() -> SetupStand {
     let row = |channel: usize| RowStand {
         channel,
-        source: format!("D{channel}"),
         take: true,
         name: String::new(),
         unit: String::new(),
@@ -254,6 +254,28 @@ fn a_captures_setup_is_said_by_what_was_done_to_it() {
         "metadata changed"
     );
     assert_eq!(says(|s| s.rate = "1".to_owned()), "way it's stored changed");
+}
+
+#[test]
+fn a_channel_removed_is_said_by_the_name_it_went_by() {
+    let removed = |name: &str| {
+        let mut was = setup();
+        was.rows[0].name = name.to_owned();
+        // More than one change: what else there was goes unsaid.
+        let said = setup_became(&was, |s| {
+            s.rows.remove(0);
+            s.rows[0].take = false;
+        });
+        parts(said.as_ref()).map(|(says, away, back, forth)| {
+            assert_eq!(
+                (says, back, forth),
+                ("channel removed", Some(Sight::Channel(0)), None)
+            );
+            away.unwrap().to_owned()
+        })
+    };
+    assert_eq!(removed("").as_deref(), Some("Removed: D0"));
+    assert_eq!(removed(" RX ").as_deref(), Some("Removed: RX"));
 }
 
 #[test]

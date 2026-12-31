@@ -1,5 +1,6 @@
 //! The list as it stands, taken for a step of Undo and put back from one.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use super::{Head, Row, Shaping, kept_own};
@@ -11,7 +12,6 @@ impl Shaping {
             let (offset, keep) = self.lies(row);
             RowStand {
                 channel: row.channel,
-                source: row.source.clone(),
                 take: row.take,
                 name: row.name.clone(),
                 unit: row.unit.clone(),
@@ -68,9 +68,12 @@ impl Shaping {
 
     /// Stands as `stand`, which was taken of it or of the merge that it was made again from.
     pub fn set_up_as(&mut self, stand: &SetupStand) {
-        let place = |row: &Row| stand.rows.iter().position(|r| r.channel == row.channel);
-        self.rows.sort_by_key(place);
-        for (row, to) in self.rows.iter_mut().zip(&stand.rows) {
+        let every = self.rows.drain(..).chain(self.removed.drain(..));
+        let mut every: BTreeMap<usize, Row> = every.map(|row| (row.channel, row)).collect();
+        for to in &stand.rows {
+            let Some(mut row) = every.remove(&to.channel) else {
+                continue;
+            };
             row.take = to.take;
             row.name.clone_from(&to.name);
             row.unit.clone_from(&to.unit);
@@ -78,7 +81,9 @@ impl Shaping {
             let read = self.shape.read(to.channel);
             let keep = (to.keep.as_ref()).map(|k| read.place(k.start)..read.place(k.end));
             self.shape.set_keep(to.channel, keep);
+            self.rows.push(row);
         }
+        self.removed = every.into_values().collect();
         for (g, head) in stand.heads.iter().enumerate() {
             self.shape.set_clock(g, head.clock.clone());
             self.shape.set_align(g, head.align);

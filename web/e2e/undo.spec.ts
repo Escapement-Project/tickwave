@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { tickwaveCommand } from "../test/cli.ts";
 import { about, entry as inName } from "./corner.ts";
 import { holdable } from "./held.ts";
-import { fromPageMenu, openTimes, rowOrder, rowSheet } from "./menus.ts";
+import { addFrom, fromPageMenu, openTimes, rowOrder, rowSheet } from "./menus.ts";
 import { addNote, form, label, noteButton, press, put, spread } from "./note.ts";
 import { rowMiddle, rowNames } from "./rows.ts";
 import { details, entry, openList, rows } from "./shelf.ts";
@@ -185,7 +185,12 @@ test("rows hidden, kept at the top and moved go back one press at a time, a run 
   const view = await given(page, "fixtures/overlaid.tickwave");
   const grip = (name: string) => view.getByRole("button", { name: `Move ${name}`, exact: true });
   const take = async (row: string, what: string) => (await rowSheet(view, row)).getByRole("button", { name: what, exact: true }).click();
-  await thereAndBack(page, async () => [await rowNames(view), await view.locator(".kept-rows button.name").count()], [
+  const read = async () => {
+    // Rows that move glide to their places.
+    await settled(view);
+    return [await rowNames(view), await view.locator(".kept-rows button.name").count()];
+  };
+  await thereAndBack(page, read, [
     ["row hidden", async () => {
       await take("V3", "Hide it");
       await expect(said(view)).toHaveText("Hidden: V3Undo");
@@ -297,6 +302,52 @@ test("a capture's names, ticks, moves, trims and how it's stored each go back, w
   ]);
 });
 
+test("a unit typed in a channel's sheet is a step, which the sheet still open follows", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#folder").setInputFiles(join(REPO, "testdata/saleae/swd50-cut"));
+  const view = await shown(page);
+  const sheet = page.locator("#channel");
+  const units = async () => [
+    await page.locator(".take-row input.unit").evaluateAll((all) => (all as HTMLInputElement[]).map((f) => f.value)),
+    await sheet.getByLabel("Unit").inputValue(),
+  ];
+  const plot = () => view.locator(".plot").click({ position: { x: 900, y: 100 } });
+  await openTimes(page, "analog_1");
+  await sheet.getByLabel("Unit").fill("mA");
+  await plot();
+  await undo(page);
+  await expect.poll(units).toEqual([["V", "V"], "V"]);
+  await redo(page);
+  await expect.poll(units).toEqual([["V", "mA"], "mA"]);
+  // Another's, and the first again, are steps of their own.
+  await openTimes(page, "analog_0");
+  await sheet.getByLabel("Unit").fill("A");
+  await openTimes(page, "analog_1");
+  await sheet.getByLabel("Unit").fill("uA");
+  await plot();
+  for (const has of [["A", "mA"], ["V", "mA"], ["V", "V"]]) {
+    expect((await offered(page))[0]).toBe("Undo: unit changed");
+    await undo(page);
+    await expect.poll(async () => (await units())[0]).toEqual(has);
+  }
+  expect((await offered(page))[0]).toBeNull();
+});
+
+test("a wire's own name is short again once a name that was in its way is taken back", async ({ page }) => {
+  const wire = (name: string, code: string) => `$scope module bus $end $var wire 1 ${code} ${name} $end $upscope $end`;
+  const dump = ["$timescale 1 ns $end", wire("scl", "!"), wire("sda", "#"), "$enddefinitions $end", "#0 0! 0#", "#10 1! 1#", "#20", ""].join("\n");
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles({ name: "bus.vcd", mimeType: "text/plain", buffer: Buffer.from(dump) });
+  await shown(page);
+  const own = () => page.locator(".take-row .own").allTextContents();
+  expect(await own()).toEqual(["scl", "sda"]);
+  await thereAndBack(page, own, [["channel renamed", async () => {
+    await page.getByLabel("Name for bus.sda", { exact: true }).fill("scl");
+    await page.keyboard.press("Enter");
+  }]]);
+  expect(await own()).toEqual(["bus.scl", "sda"]);
+});
+
 test("a trim typed and left with Tab says so and lets the focus go on, and a note taken out gives it to the Undo that stands there", async ({ page }) => {
   let view = await given(page, join(REPO, "testdata/import/demo-logic.vcd"));
   await openTimes(page, "libsigrok.D1");
@@ -359,19 +410,31 @@ test("a persistence view changed and one taken away go back one at a time, and o
   ]);
 });
 
-test("names and decoders taken from another recording go back and come again together", async ({ page }) => {
+test("names and decoders taken from another recording go back and come again together, a decoder hidden before still hidden", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#folder").setInputFiles(join(REPO, "testdata/saleae/identify-swd"));
   const view = await shown(page);
+  const rowOf = (name: string) => view.locator('[part~="row-name"]').getByRole("button", { name, exact: true });
   const read = async () => [
     await page.locator(".take-row").evaluateAll((all) => all.map((r) => [r.querySelector<HTMLInputElement>("input.name")!.value, r.querySelector<HTMLInputElement>("input.take")!.checked])),
     await of(view, (v) => v.decoders.map((d) => d.id)),
     await page.locator("#setup-said").textContent(),
+    await rowOf("Clock").count(),
   ];
   await thereAndBack(page, read, [
+    ["decoder added", async () => {
+      const form = await addFrom(view, "clock", /^Clock$/);
+      await form.locator("select").first().selectOption({ index: 1 });
+      await form.getByRole("button", { name: "Put it on", exact: true }).click();
+      await expect(rowOf("Clock")).toBeVisible();
+    }],
+    ["row hidden", async () => {
+      await rowOf("Clock").click({ button: "right" });
+      await view.getByRole("menuitem", { name: "Hide it" }).click();
+    }],
     ["names and decoders taken", async () => {
       await page.locator("#setup-files").setInputFiles("fixtures/decoding.bundle.tickwave");
-      await expect.poll(async () => (await read())[1]).not.toEqual([]);
+      await expect(rowOf("SWD")).toBeVisible();
       await expect(page.locator(".take-row input.name").first()).toHaveValue("SWCLK");
     }],
   ]);

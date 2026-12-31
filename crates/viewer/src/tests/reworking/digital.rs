@@ -12,7 +12,12 @@ use super::*;
 use crate::testing::HANGS;
 
 /// What `is` finds among what shows, once it's there.
-fn comes_to<T>(app: &mut App, ctx: &Context, what: &str, is: impl Fn(&[Node]) -> Option<T>) -> T {
+pub(super) fn comes_to<T>(
+    app: &mut App,
+    ctx: &Context,
+    what: &str,
+    is: impl Fn(&[Node]) -> Option<T>,
+) -> T {
     let started = std::time::Instant::now();
     loop {
         run_until(app, ctx, SIZE, what, |_| true);
@@ -32,7 +37,7 @@ fn comes_to<T>(app: &mut App, ctx: &Context, what: &str, is: impl Fn(&[Node]) ->
 
 /// The form as it stands once its edges are counted: its name, its levels as their fields read, and
 /// how many edges there are.
-fn form_says(app: &mut App, ctx: &Context) -> [String; 4] {
+pub(super) fn form_says(app: &mut App, ctx: &Context) -> [String; 4] {
     comes_to(app, ctx, "the form", |nodes| {
         let field = |label| {
             let is = |n: &&Node| n.role == Role::TextInput && n.label == label;
@@ -70,7 +75,7 @@ fn escape(app: &mut App, ctx: &Context) {
 }
 
 /// Has the form's button do what it says once that can be pressed.
-fn press_on(app: &mut App, ctx: &Context, button: &str) {
+pub(super) fn press_on(app: &mut App, ctx: &Context, button: &str) {
     comes_to(app, ctx, button, |nodes| {
         nodes
             .iter()
@@ -81,14 +86,14 @@ fn press_on(app: &mut App, ctx: &Context, button: &str) {
 }
 
 /// The levels that the recording shown keeps of its channel `name`.
-fn levels(capture: &Capture, name: &str) -> Option<Levels> {
+pub(super) fn levels(capture: &Capture, name: &str) -> Option<Levels> {
     capture.viewer().recording(|r| {
         let channel = r.channels().iter().position(|c| c.name == name)?;
         r.shaping(channel)?.levels.clone()
     })
 }
 
-fn at(of: &str, low: &str, high: &str) -> Option<Levels> {
+pub(super) fn at(of: &str, low: &str, high: &str) -> Option<Levels> {
     Some(Levels {
         of: of.into(),
         low: low.into(),
@@ -442,10 +447,9 @@ fn one_in_a_capture_being_set_up_lies_as_its_channel_does() {
     let shape = &list(&mut app).shape;
     assert_eq!((shape.offset(rx), shape.keep(rx)), (7, Some(30..150)));
     let stand = list(&mut app).stand();
-    let own = stand
-        .rows
-        .iter()
-        .map(|r| (&*r.source, r.offset, r.keep.clone()));
+    let names = app.tab.capture.as_ref().unwrap().own_names();
+    let rows = stand.rows.iter();
+    let own = rows.map(|r| (&*names[r.channel], r.offset, r.keep.clone()));
     let own: Vec<_> = own.collect();
     // So that Undo has the one channel to say.
     let alone = [("V", 7, Some(30..150)), ("RX", 0, None), ("D", 0, None)];
