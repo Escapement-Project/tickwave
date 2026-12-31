@@ -14,6 +14,7 @@ import type { DigitalColumns, Grid as ColumnGrid } from "./render/columns.ts";
 import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "./render/lengths.ts";
 import { cyclesOf, type Cycles, type CyclesAsk, type GapEnd, type SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
+import type { Span } from "./shape-rules.ts";
 
 /** A positive rational number, num / den. */
 export interface Ratio {
@@ -531,6 +532,16 @@ export function placeAfter(c: Runs, i: number): number {
 export function dataEnd(c: Runs, keptTo: number | undefined, length: number): number {
   if (c.count === 0) return runStartTick(c, -1);
   return Math.min(length, placeAfter(c, c.count - 1), keptTo === undefined ? Infinity : axisTick(mapOf(c), keptTo));
+}
+
+/** The first axis tick at or past the first sample that channel `c` has left once what lies before source
+ * tick `from` is cut; null where none is left. */
+export function firstLeft(c: Runs, from: number): number | null {
+  // By its place on its source's ticks, which the axis may round to the cut's own.
+  const i = channelIndexAtOrAfter({ ...c, map: IDENTITY }, from);
+  if (i === c.count) return null;
+  const [g, map] = [gridOf(c), mapOf(c)];
+  return map.origin - axisPlace({ ...map, origin: 0, offset: -map.offset }, mul(placeOf(g, runOf(c, g, i), i), -1), g.d);
 }
 
 /** The least of `count` indices from 0 at which `past` holds, `count` where it never does; `past`
@@ -1074,6 +1085,10 @@ export interface Source {
 
   /** Starts on the last of them, the total, over many stretches. */
   totals?(ask: TotalsAsk): Promise<TotalsReading>;
+
+  /** Where channel `channel` has what a view that shapes keeps of it, which its statistics and figures
+   * are of; null for all of it, as where there is no such view. What is cut can still be read. */
+  kept?(channel: number): Promise<Span> | null;
 
   /** How an analog channel goes between two levels over [start, end), as `tickwave measure
    * --between` counts it. It reads every sample there, or where they are more than `atMost`, none.

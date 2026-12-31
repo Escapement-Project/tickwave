@@ -33,9 +33,16 @@ export async function gapsIn(l: Read, index: number, from: number, to: number): 
   return s.kind === "digital" ? gapsMeeting(s.gaps, from, to) : 0;
 }
 
+/** Whether channel `index` keeps what it has at `tick`, as a view that shapes trims it. */
+export async function keeps(l: Read, index: number, tick: number): Promise<boolean> {
+  const kept = await l.source.kept?.(index);
+  return !kept || (tick >= kept.from && tick < kept.to);
+}
+
 /** The value of analog channel `index` a cursor at `tick` reads: the sample's whose time holds it,
- * the last where several share a tick; null where none does. */
+ * the last where several share a tick; null where none does, or what it has there is cut. */
 export async function valueAt(l: Read, index: number, tick: number): Promise<number | null> {
+  if (!(await keeps(l, index, tick))) return null;
   const c = l.info.channels[index];
   // A channel whose breaks are in pages is placed by those an answer at the tick carries.
   const cc = c.kind === "analog" && c.paged ? spanned(c, (await l.source.samples(index, tick, tick + 1)).listed) : c;
@@ -108,9 +115,11 @@ const PARTS = 256;
 /** The tick of the first sample of analog channel `index` over a span that reads `value`, its
  * statistics' `min` or `max` there; null where none is found. The overview tells which parts of the
  * span may hold it, so only a few of its samples are read. */
-export async function samplePlace(l: Read, index: number, { start, end }: Span, value: number): Promise<number | null> {
+export async function samplePlace(l: Read, index: number, span: Span, value: number): Promise<number | null> {
   const c = l.info.channels[index];
   if (c.kind !== "analog") return null;
+  const { from, to } = (await l.source.kept?.(index)) ?? { from: span.start, to: span.end };
+  const [start, end] = [Math.max(span.start, from), Math.min(span.end, to)];
   // The sample whose time only reaches into the span counts in its statistics.
   const at = c.paged ? spanned(c, (await l.source.samples(index, start, start + 1)).listed) : c;
   const first = at.kind === "analog" ? sampleHolding(at, start) : null;

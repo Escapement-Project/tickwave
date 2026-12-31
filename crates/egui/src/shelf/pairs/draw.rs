@@ -110,8 +110,9 @@ impl Pairs {
             .extend(self.going.follow(&on.from.shown.target, view));
         // One waits at a time: another ask would take its place.
         let [first, second] = &mut self.traces;
-        if !first.ask(on.from.viewer) {
-            second.ask(on.from.viewer);
+        let shape = on.from.shape.unwrap_or_default();
+        if !first.ask(on.from.viewer, shape) {
+            second.ask(on.from.viewer, shape);
         }
     }
 

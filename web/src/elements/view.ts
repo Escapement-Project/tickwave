@@ -750,7 +750,7 @@ export class TickwaveView extends TickwaveElement {
         this.#decoding.shapeSettled();
         this.#persistence.shapeSettled();
         this.#flags.follow();
-        this.#tools?.shelf.pairsChanged();
+        this.#tools?.shelf.reshaped();
         const note = this.#under.noted ? this.#noteAt(this.#plot.focus) : null;
         if (note) this.#under.setNote(this.#noteShown(note));
         void this.#marks.render();

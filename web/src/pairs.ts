@@ -2,6 +2,7 @@
 // recording's module reads them (crates/view/src/pairs.rs), and how a readout writes them.
 
 import { formatInterval, formatSourceInterval } from "./readouts.ts";
+import type { Span } from "./shape-rules.ts";
 import type { Ratio } from "./source.ts";
 import { ticksAround, type TimeSpec } from "./time.ts";
 
@@ -47,6 +48,8 @@ export interface TotalsAsk {
   readonly over: Float64Array | PairsAsk;
   /** The most samples it reads for one of them. */
   readonly atMost: number;
+  /** Where it is trimmed, the channel's own ticks that a pair is measured over. */
+  readonly kept?: Span;
 }
 
 /** The same as far as it is worked out. */

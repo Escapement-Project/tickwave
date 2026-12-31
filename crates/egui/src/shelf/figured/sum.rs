@@ -12,7 +12,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::pairs::Pair;
 use escapement_tickwave_view::{Error, Recording};
 
-use super::{Grown, again};
+use super::{Grown, Shape, again, kept, within};
 use crate::shelf::Narrow;
 use crate::shelf::pairs::{Ask, EVERY, Walk};
 use crate::viewer::{Stage, Viewer, insist};
@@ -97,7 +97,7 @@ impl Adds {
     /// Adds the next row up. Whether there was one.
     fn on(
         &mut self,
-        recording: &Recording,
+        (recording, kept): (&Recording, &Range<i64>),
         cancel: &AtomicBool,
         failed: &dyn Fn(&Error),
     ) -> Result<bool, Error> {
@@ -125,7 +125,7 @@ impl Adds {
         let next = self.rows.get(self.next).filter(|_| self.taken < self.count);
         let Some(&row) = next else { return Ok(false) };
         let total = insist(cancel, failed, || {
-            let span = row.from..row.to;
+            let span = within(&(row.from..row.to), kept);
             Figure::Total.over(recording, self.channel, span, SAMPLES_AT_MOST, cancel)
         })?;
         self.totals.take(row, total);
@@ -141,13 +141,14 @@ impl Adds {
     /// Adds them up, to the last or until it is to stop.
     fn read(
         mut self: Box<Self>,
-        recording: &Recording,
+        (recording, shape): (&Recording, &Shape),
         (stop, cancel): (&AtomicBool, &AtomicBool),
         give: &dyn Fn(Part),
     ) -> Result<(), Error> {
         let failed = |why: &Error| give(Part::Unread(why.to_string()));
+        let kept = kept(recording, (shape, self.channel), cancel, &failed)?;
         let mut said = Instant::now();
-        while self.on(recording, cancel, &failed)? {
+        while self.on((recording, &kept), cancel, &failed)? {
             if said.elapsed() >= EVERY {
                 give(Part::Share(self.share()));
                 said = Instant::now();
@@ -223,7 +224,7 @@ impl Sum {
     /// `grown` is read again, or in as many seconds as this says.
     pub fn goes(
         &mut self,
-        viewer: &Viewer,
+        (viewer, shape): (&Viewer, &Shape),
         (stopped, turn): (bool, bool),
         (grown, now): (Grown, f64),
     ) -> Option<f64> {
@@ -234,10 +235,12 @@ impl Sum {
             self.starts((grown, now));
         }
         let on = !stopped && (turn || matches!(self.stage, Stage::Runs(..)));
-        self.stage.goes(viewer, on, |adds, recording, until, give| {
-            // One that ends without all of them can't be read.
-            _ = adds.read(recording, until, give);
-        });
+        let shape = Arc::clone(shape);
+        self.stage
+            .goes(viewer, on, move |adds, recording, until, give| {
+                // One that ends without all of them can't be read.
+                _ = adds.read((recording, &shape), until, give);
+            });
         None
     }
 

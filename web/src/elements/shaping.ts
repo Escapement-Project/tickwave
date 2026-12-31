@@ -213,7 +213,7 @@ export class ShapingEditor {
     this.#last = null;
     for (const [i, was] of last.was) this.#setKeep(i, was);
     this.#trimmedNow(last.by === "start" || last.by === "end" ? [...last.was.keys()][0] : null);
-    this.#host.shapeSettled();
+    this.settled();
     return true;
   }
 
@@ -230,7 +230,7 @@ export class ShapingEditor {
     this.#last = { by: "stretch", was: new Map(own.map((i) => [i, this.#keep.get(i) ?? null])) };
     for (const i of own) this.#setKeep(i, this.#offAxis(i, { from: start, to: end }));
     this.#trimmedNow(null);
-    this.#host.shapeSettled();
+    this.settled();
   }
 
   /** Has the trim handles of channel `cut` show alone, of none for null, or of every one. */
@@ -274,8 +274,10 @@ export class ShapingEditor {
     this.#trimmedNow(null);
   }
 
-  /** An end of all that is kept was let go. */
+  /** What the channels do is let go: they are measured by what they keep now. */
   settled(): void {
+    const [l, s] = [this.#asLoaded, this.#shaped];
+    if (this.#on && l && s?.keep(l.info.channels.map((_, i) => this.#keep.get(i) ?? null))) this.#host.setLoaded({ ...this.#host.loaded()!, info: s.shapedInfo });
     this.#host.shapeSettled();
   }
 
@@ -340,7 +342,7 @@ export class ShapingEditor {
       this.#setKeep(i, s.keep);
     }
     this.place();
-    this.#host.shapeSettled();
+    this.settled();
   }
 
   /** The view's `groups`. */
@@ -369,7 +371,7 @@ export class ShapingEditor {
       this.#moveGroup(name, ticks);
     }
     this.place();
-    this.#host.shapeSettled();
+    this.settled();
   }
 
   /** The view's `clocks`. */
@@ -445,7 +447,7 @@ export class ShapingEditor {
 
   #clocked(): void {
     this.place();
-    this.#host.shapeSettled();
+    this.settled();
   }
 
   /** Where the groups held are, on the axis. */
@@ -499,7 +501,7 @@ export class ShapingEditor {
     this.#taken = names;
     const drawn = this.#host.loaded()?.annotations;
     this.#moveNotes();
-    if (this.#host.loaded()?.annotations !== drawn) this.#host.shapeSettled();
+    if (this.#host.loaded()?.annotations !== drawn) this.settled();
   }
 
   /** The ticks an annotation on `channels` that measures `measure` is drawn moved by. */
@@ -581,7 +583,7 @@ export class ShapingEditor {
     }
     this.#host.layout();
     this.place();
-    this.#host.shapeSettled();
+    this.settled();
   }
 
   /** Channel `i`'s group's alignment. */
@@ -803,7 +805,7 @@ export class ShapingEditor {
     const settle = () => {
       held.abort();
       this.#held = null;
-      this.#host.shapeSettled();
+      this.settled();
     };
     addEventListener("keyup", (e) => e.key === key && settle(), { capture: true, signal: held.signal });
     addEventListener("blur", settle, { signal: held.signal });
@@ -1015,7 +1017,7 @@ export class ShapingEditor {
       drag = null;
       says.remove();
       g.classList.remove("dragging");
-      this.#host.shapeSettled();
+      this.settled();
     };
     g.addEventListener("pointerup", end);
     g.addEventListener("pointercancel", end);
@@ -1135,7 +1137,7 @@ export class ShapingEditor {
       drag = null;
       says.remove();
       g.classList.remove("dragging");
-      this.#host.shapeSettled();
+      this.settled();
     };
     g.addEventListener("pointerup", end);
     g.addEventListener("pointercancel", end);
@@ -1226,7 +1228,7 @@ export class ShapingEditor {
       drag = null;
       h.classList.remove("dragging");
       trims(h.matches(":focus"));
-      this.#host.shapeSettled();
+      this.settled();
     };
     h.addEventListener("focus", () => trims(true));
     h.addEventListener("blur", () => drag === null && trims(false));

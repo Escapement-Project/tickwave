@@ -9,11 +9,13 @@ mod sum;
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use egui::Ui;
-use escapement_tickwave_present::figures::{Figure, SAMPLES_AT_MOST, STARTS, Totals};
+use escapement_tickwave_present::figures::{self, Figure, SAMPLES_AT_MOST, STARTS, Totals};
+use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Error, Recording, statistics_names};
 
 pub(super) use self::sum::Of;
@@ -37,6 +39,8 @@ const AGAIN_TIMES: f64 = 4.0;
 type Grown = i64;
 /// The recording and the moves figures were read with (`Viewer::read_as`).
 type ReadAs = (u64, u64, Vec<(usize, i64)>);
+/// How the host moves and trims the channels.
+type Shape = Arc<[ChannelShape]>;
 
 /// The next time to read again what took from `since` to `now`.
 fn again(since: f64, now: f64) -> f64 {
@@ -92,7 +96,7 @@ impl Rows {
     /// this says, where that is later.
     fn ask(
         &mut self,
-        viewer: &Viewer,
+        (viewer, shape): (&Viewer, &Shape),
         (figure, channel): (Figure, usize),
         (grown, now): (Grown, f64),
     ) -> Option<f64> {
@@ -121,10 +125,13 @@ impl Rows {
         if self.read.len() > KEPT {
             self.read.retain(|at, _| self.sight.contains(at));
         }
-        let all = rows.clone();
+        let (all, shape) = (rows.clone(), Arc::clone(shape));
         let parts = viewer.alone(move |recording, cancel, give| {
+            let Ok(kept) = kept(recording, (&shape, channel), cancel, &|_| {}) else {
+                return;
+            };
             for at in all {
-                match over(figure, (recording, channel), &at, cancel) {
+                match over(figure, (recording, channel), within(&at, &kept), cancel) {
                     Some(v) => give((at, v)),
                     None => return,
                 }
@@ -151,15 +158,18 @@ impl Column {
         }
     }
 
-    fn ask(&mut self, viewer: &Viewer, (figure, channel): (Figure, usize)) {
+    fn ask(&mut self, (viewer, shape): (&Viewer, &Shape), (figure, channel): (Figure, usize)) {
         if self.parts.is_some() {
             return;
         }
-        let rows = self.rows.clone();
+        let (rows, shape) = (self.rows.clone(), Arc::clone(shape));
         self.parts = Some(viewer.alone(move |recording, cancel, give| {
+            let Ok(kept) = kept(recording, (&shape, channel), cancel, &|_| {}) else {
+                return;
+            };
             let (mut read, mut said) = (Vec::new(), Instant::now());
             for at in rows {
-                match over(figure, (recording, channel), &at, cancel) {
+                match over(figure, (recording, channel), within(&at, &kept), cancel) {
                     Some(v) => read.push(v),
                     None => return,
                 }
@@ -173,15 +183,30 @@ impl Column {
     }
 }
 
-/// `figure` of a channel over a row, none where there is none or it can't be read: outer None once
+/// `figures::kept`, where `failed` is told of each read made again.
+fn kept(
+    recording: &Recording,
+    (shape, channel): (&Shape, usize),
+    cancel: &AtomicBool,
+    failed: &dyn Fn(&Error),
+) -> Result<Range<i64>, Error> {
+    insist(cancel, failed, || figures::kept(recording, shape, channel))
+}
+
+/// What of the row at `at` is kept.
+fn within(at: &Range<i64>, kept: &Range<i64>) -> Range<i64> {
+    at.start.max(kept.start)..at.end.min(kept.end)
+}
+
+/// `figure` of a channel over `span`, none where there is none or it can't be read: outer None once
 /// it is cancelled.
 fn over(
     figure: Figure,
     (recording, channel): (&Recording, usize),
-    at: &Range<i64>,
+    span: Range<i64>,
     cancel: &AtomicBool,
 ) -> Option<Option<f64>> {
-    let read = || figure.over(recording, channel, at.clone(), SAMPLES_AT_MOST, cancel);
+    let read = || figure.over(recording, channel, span.clone(), SAMPLES_AT_MOST, cancel);
     match insist(cancel, &|_| {}, read) {
         Err(Error::Cancelled) => None,
         read => Some(read.ok().flatten()),
@@ -208,6 +233,7 @@ pub(super) struct Figures {
     /// That of the open list's channel, where it has figures. All below is of it.
     on: Option<(Figure, usize)>,
     read_as: Option<ReadAs>,
+    shape: Shape,
     grown: Grown,
     now: f64,
     rows: Rows,
@@ -239,11 +265,11 @@ impl Figures {
     }
 
     /// Takes in what was read since the last frame, before any of this one is drawn.
-    pub fn follow(&mut self, viewer: &Viewer, now: f64) {
+    pub fn follow(&mut self, viewer: &Viewer, shape: &[ChannelShape], now: f64) {
         let read_as = viewer.read_as();
-        if self.read_as.as_ref() != Some(&read_as) {
+        if self.read_as.as_ref() != Some(&read_as) || *self.shape != *shape {
             self.let_go();
-            self.read_as = Some(read_as);
+            (self.read_as, self.shape) = (Some(read_as), shape.into());
         }
         (self.grown, self.now, self.adds) = (viewer.facts().length, now, false);
         self.rows.take(now);
@@ -262,6 +288,7 @@ impl Figures {
             *self = Self {
                 on,
                 read_as: self.read_as.take(),
+                shape: std::mem::take(&mut self.shape),
                 grown: self.grown,
                 now: self.now,
                 ..self.opening()
@@ -436,11 +463,11 @@ impl Figures {
             (self.of, self.sum) = (None, None);
         }
         let Some(on) = self.on else { return };
-        let now = (self.grown, self.now);
-        let mut next = self.rows.ask(viewer, on, now);
+        let (from, now) = ((viewer, &self.shape), (self.grown, self.now));
+        let mut next = self.rows.ask(from, on, now);
         if let Some(sum) = &mut self.sum {
             let turn = self.rows.reads.is_none();
-            let again = sum.goes(viewer, (self.stopped, turn), now);
+            let again = sum.goes(from, (self.stopped, turn), now);
             let slow = (sum.waits() && !self.stopped).then_some(sum.since + SLOW - self.now);
             next = next
                 .into_iter()
@@ -451,7 +478,7 @@ impl Figures {
             next = Some(0.0);
         }
         if let Some(column) = &mut self.column {
-            column.ask(viewer, on);
+            column.ask(from, on);
         }
         if let Some(next) = next {
             ui.ctx().request_repaint_after_secs(next as f32);

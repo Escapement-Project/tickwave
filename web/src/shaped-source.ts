@@ -3,18 +3,22 @@
 // capture's own, so a channel moved before the capture's start reaches below tick 0, and nothing
 // else moves with it. Nothing is resampled: every edge and sample keeps its tick, plus the offset. A
 // channel whose clock runs apart from a merge's others can be stretched as well, as the merge would.
+// What a channel's trim cuts is still read; its statistics and figures alone leave that out.
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
 import type { TotalsAsk, TotalsReading } from "./pairs.ts";
 import type { Grid } from "./render/columns.ts";
 import type { Pulse, PulseAsk } from "./render/lengths.ts";
-import { cyclesIn, listedOnAxis, mapOf, placed, placedTrace, product, spansBy, type Channel, type Crossing, type CrossingTrace, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
+import type { Span } from "./shape-rules.ts";
+import { axisTick, cyclesIn, firstAt, firstLeft, listedOnAxis, mapOf, placed, placedTrace, product, spanned, spansBy, type AnalogChannel, type Channel, type Crossing, type CrossingTrace, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 import { ALIKE, placeOf, tickAt, type Lie } from "./two-clocks.ts";
 
 export class ShapedSource implements Source {
   readonly #inner: Source;
   readonly #base: RecordingInfo;
   #lies: Lie[];
+  /** What each channel keeps of its own ticks, null for all of it. */
+  #keeps: readonly (Span | null)[] = [];
   #info: RecordingInfo;
 
   constructor(inner: Source, info: RecordingInfo) {
@@ -49,6 +53,45 @@ export class ShapedSource implements Source {
     if (!Number.isSafeInteger(lie.align)) throw new RangeError(`an offset is a whole number of ticks, not ${lie.align}`);
     this.#lies = this.#lies.map((l, i) => (i === channel ? lie : l));
     this.#info = shaped(this.#base, this.#lies);
+  }
+
+  /** Has each channel keep that of its own ticks, null for all of it. Whether they kept something else:
+   * the info is another then, as what was measured is of no use any more. */
+  keep(keeps: readonly (Span | null)[]): boolean {
+    if (keeps.every((k, i) => same(k, this.#keeps[i]))) return false;
+    this.#keeps = keeps;
+    this.#info = { ...this.#info };
+    return true;
+  }
+
+  kept(channel: number): Promise<Span> | null {
+    const { place } = this.#placing(channel);
+    return this.#kept(channel)?.then(({ from, to }) => ({ from: place(from), to: place(to) })) ?? null;
+  }
+
+  /** `kept` in the channel's own ticks, as the recording has it that Save writes (`figures::kept` in
+   * crates/present): from its first sample there to the cut. Nothing for a channel worked out from two
+   * that don't lie and keep alike, which that recording doesn't have. */
+  #kept(channel: number): Promise<Span> | null {
+    const { channels } = this.#base;
+    const c = channels[channel];
+    const of = c.kind === "analog" && c.derived ? c.derived.operands.map((name) => channels.findIndex((o) => o.name === name)) : [channel];
+    const [a, b = a] = of;
+    if (!same(this.#keeps[a], this.#keeps[b]) || !alike(this.lie(a), this.lie(b))) return Promise.resolve(NOTHING);
+    const keep = this.#keeps[a];
+    return keep ? this.#left(channel, keep) : null;
+  }
+
+  async #left(channel: number, keep: Span): Promise<Span> {
+    const c = this.#base.channels[channel];
+    if (c.kind === "unavailable") return NOTHING;
+    const map = mapOf(c);
+    const [first, end] = [firstAt(map, keep.from), firstAt(map, keep.to)];
+    const to = axisTick(map, end);
+    if (c.kind === "digital") return { from: axisTick(map, first), to };
+    const near = c.paged ? spanned(c, (await this.#inner.samples(channel, keep.from, keep.from + 1)).listed) : c;
+    const from = firstLeft(near as AnalogChannel, first);
+    return from === null ? NOTHING : { from, to };
   }
 
   #placing(channel: number): Placing {
@@ -119,29 +162,38 @@ export class ShapedSource implements Source {
     return got && { ...got, from: got.from + d, to: got.to + d };
   }
 
-  /** The capture's over the same time. Only a channel whose info gives `statistics` is asked. */
-  statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
-    const [s, e] = this.#span(channel, start, end);
+  /** The capture's over what is kept of the same time. Only a channel whose info gives `statistics` is
+   * asked. */
+  async statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
+    const [s, e] = (await this.#measured(channel))(start, end);
     return this.#inner.statistics!(channel, s, e, atMost, signal);
   }
 
-  figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
-    return this.#inner.figures!(channel, figure, this.#spans(channel, spans), atMost, signal);
+  async figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+    return this.#inner.figures!(channel, figure, spansBy(spans, await this.#measured(channel)), atMost, signal);
   }
 
   /** Pairs are asked for with their moves, as `pairs` has it. */
-  totals(ask: TotalsAsk): Promise<TotalsReading> {
+  async totals(ask: TotalsAsk): Promise<TotalsReading> {
     const { channel, over } = ask;
-    return this.#inner.totals!(over instanceof Float64Array ? { ...ask, over: this.#spans(channel, over) } : ask);
-  }
-
-  #spans(channel: number, spans: Float64Array): Float64Array {
-    return spansBy(spans, (start, end) => this.#span(channel, start, end));
+    if (over instanceof Float64Array) return this.#inner.totals!({ ...ask, over: spansBy(over, await this.#measured(channel)) });
+    const kept = await this.#kept(channel);
+    return this.#inner.totals!(kept ? { ...ask, kept } : ask);
   }
 
   async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {
-    const [s, e, p] = this.#span(channel, start, end);
-    return placed(await this.#inner.swings!(channel, levels, s, e, atMost, signal), p.place);
+    const [s, e] = (await this.#measured(channel))(start, end);
+    return placed(await this.#inner.swings!(channel, levels, s, e, atMost, signal), this.#placing(channel).place);
+  }
+
+  /** What channel `channel` has of `[start, end)` that is kept, in the capture's ticks. */
+  async #measured(channel: number): Promise<(start: number, end: number) => [number, number]> {
+    const { from, to } = (await this.#kept(channel)) ?? ALL;
+    return (start, end) => {
+      const [s, e] = this.#span(channel, start, end);
+      const first = Math.min(e, Math.max(s, from));
+      return [first, Math.max(first, Math.min(e, to))];
+    };
   }
 
   level(channel: number, text: string, shown: string): Promise<Level | null> {
@@ -187,6 +239,12 @@ export class ShapedSource implements Source {
 }
 
 const UNMOVED: Lie = { align: 0, stretch: ALIKE };
+
+const ALL: Span = { from: -Infinity, to: Infinity };
+const NOTHING: Span = { from: 0, to: 0 };
+
+const same = (a: Span | null | undefined, b: Span | null | undefined): boolean => a?.from === b?.from && a?.to === b?.to;
+const alike = (a: Lie, b: Lie): boolean => a.align === b.align && a.stretch.num === b.stretch.num && a.stretch.den === b.stretch.den;
 
 /** Where a channel's ticks lie once it's moved and stretched, and where they came from. */
 export interface Placing {

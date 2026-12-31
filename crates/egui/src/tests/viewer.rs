@@ -466,6 +466,7 @@ fn what_fails_beside_the_plot_is_read_again_later() {
             whole: true,
             rows: vec![(1_000, 900..1_100)],
             columns: 20,
+            shape: Arc::default(),
         })
     };
     let read = |pending: &Pending<Smalls>| {

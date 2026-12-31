@@ -5,8 +5,11 @@
 use std::ops::Range;
 use std::sync::atomic::AtomicBool;
 
+use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::pairs::Pair;
-use escapement_tickwave_view::{Error, Recording, statistics_names};
+use escapement_tickwave_view::runs::{Runs, index_at_or_after};
+use escapement_tickwave_view::shape::ChannelShape;
+use escapement_tickwave_view::{ChannelKind, Error, Recording, statistics_names};
 
 /// What the figure is called that a channel reads where the row starts.
 pub const STARTS: &str = "as it starts";
@@ -73,6 +76,49 @@ impl Figure {
             Self::Total => Some(s.integral(rec.timebase())),
         })
     }
+}
+
+/// Where on `rec`'s axis channel `c` has what the recording holds of it that Save writes with the
+/// channels shaped as `shape` has them: a figure over what of a stretch lies there is that recording's,
+/// a sample placed between two ticks to within one. Nowhere for a channel worked out from two that aren't
+/// moved and trimmed alike, which that recording doesn't have.
+pub fn kept(rec: &Recording, shape: &[ChannelShape], c: usize) -> Result<Range<i64>, Error> {
+    const ALL: Range<i64> = i64::MIN..i64::MAX;
+    if shape.is_empty() {
+        return Ok(ALL);
+    }
+    let saved = rec.shaped(shape)?;
+    let by = |c| shape.iter().find(|s| s.channel == c).map_or(0, |s| s.by);
+    let kind = &rec.channels().get(c).ok_or(Error::NoChannel(c))?.kind;
+    let trim = match *kind {
+        ChannelKind::Derived { operands: (a, b) } => {
+            if (by(a), saved.trim(a)) != (by(b), saved.trim(b)) {
+                return Ok(0..0);
+            }
+            saved.trim(a)
+        }
+        _ => saved.trim(c),
+    };
+    let Some(trim) = trim else { return Ok(ALL) };
+    let map = rec.mapping(c)?;
+    let to = map.axis_saturating(trim.end);
+    if matches!(kind, ChannelKind::Digital) {
+        return Ok(map.axis_saturating(trim.start)..to);
+    }
+    // The sample before the first kept is cut whole, though its time reaches past the cut.
+    let runs = rec.runs(c)?;
+    let own = Runs {
+        map: Mapping::IDENTITY,
+        ..runs
+    };
+    let first = index_at_or_after(&own, trim.start as f64);
+    if first == runs.count {
+        return Ok(0..0);
+    }
+    let units = runs.grid.sample_place(runs.first, runs.breaks, first);
+    let back = Mapping::new(0, -map.offset(), map.m()).axis_place(-units, runs.grid.d());
+    let from = back.map_or(i64::MAX, |t| map.origin().saturating_sub(t));
+    Ok(from..to)
 }
 
 /// What the two ends of an order by the total of values in `unit` are called: "most charge" and
@@ -150,8 +196,8 @@ mod tests {
     use std::sync::Arc;
 
     use escapement_tickwave_format::header::{
-        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Exact, IntCoding, SourceFormat,
-        SourceHeader,
+        AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding,
+        SourceFormat, SourceHeader,
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
@@ -186,6 +232,69 @@ mod tests {
         file.extend(w.take_output());
         file.extend(w.finish(20, &[], Finish::default()).unwrap().tail);
         Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap()
+    }
+
+    /// V, I and their product P, 1 to 8 every two and a half ticks from 0, and a wire D.
+    fn power() -> Recording {
+        let timebase = Ratio::integer(1000).unwrap();
+        let every = Ratio::new(5, 2).unwrap();
+        let analog = |name: &str| {
+            let codes = AnalogCoding::Int(IntCoding::new(16, false));
+            let kind = DeclaredKind::analog(name.into(), every, codes);
+            DeclaredChannel::new(name.into(), kind).with_source_name(name.into())
+        };
+        let wire = DeclaredChannel::new("D".into(), DeclaredKind::digital(false));
+        let source = SourceHeader::new(SourceFormat::Other("test".into()), timebase);
+        let d = Declaration::new(timebase, vec![analog("V"), analog("I"), wire], vec![source])
+            .with_derived(vec![Derived::multiply("P", "W", "V", "I")]);
+        let mut w = Writer::new(d, WriteOptions::default()).unwrap();
+        let mut file = w.take_output();
+        for c in 0..2 {
+            w.run(c, 0, 0).unwrap();
+            for v in 1..=8u64 {
+                w.sample(c, v).unwrap();
+            }
+        }
+        file.extend(w.take_output());
+        file.extend(w.finish(20, &[20], Finish::default()).unwrap().tail);
+        Recording::open(Arc::new(file), Cache::new(1 << 20)).unwrap()
+    }
+
+    #[test]
+    fn a_figure_is_over_the_samples_save_keeps_alone() {
+        const ALL: Range<i64> = i64::MIN..i64::MAX;
+        let rec = power();
+        let [v, i, d, p] = [0, 1, 2, 3];
+        let shape = |channel, by, keep| ChannelShape { channel, by, keep };
+        // The sample at 5 lasts until 7.5, and the first at 6 or later is that one at 7.5.
+        let (cut, left) = (Some(6..18), 8..18);
+        for (what, shape, c, want) in [
+            ("as it is", vec![], v, ALL),
+            ("moved", vec![shape(v, 3, None)], v, ALL),
+            ("trimmed", vec![shape(v, 0, cut.clone())], v, left.clone()),
+            ("on a sample", vec![shape(v, 0, Some(5..18))], v, 5..18),
+            ("another", vec![shape(v, 0, cut.clone())], i, ALL),
+            ("no sample", vec![shape(v, 0, Some(18..20))], v, 0..0),
+            ("a wire", vec![shape(d, 0, cut.clone())], d, 6..18),
+            ("one factor", vec![shape(i, 0, cut.clone())], p, 0..0),
+            ("one moved", vec![shape(i, 3, None)], p, 0..0),
+            (
+                "both",
+                vec![shape(v, 3, cut.clone()), shape(i, 3, cut.clone())],
+                p,
+                left.clone(),
+            ),
+        ] {
+            assert_eq!(kept(&rec, &shape, c).unwrap(), want, "{what}");
+        }
+        // It lies where `rec` has the channel, whether that is moved yet or not.
+        let moved = rec.moved(&[(v, 100)]).unwrap();
+        let shape = [shape(v, 100, cut)];
+        assert_eq!(kept(&moved, &shape, v).unwrap(), 108..118);
+        let over = |rec, span| Figure::Least.over(rec, v, span, 100, &NEVER).unwrap();
+        assert_eq!(over(&rec, 6..18), Some(3.0));
+        assert_eq!(over(&rec, 8..18), Some(4.0));
+        assert_eq!(over(&moved, 108..118), Some(4.0));
     }
 
     fn pair(from: i64) -> Pair {
