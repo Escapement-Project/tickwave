@@ -27,8 +27,9 @@ pub enum Command {
     List,
     /// Stop repair, while a copy is written.
     StopRepair,
-    /// The merge shown to be made again, as the clocks of its recordings are held.
-    MergeAgain,
+    /// The merge shown to be made again, as the clocks of its recordings are held, or the capture, in the
+    /// units typed.
+    MakeAgain,
     /// Add, on the form for a channel worked out from a capture's.
     Derive(Adding),
     /// Clear the list, of the recordings opened last.

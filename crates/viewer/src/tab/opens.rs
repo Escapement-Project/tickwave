@@ -288,6 +288,16 @@ impl Tab {
     /// Converts the shown capture again with `adding`'s channels, worked out from its own, as the
     /// open under way; Cancel leaves what is shown.
     pub fn add_channel(&mut self, shared: &mut Shared, ctx: &Context, adding: convert::Adding) {
+        self.convert_again(shared, ctx, adding, false);
+    }
+
+    fn convert_again(
+        &mut self,
+        shared: &mut Shared,
+        ctx: &Context,
+        adding: convert::Adding,
+        goes_on: bool,
+    ) {
         let Some(again) = self.capture.as_ref().and_then(|c| c.again(adding)) else {
             return;
         };
@@ -296,6 +306,7 @@ impl Tab {
             name: again.first.name.clone(),
             converting: Some(Converting(Arc::clone(&progress))),
             again: Some(again.carrying.as_ref().map(|c| c.hand.clone())),
+            goes_on,
             ..Opens::default()
         };
         self.begin(shared, ctx, what, move |ctx, _, _| {
@@ -303,15 +314,16 @@ impl Tab {
         });
     }
 
-    /// Shows `opened`, the shown capture converted again to add a channel, or the shown merge made again,
-    /// as the shown one stands, unless Save has been done with that since. Where its notes or decoders
-    /// changed since the conversion began with `hand`, it is opened again with those first.
+    /// Shows `opened`, the shown capture converted again to add a channel, or that or the shown merge made
+    /// again to go `on` as it is, as the shown one stands, unless Save has been done with that since. Where
+    /// its notes or decoders changed since the conversion began with `hand`, it is opened again with those
+    /// first.
     pub fn place_again(
         &mut self,
         shared: &mut Shared,
         ctx: &Context,
         mut opened: Capture,
-        hand: Option<String>,
+        (hand, on): (Option<String>, bool),
     ) {
         let shown = self.capture.as_mut();
         let Some(shown) = shown.filter(|c| c.stage.shaping().is_some()) else {
@@ -325,6 +337,7 @@ impl Tab {
             let what = Opens {
                 name: first.name.clone(),
                 again: Some(now),
+                goes_on: on,
                 ..Opens::default()
             };
             let source = opened.source.clone();
@@ -338,7 +351,7 @@ impl Tab {
         if opened.stage.merging().is_some() {
             opened.go_on_from(ctx, shown);
         }
-        opened.take_over(ctx, shown);
+        opened.take_over(ctx, shown, on);
         self.seat(shared, opened);
     }
 
@@ -378,16 +391,22 @@ impl Tab {
         self.begin(shared, ctx, what, move |ctx, _, _| made::alone(ctx, last));
     }
 
-    /// Merges the recordings of the merge shown again, each stretched as its clock is held, to stand as
-    /// that does.
-    pub fn merge_again(&mut self, shared: &mut Shared, ctx: &Context) {
-        let Some(shown) = &self.capture else { return };
-        let Some(merging) = shown.stage.merging() else {
+    /// Makes what is shown again, to stand as it does: the merge, each of its recordings stretched as its
+    /// clock is held, or the capture, in the units typed.
+    pub fn make_again(&mut self, shared: &mut Shared, ctx: &Context) {
+        let Some(shaping) = self.capture.as_ref().and_then(|c| c.stage.shaping()) else {
+            return;
+        };
+        if let Some((adding, goes_on)) = shaping.in_units() {
+            return self.convert_again(shared, ctx, adding, goes_on);
+        }
+        let Some(merging) = shaping.merged() else {
             return;
         };
         let adding = merge::Adding::of(merging.inputs.clone());
         let what = Opens {
             again: Some(None),
+            goes_on: true,
             ..Opens::default()
         };
         self.merge_as(shared, ctx, what, adding);
@@ -455,7 +474,9 @@ impl Tab {
             };
         }
         let mut opened = match (result, what.again) {
-            (Ok(opened), Some(hand)) => return self.place_again(shared, ctx, opened, hand),
+            (Ok(opened), Some(hand)) => {
+                return self.place_again(shared, ctx, opened, (hand, what.goes_on));
+            }
             (Ok(opened), None) => opened,
             (Err(failure), Some(_)) => return self.not_remade(None, failure.words()),
             (Err(failure), None) => {

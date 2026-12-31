@@ -1272,14 +1272,14 @@ impl Capture {
     }
 
     /// Stands as `shown` does, the same capture this was converted again from to add a channel, or the
-    /// same merge made again: its list and shape too.
-    pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture) {
+    /// same capture or merge made again to go `on` as it is: its list and shape too.
+    pub fn take_over(&mut self, ctx: &egui::Context, shown: &mut Capture, on: bool) {
         shown.note_changed();
         let (Some(shaping), Some(was)) = (self.stage.shaping_mut(), shown.stage.shaping_mut())
         else {
             return;
         };
-        shaping.take_over(was);
+        shaping.take_over(was, on);
         let form = shown.works.form.as_ref();
         if let Some((name, levels)) = form.and_then(|f| Some((f.adds.as_ref()?, &f.levels)))
             && let Some(made) = levels.changed()
@@ -1288,9 +1288,8 @@ impl Capture {
         }
         let listed = shaping.order();
         self.stand_as(ctx, shown, &listed);
-        // The steps of a merge made again are of its channels still. A capture's are of the channels it
-        // had, so it begins anew.
-        if self.stage.merging().is_some() {
+        // Its steps are of the same channels. One with a channel added begins anew.
+        if on {
             self.take_expected(ctx);
             self.undoing = std::mem::take(&mut shown.undoing);
             self.undoing.refiled();

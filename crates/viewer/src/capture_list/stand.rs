@@ -9,12 +9,12 @@ use crate::setup_stand::{HeadStand, RowStand, SetupStand};
 impl Shaping {
     pub fn stand(&self) -> SetupStand {
         let row = |row: &Row| {
-            let (offset, keep) = self.lies(row);
+            let (unit, offset, keep) = self.its(row);
             RowStand {
                 channel: row.channel,
                 take: row.take,
                 name: row.name.clone(),
-                unit: row.unit.clone(),
+                unit: unit.to_owned(),
                 offset,
                 keep,
             }
@@ -34,12 +34,13 @@ impl Shaping {
         }
     }
 
-    /// How far the channel of `row` is moved, and what it keeps, on its own ticks: neither for one worked
-    /// out from others, which lies as they do.
-    fn lies(&self, row: &Row) -> (i64, Option<Range<i64>>) {
+    /// The unit of the channel of `row`, how far it's moved, and what it keeps, on its own ticks: none for
+    /// one worked out from others, which has these from them.
+    fn its<'a>(&self, row: &'a Row) -> (&'a str, i64, Option<Range<i64>>) {
         match row.derived {
-            Some(_) => (0, None),
+            Some(_) => ("", 0, None),
             None => (
+                &row.unit,
                 self.shape.offset(row.channel),
                 kept_own(&self.shape, row.channel),
             ),
@@ -50,8 +51,8 @@ impl Shaping {
     pub fn stands_as(&self, stand: &SetupStand) -> bool {
         let row = |(is, row): (&Row, &RowStand)| {
             is.channel == row.channel
-                && (is.take, &is.name, &is.unit) == (row.take, &row.name, &row.unit)
-                && self.lies(is) == (row.offset, row.keep.clone())
+                && (is.take, &is.name) == (row.take, &row.name)
+                && self.its(is) == (&row.unit, row.offset, row.keep.clone())
         };
         let head = |(g, head): (usize, &HeadStand)| {
             self.shape.align(g) == head.align
@@ -76,7 +77,9 @@ impl Shaping {
             };
             row.take = to.take;
             row.name.clone_from(&to.name);
-            row.unit.clone_from(&to.unit);
+            if row.derived.is_none() {
+                row.unit.clone_from(&to.unit);
+            }
             self.shape.set_offset(to.channel, to.offset);
             let read = self.shape.read(to.channel);
             let keep = (to.keep.as_ref()).map(|k| read.place(k.start)..read.place(k.end));

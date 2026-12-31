@@ -286,6 +286,13 @@ impl Capture {
         }
     }
 
+    /// The setup stands as it was last noted: nothing in it is typed by half.
+    pub(super) fn setup_noted(&self) -> bool {
+        let noted = self.undoing.stood.as_ref().and_then(|s| s.setup.as_ref());
+        let is = self.stage.shaping();
+        is.is_some_and(|is| noted.is_some_and(|noted| is.stands_as(noted)))
+    }
+
     fn note_setup(&mut self) {
         let was = (self.undoing.stood.as_ref()).and_then(|stood| stood.setup.as_ref());
         let is = self.stage.shaping();
