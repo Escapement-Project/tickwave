@@ -780,11 +780,9 @@ impl Pairs {
             None => pairs.count,
             Some(Alone::End(k)) => pairs.alone[k].count,
             Some(Alone::Unsure) => pairs.unsure.count,
-            Some(Alone::Past(side)) => {
-                let limit = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, timebase));
-                let past = limit.and_then(|limit| pairs.past(limit));
-                past.map_or(0, |past| side.count(past))
-            }
+            Some(Alone::Past(_)) => (self.past_limit(pairs, timebase))
+                .and_then(|(side, cut)| Some(side.count(pairs.past(cut)?)))
+                .unwrap_or(0),
         };
         (count, pairs.count)
     }
