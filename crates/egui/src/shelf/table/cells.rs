@@ -405,10 +405,10 @@ fn pulse_cells(p: Option<&PulseFigures>) -> Vec<Cell> {
     };
     let mut cells = vec![cell(p.level)];
     let Some(inverse) = &p.inverse_width else {
-        cells.push(wide(p.width.clone(), COLUMNS - 1));
+        cells.push(wide(p.width_said().into_owned(), COLUMNS - 1));
         return cells;
     };
-    cells.extend([cell(p.width.clone()), cell(inverse.clone())]);
+    cells.extend([cell(p.width_said().into_owned()), cell(inverse.clone())]);
     let some = |figure: &Option<String>| cell(figure.as_deref().unwrap_or(NONE));
     match &p.period {
         Some(period) => cells.extend([cell(period.clone()), some(&p.frequency), some(&p.duty)]),

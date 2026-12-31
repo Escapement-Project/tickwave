@@ -730,7 +730,15 @@ impl Table {
 
     fn text(&self, on: &On<'_>) -> Option<String> {
         let ends = self.ends(on)?;
-        let rows = self.lines.iter().map(|line| {
+        let of = (self.both(), self.falls);
+        // Their words are said again, in the table's language.
+        let each = self.lines.iter().map(|line| {
+            let read = line.read.as_ref().map(|got| &got.is);
+            let totals = line.totals.as_ref().map(|got| &got.is);
+            cells(on.info(line), (read, totals), of, on.scene.timebase)
+        });
+        let each: Vec<Vec<Cell>> = each.collect();
+        let rows = self.lines.iter().zip(&each).map(|(line, cells)| {
             let (read, totals) = (&line.read, &line.totals);
             let (read, totals) = (read.as_ref()?, totals.as_ref().map(|got| &got.is));
             let (of, clock) = counted(Some(&read.is), totals);
@@ -739,7 +747,7 @@ impl Table {
             Some(Row {
                 name: on.scene.whole(line.channel),
                 channel: on.info(line),
-                cells: &line.cells,
+                cells,
                 note: notes.collect::<Vec<_>>().join("; "),
                 of,
             })

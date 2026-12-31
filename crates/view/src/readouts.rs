@@ -19,6 +19,7 @@ use escapement_tickwave_format::header::SourceHeader;
 use escapement_tickwave_format::mapping::axis_ratio;
 use escapement_tickwave_format::model::{Exact, Ratio};
 use escapement_tickwave_format::units;
+use escapement_tickwave_words::{tr, tr_n};
 
 use crate::js;
 
@@ -1053,24 +1054,20 @@ pub fn format_clock_period(s: &PeriodStats, timebase: Ratio, m: Ratio) -> Option
 /// and pauses not set aside, past 2,097,152 distinct periods".
 pub fn clock_note(s: &PeriodStats) -> String {
     let count = |n: u64| format_count(n as i64);
+    let n = count(s.count);
     if s.source_median.is_none() {
-        return format!(
-            "mean of {} periods: no median, and pauses not set aside, past {} distinct periods",
-            count(s.count),
-            count(DISTINCT_AT_MOST as u64)
+        return tr_n!(
+            s.count,
+            "mean of {n} periods: no median, and pauses not set aside, past {most} distinct periods",
+            n,
+            most = count(DISTINCT_AT_MOST as u64)
         );
     }
-    if s.used == 1 {
-        return if s.count == 1 {
-            "one period".into()
-        } else {
-            format!("one of {} periods", count(s.count))
-        };
-    }
-    if s.used == s.count {
-        format!("mean of {} periods", count(s.count))
-    } else {
-        format!("mean of {} of {} periods", count(s.used), count(s.count))
+    match (s.used, s.count) {
+        (1, 1) => tr!("one period").into(),
+        (1, _) => tr_n!(s.count, "one of {n} periods", n),
+        (used, all) if used == all => tr_n!(all, "mean of {n} periods", n),
+        (used, all) => tr_n!(all, "mean of {used} of {n} periods", used = count(used), n),
     }
 }
 
@@ -1114,7 +1111,7 @@ pub fn format_marks_said(top: f64, bottom: f64, place: i32, unit: &str) -> Optio
     let (t, b) = format_marks(top, bottom, place, unit)?;
     Some(match top == bottom {
         true => t,
-        false => format!("{b} to {t}"),
+        false => tr!("{first} to {second}", first = b, second = t),
     })
 }
 
@@ -1168,13 +1165,13 @@ pub fn measure_reading(what: Measure, edges: &SourceEdges, timebase: Ratio) -> O
         };
         return Some(Reading {
             value: format_source_interval(last - first, timebase, m),
-            note: "first edge to last".into(),
+            note: tr!("first edge to last").into(),
         });
     }
     let Some(stats) = period_stats(edges) else {
         return Some(Reading {
             value: "\u{2013}".into(),
-            note: "no full period".into(),
+            note: tr!("no full period").into(),
         });
     };
     let value = match what {

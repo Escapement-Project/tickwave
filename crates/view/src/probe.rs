@@ -3,12 +3,14 @@
 //! share of time high; and an analog channel's value or range at a pixel. A port of
 //! web/src/probe.ts; `find_edge` and `complete_pulse` search a `Recording`.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 use std::sync::atomic::AtomicBool;
 
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_words::{tr, tr_n};
 
 use crate::cache::Reading;
 use crate::columns::{AnalogOverview, DigitalOverview, Edges, Samples};
@@ -172,9 +174,10 @@ pub fn complete(p: &Pulse) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PulseFigures {
     pub level: &'static str,
-    /// The pulse's width; "at least ..." where it runs from the start of what is known of the channel, or
-    /// to its end.
+    /// The pulse's width, or the known part of it where it is `at_least` that.
     pub width: String,
+    /// Whether it runs from the start of what is known of the channel, or to its end.
+    pub at_least: bool,
     /// The width's reciprocal as a rate, where both edges are known: one UART bit gives the baud
     /// rate.
     pub inverse_width: Option<String>,
@@ -184,6 +187,16 @@ pub struct PulseFigures {
     pub duty: Option<String>,
 }
 
+impl PulseFigures {
+    /// The width in words: "4.00 µs", or "at least 1.2 ms".
+    pub fn width_said(&self) -> Cow<'_, str> {
+        match self.at_least {
+            true => tr!("at least {time}", time = self.width).into(),
+            false => (&*self.width).into(),
+        }
+    }
+}
+
 /// A pulse's figures, an unread edge read as open, from its edges' source ticks. Widths are whole
 /// ones; a rate and a duty carry the digits they support. `m` is how many of the recording's ticks
 /// one of the source's lasts.
@@ -191,16 +204,8 @@ pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, m: Ratio) -> Puls
     let level = if p.level { "high" } else { "low" };
     let (s, e, n) = (p.start.source(), p.end.source(), p.next.source());
     let interval = |ticks| format_source_interval(ticks, timebase, m);
-    let width = match (s, e) {
-        (Some(s), Some(e)) => interval(e - s),
-        (s, e) => {
-            let (s, e) = (
-                s.unwrap_or(known.start.source),
-                e.unwrap_or(known.end.source),
-            );
-            format!("at least {}", interval(e - s))
-        }
-    };
+    let width = interval(e.unwrap_or(known.end.source) - s.unwrap_or(known.start.source));
+    let at_least = s.is_none() || e.is_none();
     let inverse_width = match (s, e) {
         (Some(s), Some(e)) => format_source_rate(1, e - s, timebase, 1, m),
         _ => None,
@@ -209,6 +214,7 @@ pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, m: Ratio) -> Puls
         return PulseFigures {
             level,
             width,
+            at_least,
             inverse_width,
             period: None,
             frequency: None,
@@ -220,6 +226,7 @@ pub fn pulse_figures(p: &Pulse, timebase: Ratio, known: Known, m: Ratio) -> Puls
     PulseFigures {
         level,
         width,
+        at_least,
         inverse_width,
         period: Some(interval(period)),
         frequency: format_source_rate(1, period, timebase, 1, m),
@@ -529,34 +536,32 @@ pub fn dense_figures(d: &Dense, timebase: Ratio, step: Ratio) -> Vec<String> {
     let n = |x: u64| format_count(i64::try_from(x).unwrap_or(i64::MAX));
     let count = match lo == hi {
         true => n(lo),
-        false => format!("{} to {}", n(lo), n(hi)),
+        false => tr!("{first} to {second}", first = n(lo), second = n(hi)),
     };
-    let plural = if hi == 1 { "" } else { "s" };
-    let mut lines = vec![format!(
-        "{count} edge{plural} in {}",
-        format_part_interval(d.ticks, timebase, step)
+    let mut lines = vec![tr_n!(
+        hi,
+        "{n} edge in {time}",
+        "{n} edges in {time}",
+        n = count,
+        time = format_part_interval(d.ticks, timebase, step)
     )];
     match (d.exact, d.share) {
         (Some((high, known)), _) if known > 0.0 => {
             let ticks = known * step.den() as f64 / step.num() as f64;
             let place = (100.0 / ticks).log10().floor().max(-1.0);
-            lines.push(format!(
-                "high {}",
-                format_share(100.0 * high / known, place)
-            ));
+            let value = format_share(100.0 * high / known, place);
+            lines.push(tr!("high {value}", value));
         }
         (_, Some((least, most))) => lines.push(if least == most {
-            format!("high {}", percent(least))
+            tr!("high {value}", value = percent(least))
         } else if least <= 0.0 {
-            format!("high under {}", percent(most))
+            tr!("high under {value}", value = percent(most))
         } else if most >= 1.0 {
-            format!("high over {}", percent(least))
+            tr!("high over {value}", value = percent(least))
         } else {
-            format!(
-                "high {} to {}",
-                js::to_fixed(100.0 * least, 1),
-                percent(most)
-            )
+            let least = js::to_fixed(100.0 * least, 1);
+            let value = tr!("{first} to {second}", first = least, second = percent(most));
+            tr!("high {value}", value)
         }),
         _ => {}
     }

@@ -199,7 +199,7 @@ fn cursor_readings_respect_sample_support_and_the_next_gap_in_pages() {
     let pulse = probe::pulse_at(&rec, D, gap - 50, &cancel)
         .unwrap()
         .unwrap();
-    assert_eq!(pulse.width, "at least 50\u{a0}µs");
+    assert_eq!(pulse.width_said(), "at least 50\u{a0}µs");
     assert!(pulse.period.is_none());
     assert_eq!(probe::pulse_at(&rec, D, gap, &cancel).unwrap(), None);
     assert!(

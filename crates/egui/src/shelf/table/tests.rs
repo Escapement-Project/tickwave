@@ -419,6 +419,7 @@ fn a_copy_at_one_cursor_has_its_time_and_the_pulse_there() {
         Read::Pulse(Some(Box::new(PulseFigures {
             level,
             width: width.into(),
+            at_least: rest.is_none(),
             inverse_width: nth(0),
             period: nth(1),
             frequency: nth(2),
@@ -435,7 +436,7 @@ fn a_copy_at_one_cursor_has_its_time_and_the_pulse_there() {
             "50.0\u{a0}%",
         ]),
     );
-    let cut = pulse("low", "at least 1.2\u{a0}ms", None);
+    let cut = pulse("low", "1.2\u{a0}ms", None);
     let one = (false, false);
     let value = Read::Values(vec![Some(0.0315)]);
     let of = |c: &ChannelInfo, read: &Read| cells(c, (Some(read), None), one, TB);

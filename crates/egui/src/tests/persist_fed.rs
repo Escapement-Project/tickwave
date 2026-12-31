@@ -168,7 +168,7 @@ fn a_decoded_anchor_folds_from_the_walk_and_the_tracks_keep_their_room() {
     let f = until(&mut h, "refused", |f| {
         f.anchors.first().is_some_and(|a| a.total.is_none())
     });
-    assert_eq!(f.anchors[0].key, NO_DECODE);
+    assert_eq!(f.anchors[0].key, NO_DECODE.english());
 }
 
 /// Whether the open decoder's row is drawn: its name, and the row's own after it.
@@ -288,7 +288,7 @@ fn a_zoom_after_a_move_undone_folds_each_transfer_once() {
     h.state_mut().persistence = Some("t");
     until(&mut h, "folded", |f| f.complete);
     h.state().viewer.shape(vec![(0, 5)]);
-    until(&mut h, "refused", |f| f.anchors[0].key == SHAPED);
+    until(&mut h, "refused", |f| f.anchors[0].key == SHAPED.english());
     h.state().viewer.shape(vec![]);
     let before = until(&mut h, "folded again", |f| f.complete);
     assert_eq!(h.state().decode.feeds_started(), 2);

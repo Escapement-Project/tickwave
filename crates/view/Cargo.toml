@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 escapement-tickwave-format = { version = "0.5.0", path = "../format", default-features = false, features = ["toml"] }
+escapement-tickwave-words = { version = "0.5.0", path = "../words" }
 foldhash = "0.2.0"
 lru = "0.19.0"
 num-bigint = "0.5.1"

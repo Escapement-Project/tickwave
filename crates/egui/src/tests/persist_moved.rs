@@ -28,7 +28,7 @@ fn a_shape_that_moves_a_channel_refuses_and_its_undoing_folds_again() {
     assert!(folded(&mut h).complete);
     h.state_mut().shape.as_mut().unwrap().set_offset(EN, 5);
     let f = until(&mut h, |f| f.anchors[0].total.is_none());
-    assert_eq!(f.anchors[0].key, SHAPED);
+    assert_eq!(f.anchors[0].key, SHAPED.english());
     assert!(textures(&h).is_empty());
     h.state_mut().shape.as_mut().unwrap().set_offset(EN, 0);
     let f = until(&mut h, |f| f.complete);
@@ -39,7 +39,7 @@ fn a_shape_that_moves_a_channel_refuses_and_its_undoing_folds_again() {
     };
     trim(&mut h, Some(1..20));
     let f = until(&mut h, |f| f.anchors[0].total.is_none());
-    assert_eq!(f.anchors[0].key, SHAPED);
+    assert_eq!(f.anchors[0].key, SHAPED.english());
     assert!(textures(&h).is_empty());
     trim(&mut h, None);
     let f = until(&mut h, |f| f.complete);

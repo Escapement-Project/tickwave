@@ -926,7 +926,7 @@ fn probe() {
             let fig = probe::pulse_figures(&pulse, ratio(&a["timebase"]), known(&a["known"]), m(a));
             let mut out = Map::new();
             out.insert("level".into(), json!(fig.level));
-            out.insert("width".into(), json!(fig.width));
+            out.insert("width".into(), json!(fig.width_said()));
             out.insert("inverse_width".into(), json!(fig.inverse_width));
             out.insert("period".into(), json!(fig.period));
             out.insert("frequency".into(), json!(fig.frequency));
