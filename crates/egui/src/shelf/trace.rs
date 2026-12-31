@@ -136,7 +136,8 @@ impl Traces {
             rect.y_range(),
         );
         painter.rect_filled(item, 0.0, p.wash);
-        if Look::takes(&mut self.look, ui, rect, (self.scale, p)) {
+        let scale = self.scale.map(|s| (s.lo, s.hi));
+        if Look::takes(&mut self.look, ui, rect, (scale, p)) {
             (self.read.values_mut()).for_each(|(read, _)| read.drawn = None);
         }
         self.sight.push(at.start);

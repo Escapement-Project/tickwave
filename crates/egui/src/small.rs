@@ -3,7 +3,6 @@
 use egui::{Pos2, Rect, Shape, Ui, Vec2};
 use escapement_tickwave_view::Answer;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::scale::Rounded;
 
 use crate::draw::{Pen, small_trace};
 use crate::palette::Palette;
@@ -20,7 +19,8 @@ pub(crate) struct Read {
 pub(crate) struct Look {
     size: Vec2,
     per_point: f32,
-    scale: Option<Rounded>,
+    /// An analog one's values, from its foot to its top: None for its own.
+    scale: Option<(f64, f64)>,
     palette: Palette,
 }
 
@@ -30,7 +30,7 @@ impl Look {
         look: &mut Option<Self>,
         ui: &Ui,
         rect: Rect,
-        (scale, p): (Option<Rounded>, &Palette),
+        (scale, p): (Option<(f64, f64)>, &Palette),
     ) -> bool {
         let per_point = ui.ctx().pixels_per_point();
         let same = |l: &Self| {
@@ -77,7 +77,7 @@ impl Read {
                 shapes.clone()
             }
             drawn => {
-                let of = (look.scale.map(|s| (s.lo, s.hi)), timebase);
+                let of = (look.scale, timebase);
                 let p = &look.palette;
                 let pen = Pen::plain(p.ink, p.line_weight);
                 let shapes = small_trace(ui, rect, (answer, 0), of, (&pen, p));

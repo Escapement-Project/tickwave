@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### The Rust crates
+
+- **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
+  be compared.
+
 ## v0.5.0
 
 ### Both viewers

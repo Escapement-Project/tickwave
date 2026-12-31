@@ -6,6 +6,7 @@ use std::ops::Range;
 use egui::{Id, Rect, Ui};
 use escapement_tickwave_view::Drawn;
 
+use crate::draw::fitted;
 use crate::palette::Palette;
 use crate::small::{Look, Read};
 use crate::viewer::{Pending, PictureAsk, PictureOf, PictureRead, ReadAs, Viewer};
@@ -43,13 +44,16 @@ struct Drawable {
 
 impl Pictures {
     /// Draws what `channel` of `viewer` did over `stretch` in `rect`, as the trace `id` of the form.
-    /// An analog one reaches from its least value there to its greatest, which are returned.
+    /// An analog one is on `scale`, from the value at the rect's foot to the one at its top, and cut
+    /// off past them; with none, on its own least and greatest value there, which are returned
+    /// either way.
     pub fn draw(
         &mut self,
         ui: &Ui,
         (id, rect): (Id, Rect),
         viewer: &Viewer,
         (channel, stretch): (usize, Range<i64>),
+        scale: Option<(f64, f64)>,
         p: &Palette,
     ) -> Option<(f64, f64)> {
         self.begin(ui.ctx().cumulative_pass_nr(), viewer);
@@ -72,8 +76,14 @@ impl Pictures {
         if held.missing() && self.pending.is_none() {
             ui.ctx().request_repaint();
         }
+        // No value has a place on a scale of no height, or without an end.
+        let scale = match scale {
+            Some((lo, hi)) if !(hi - lo).is_finite() => None,
+            Some(level) if level.0 == level.1 => Some(fitted(level, false)),
+            scale => scale,
+        };
         let drawn = held.read.as_mut()?;
-        if Look::takes(&mut drawn.look, ui, rect, (None, p)) {
+        if Look::takes(&mut drawn.look, ui, rect, (scale, p)) {
             drawn.read.drawn = None;
         }
         if let Some(look) = &drawn.look {

@@ -381,7 +381,7 @@ impl WorkedOut {
                 if let Some(channel) = (with.channel)(&self.from[i]) {
                     let id = Id::unique(("worked out from", i));
                     let of = (channel, 0..length);
-                    (self.traces).draw(ui, (id, trace), with.viewer, of, p);
+                    (self.traces).draw(ui, (id, trace), with.viewer, of, None, p);
                 }
             }
         });

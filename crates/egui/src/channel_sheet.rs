@@ -421,7 +421,7 @@ impl Open {
             let stretch = 0..facts.length;
             let of_all = (channel, stretch);
             let pictures = &mut self.pictures;
-            let reach = pictures.draw(ui, (trace.id, at), viewer, of_all, p);
+            let reach = pictures.draw(ui, (trace.id, at), viewer, of_all, None, p);
             let figures = match of.kind {
                 ChannelKind::Digital => {
                     let edges = viewer.recording(|r| r.edge_total(channel));

@@ -457,7 +457,9 @@ its recordings without opening them.
 `Pictures` draws small traces of an open recording, such as one beside each field of a form: what one
 channel did over a stretch, in a rect of yours, and for an analog channel its least and greatest value
 there. Keep one while the form is open. The viewer's thread reads them, so the first frame has none,
-and a trace whose stretch changes stays until the new one is read.
+and a trace whose stretch changes stays until the new one is read. To compare two traces, give both the
+same scale, from the value at the foot to the one at the top. A trace is cut off past its scale, and
+without one it's drawn from its own least value to its greatest.
 
 ## A recording being written
 
