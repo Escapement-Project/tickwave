@@ -618,7 +618,7 @@ function openPage(): void {
     result = null;
     onStage = { name: r.name, file: r, sidecar, from: null };
     void open(registerFile(r, sidecar), null, r.name, false, (view) => {
-      if (at) corner.stand(at);
+      if (at) corner.view?.stand(at);
       return shown?.() ?? view;
     }, null, null, sidecar[0] ?? null, { again });
   }
@@ -710,7 +710,7 @@ function openPage(): void {
     cut: (key) => shapedRows?.cut(key),
     own: (row) => taking.ownOf(row),
     about: (row) => taking.about(row),
-    change: (row) => corner.digital(row.key),
+    change: (row) => corner.view?.digital(row.key),
     remove(row) {
       const user = taking.rows.find((r) => r.derive && r !== row && operands(r.derive).includes(row.key));
       if (user) {
@@ -973,7 +973,7 @@ function openPage(): void {
   async function convertedAgain(made: Conversion, { same = false, next }: { same?: boolean; next?: HTMLElement } = {}): Promise<void> {
     await editor?.settled();
     const { window, cursors, persistence } = shapedView!;
-    const hidden = corner.hiddenDecoders;
+    const hidden = corner.view?.hiddenDecoders() ?? [];
     // A step may have put in it what it doesn't hold any more.
     const notes = editor?.holds || same ? (editor?.text ?? null) : null;
     const was = captureInfo?.contentId;
@@ -988,7 +988,7 @@ function openPage(): void {
     shapeCapture((view) => {
       view.setWindow(window.start, window.end);
       view.cursors = cursors;
-      corner.hideDecoders(hidden);
+      corner.view?.hideDecoders(hidden);
       view.persistence = persistence;
     }, next);
   }
@@ -1105,10 +1105,10 @@ function openPage(): void {
     const [of, stage, saved] = [linked, onStage, [result, resultHand] as const];
     const again = editor?.kept ?? undefined;
     return () => {
-      const at = corner.stands;
+      const at = corner.view?.stands();
       if (of) {
         onStage = null;
-        void open(of.src, of.annotations ?? null, local ? fileNameOf(new URL(of.src, location.href)) : of.src, true, undefined, null, null, null, { again }).then(() => at && corner.stand(at));
+        void open(of.src, of.annotations ?? null, local ? fileNameOf(new URL(of.src, location.href)) : of.src, true, undefined, null, null, null, { again }).then(() => at && corner.view?.stand(at));
         return;
       }
       openOne(stage!.file, stage!.sidecar, undefined, at, again);
@@ -1144,7 +1144,7 @@ function openPage(): void {
     const m = await made({ op: "work-out", file, ask: { name: from.name, add, remove, alone: false } }, "Reading the recording");
     if (m?.op !== "worked-out") return m?.op === "failed" ? m.message : STOPPED;
     if (token !== opened) return STOPPED;
-    const [back, at] = [reworked ?? comesBack(), corner.stands];
+    const [back, at] = [reworked ?? comesBack(), corner.view?.stands() ?? null];
     // The row of a new one goes in the place of the one it's instead of, or under that of the first it's
     // worked out from, though the file lists the rows it opens with.
     const order = [...(at?.shown ?? [])];
@@ -1258,7 +1258,7 @@ function openPage(): void {
     const lie = { align: view.aligns[first] ?? 0, stretch: view.clocks[first]?.stretch ?? ALIKE };
     const from = axisOf(await recordingInfo(view.getAttribute("src")!));
     const window: Standing["window"] = start <= 0 && end >= from.length ? null : [Math.round(start), Math.round(end)];
-    return { window, from: { ...from, origin: placeOf(lie, from.origin) }, hidden: corner.hiddenDecoders };
+    return { window, from: { ...from, origin: placeOf(lie, from.origin) }, hidden: corner.view?.hiddenDecoders() ?? [] };
   }
 
   /** What the saved recording carries of what the capture's sidecar holds, as Save starts. Null where
@@ -1302,7 +1302,7 @@ function openPage(): void {
     if (token !== opened) return undefined;
     if (onStage.from) captureNotes = e.holds ? new File([e.text!], `${stem}.annotations.toml`) : null;
     const { text, unsaved, altered } = e;
-    const [gone, hidden] = [[...e.agents.gone], corner.hiddenDecoders];
+    const [gone, hidden] = [[...e.agents.gone], corner.view?.hiddenDecoders() ?? []];
     if (text === null || (!e.holds && gone.length === 0 && !altered)) return bare;
     const hand = hidden.length === 0 && !text.includes("hidden_decoders") ? text : await edited(text, { op: "view", hidden_decoders: hidden });
     const files = [new File([hand], e.name), ...(await insideWith(text, gone))];
@@ -1452,7 +1452,7 @@ function openPage(): void {
       if (taken.decoders.length === 0) return;
       // Undo hides again what the reader had hidden.
       steps.changes("rows");
-      corner.hideDecoders(taken.hidden);
+      corner.view?.hideDecoders(taken.hidden);
       await editor?.decode(taken.decoders);
     });
     void workOutAgain();
@@ -1761,12 +1761,12 @@ function openPage(): void {
         if (name === null) row.take.checked = false;
         else row.name.value = name;
       }
-      shapeCapture(() => held && corner.hideDecoders(held.hidden));
+      shapeCapture(() => held && corner.view?.hideDecoders(held.hidden));
     } else {
       taking.put([]);
       onStage = { name: last.name, file: last.file, sidecar: last.sidecar, from: null };
       const again = held?.unsaved || held?.altered ? { text: held.text, gone: held.gone } : undefined;
-      void open(last.src, null, last.name, false, (view) => (held && corner.hideDecoders(held.hidden), view), null, null, last.sidecar.find((f) => /\.toml$/i.test(f.name)) ?? null, { again });
+      void open(last.src, null, last.name, false, (view) => (held && corner.view?.hideDecoders(held.hidden), view), null, null, last.sidecar.find((f) => /\.toml$/i.test(f.name)) ?? null, { again });
       reworked = held?.reworked ?? null;
     }
   }
@@ -1866,32 +1866,21 @@ function openPage(): void {
     ],
     named: showUnsaved,
     arranges: () => steps.changes("rows"),
-    undo: {
-      get back() {
-        return steps.back;
-      },
-      get forth() {
-        return steps.forth;
-      },
-      turn(forth) {
-        // What takes the recording's place wouldn't have it, nor a capture not drawn yet.
-        if (!stage.hidden && !start.shown && !replacing && stills === 0 && (!making() || setupNow())) void steps.turn(forth);
-      },
+    undo: () => steps,
+    turn(forth) {
+      // What takes the recording's place wouldn't have it, nor a capture not drawn yet.
+      if (!stage.hidden && !start.shown && !replacing && stills === 0 && (!making() || setupNow())) void steps.turn(forth);
     },
     details: () => [...(tookSaid ? [["Written", tookSaid] as const] : []), ...(storedSaid ? [["Stored", storedSaid] as const] : [])],
   });
   const steps = new Undo({
     editor: () => editor,
-    rows: () => corner.arranged,
+    view: () => corner.view,
     setup: setupNow,
-    arrange: (to) => corner.arrange(to),
     setUp,
-    landed: () => corner.landed(),
     movedBy: moveOf,
     channel: (name) => (making() ? taking.called(name) : new Names(corner.info).of(name)).shown,
-    decoder: ({ label, decoder, version }) => label ?? corner.decoderName(decoder, version),
-    see: (what) => corner.see(what),
-    took: (what) => corner.took(what),
+    decoder: ({ label, decoder, version }) => label ?? corner.view?.decoderName(decoder, version) ?? decoder,
     refused: say,
     changed: () => corner.undoes(),
   });
@@ -1905,14 +1894,14 @@ function openPage(): void {
   const workedOut = new WorkedOut(byId("derive"), {
     choices: (make) => (making() ? captureChoices(taking, make) : corner.info ? recordingChoices(corner.info, make) : []),
     names,
-    pictures: () => corner.pictures,
+    pictures: () => corner.view?.pictures ?? null,
     async trial(d) {
       if (making()) return capture && { op: "convert", kind, files, settings: alone(d, taking, capture.settings) };
       const file = await shownFile();
       return file && { op: "work-out", file, ask: { name: "trial.tickwave", add: [d], remove: [], alone: true } };
     },
     add: (d) => still(making() ? addDerived(d) : rework({ add: [d] })),
-    digital: (from) => corner.digital(from),
+    digital: (from) => corner.view?.digital(from),
   });
   /** Whether there is a channel to work another out from: a merge being made has none to add one to. */
   const worksOut = () => (making() ? inputs.length < 2 && channels.some((c) => c.analog) : corner.info !== null && recordingChoices(corner.info, "digital").length > 0);
@@ -1950,7 +1939,7 @@ function openPage(): void {
   async function sidecarFiles(): Promise<Record<string, string> | null> {
     const files: Record<string, string> = {};
     const text = editor ? await editor.read() : null;
-    const beside = linked && editor && text !== null ? await corner.included(editor.name, text) : (onStage?.sidecar ?? []);
+    const beside = linked && editor && text !== null ? (await corner.view?.included(editor.name, text)) ?? [] : (onStage?.sidecar ?? []);
     const hand = beside.find((f) => /\.toml$/i.test(f.name));
     if (text !== null && editor) files[editor.name] = text;
     else if (hand) files[hand.name] = await hand.text();
@@ -1963,7 +1952,7 @@ function openPage(): void {
    * notes that stay out, `out`. */
   async function insideWith(hand: string, out: readonly string[] = without()): Promise<File[]> {
     const gone = new Set(out);
-    const files = await corner.included(editor!.name, hand);
+    const files = (await corner.view?.included(editor!.name, hand)) ?? [];
     return Promise.all(files.map(async (f) => new File([leaving(await f.text(), gone)], f.name)));
   }
 
