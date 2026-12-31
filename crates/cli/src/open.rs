@@ -185,7 +185,7 @@ pub fn run(args: OpenArgs) -> Result<()> {
         bail!("--cursor marks one time or two, A and B");
     }
     // Said here rather than in what opens, which loads them itself.
-    modules.registry()?;
+    modules.check()?;
     let at = At {
         annotation: at,
         window,
@@ -357,8 +357,12 @@ impl Served {
                 page += &format!("&save={}", at(&sidecar.hand.name));
             }
         }
-        for module in &files.modules {
-            page += &format!("&module={}", at(&module.name));
+        // Each in a folder of its own: two builds of one have one name.
+        let mut modules = Vec::new();
+        for (n, module) in files.modules.into_iter().enumerate() {
+            let address = format!("{token}/{n}/{}", utf8_percent_encode(&module.name, SEGMENT));
+            page += &format!("&module={}", utf8_percent_encode(&address, QUERY));
+            modules.push((format!("{n}/{}", module.name), module.path));
         }
         page += "&local";
         let pages = Arc::new(Pages::new(&files.recording.path, &files.recording.name));
@@ -378,13 +382,12 @@ impl Served {
             }
             None => (None, None, Vec::new()),
         };
-        let mut by_name = HashMap::new();
-        let recording = [files.recording].into_iter();
-        for named in recording.chain(named).chain(files.modules) {
+        let mut by_name: HashMap<_, _> = modules.into_iter().collect();
+        for named in [files.recording].into_iter().chain(named) {
             if by_name.contains_key(&named.name) {
                 bail!(
-                    "two files named {} to serve: the recording, its sidecar, the files that \
-                     includes and the modules need names of their own",
+                    "two files named {} to serve: the recording, its sidecar and the files that \
+                     includes need names of their own",
                     named.name
                 );
             }
@@ -1201,7 +1204,7 @@ mod tests {
                 format!(
                     "/open.html?src={TOKEN}/rec%25201.tickwave\
                      &annotations={TOKEN}/rec%25201.annotations.toml\
-                     &module={TOKEN}/one%2520wire.wasm&local"
+                     &module={TOKEN}/0/one%2520wire.wasm&local"
                 )
             );
         });
@@ -1272,7 +1275,10 @@ mod tests {
                 get(&router, &at("rec%201.swd.jsonl"), &[]).await.2,
                 b"generated"
             );
-            assert_eq!(get(&router, &at("one%20wire.wasm"), &[]).await.2, b"module");
+            assert_eq!(
+                get(&router, &at("0/one%20wire.wasm"), &[]).await.2,
+                b"module"
+            );
             assert_eq!(
                 get(&router, &at("secret.txt"), &[]).await.0,
                 StatusCode::NOT_FOUND
@@ -1424,12 +1430,32 @@ mod tests {
             modules: vec![],
         };
         assert!(Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).is_err());
-        let files = Files {
-            recording: named("rec.tickwave"),
-            sidecar: None,
-            modules: vec![named("rec.tickwave")],
+    }
+
+    /// Two builds of a module have one file name, and each its own address.
+    #[test]
+    fn modules_of_one_name_are_each_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = |of: &str| {
+            fs::create_dir(dir.path().join(of)).unwrap();
+            write(&dir.path().join(of), "one wire.wasm", of.as_bytes())
         };
-        assert!(Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).is_err());
+        let files = Files {
+            recording: write(dir.path(), "rec.tickwave", b"rec"),
+            sidecar: None,
+            modules: vec![build("debug"), build("release")],
+        };
+        let served = Served::new(Box::new(Fake), TOKEN, LAUNCH.into(), files, PORT).unwrap();
+        let module = |n| format!("&module={TOKEN}/{n}/one%2520wire.wasm");
+        let ends = module(0) + &module(1) + "&local";
+        assert!(served.page.ends_with(&ends), "{}", served.page);
+        let router = router(served);
+        run(async {
+            for (n, of) in ["debug", "release"].into_iter().enumerate() {
+                let at = format!("/{TOKEN}/{n}/one%20wire.wasm");
+                assert_eq!(get(&router, &at, &[]).await.2, of.as_bytes());
+            }
+        });
     }
 
     /// The sidecar's text, and its ETag from a GET.
