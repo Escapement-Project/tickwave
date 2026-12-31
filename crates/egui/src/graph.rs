@@ -733,8 +733,8 @@ impl<'a> Graph<'a> {
     /// A frame whose moves differ from those the graph last gave its viewer gives them, and the
     /// viewer reads its recording moved (`Recording::moved`) from its next query on; while a drag
     /// holds a grip or a bar, once it lets go. Until that answer lands, each row draws the answer
-    /// held moved by its channel's move since, a note or a paint on that one channel with it, and
-    /// the probe reads none of those rows, nor anything while a grip or a bar drags.
+    /// held moved by its channel's move since, a note or a paint with its channels where they all
+    /// move alike, and the probe reads none of those rows, nor anything while a grip or a bar drags.
     pub fn shaping(mut self, shape: &'a mut ShapeState) -> Self {
         self.shape = Some(shape);
         self
@@ -3381,9 +3381,7 @@ impl Widget for Graph<'_> {
         let moved_notes = (held.as_ref())
             .filter(|_| layout.notes.is_some() && !shifts.is_empty())
             .map_or_else(Vec::new, |h| {
-                notes::moved(&h.answer.markers.window, |a| {
-                    (shifts.of_named(&a.channels, &facts).on(a.start)).saturating_sub(a.start)
-                })
+                notes::moved(&h.answer.markers.window, |a| shifts.of_note(a, &facts))
             });
         let lane = (&names[..], lane_width, &moved_notes[..]);
         let notes = self.lay_notes(ui, (&layout, &view), held.as_ref(), lane);

@@ -50,6 +50,29 @@ pub struct Marker {
     pub annotation: Annotation,
 }
 
+/// What moves an annotation on `channels` that measures `measure`, as a merge has it go
+/// (ANNOTATIONS.md, "Merging"): the move of the channel it measures, else its channels' where they
+/// all move alike. `of` gives a channel's move, None for one that doesn't count, and `every` what
+/// all of them move by, for an annotation that names none.
+pub fn moved_with<M: Copy + PartialEq>(
+    channels: &[String],
+    measure: Option<&str>,
+    of: impl Fn(&str) -> Option<M>,
+    every: Option<M>,
+) -> Option<M> {
+    let measured = measure.and_then(&of);
+    measured.or_else(|| match channels {
+        [] => every,
+        on => alike(on.iter().filter_map(|c| of(c))),
+    })
+}
+
+/// The one move that all of `moves` are; None where they differ, or there are none.
+pub fn alike<M: Copy + PartialEq>(mut moves: impl Iterator<Item = M>) -> Option<M> {
+    let first = moves.next()?;
+    moves.all(|m| m == first).then_some(first)
+}
+
 /// An annotation that paints its channels over its span in a role's look (ANNOTATIONS.md,
 /// "Roles"). Where several paint a channel at a tick, the latest in sidecar order draws it.
 #[derive(Clone, Debug, PartialEq)]

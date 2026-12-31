@@ -28,7 +28,9 @@ use escapement_tickwave_view::roles::{self, Dash, LookColour};
 use escapement_tickwave_view::runs::{self, Runs};
 use escapement_tickwave_view::scale::{self, ScaleLimits, ValueRange};
 use escapement_tickwave_view::spans::{ChannelPlace, SourcePlace, Tick};
-use escapement_tickwave_view::{Bytes, Cache, Recording, axis, shade, shape, time};
+use escapement_tickwave_view::{
+    Bytes, Cache, Recording, alike, axis, moved_with, shade, shape, time,
+};
 use serde_json::{Map, Value, json};
 
 mod common;
@@ -436,6 +438,13 @@ fn shape() {
             a.get("step").map_or(Ratio::ONE, ratio)
         )),
         "on_source_ticks" => json!(shape::on_source_ticks(int(&a["ticks"]), ratio(&a["step"]))),
+        "moved_with" => {
+            let on: Vec<String> = serde_json::from_value(a["channels"].clone()).unwrap();
+            let moves = a["moves"].as_object().unwrap();
+            let every = alike(moves.values().map(int));
+            let of = |c: &str| moves.get(c).map(int);
+            json!(moved_with(&on, a["measure"].as_str(), of, every).unwrap_or(0))
+        }
         other => panic!("shape has no {other}"),
     });
 }

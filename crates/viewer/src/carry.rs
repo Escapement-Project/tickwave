@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use escapement_tickwave_egui::Expected;
+use escapement_tickwave_egui::view::{alike, moved_with};
 use escapement_tickwave_format::annotations::{self, Analysis, Included, Input, View};
 use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::{Header, SourceHeader};
@@ -384,14 +385,15 @@ pub fn time_value(tick: i64, timebase: Ratio) -> Time {
     exact_time(tick, timebase).map_or(Time::Ticks(tick), Time::Text)
 }
 
-/// `notes` and `tables` as the saved recording's sidecar holds them. A note on one channel moves
-/// with it, and one on no channel or several keeps its time. Its channels take their new names, a
+/// `notes` and `tables` as the saved recording's sidecar holds them. A note moves with its channels
+/// where those kept all move alike, and else keeps its time. Its channels take their new names, a
 /// measure on a channel left out goes, and a span reaching past either end of the recording ends
 /// there. A decoder stays while every channel it reads is kept and every decoder it reads stays.
 pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
     let (from, to) = (saved.from, saved.to);
     let ticks = |d: i64| rescale(d, from.timebase, to.timebase);
     let tick = |t: i64| from.tick(t, to);
+    let every = alike(saved.channels.iter().map(|(_, k)| k.moved));
     let mut out = Carried::default();
     for n in notes {
         if let Some(named) = &n.fields.target {
@@ -408,11 +410,10 @@ pub fn carry(notes: &[Note], tables: &[Analysis], saved: &Saved) -> Carried {
             out.unkept += 1;
             continue;
         }
-        let own = match (on, &kept) {
-            (Some(on), Some(kept)) if on.len() == 1 => Some(kept[0]),
-            _ => None,
-        };
-        let at = |t: i64| tick(t).saturating_add(own.map_or(0, |k| ticks(k.moved)));
+        let measured = n.fields.measure.as_ref().map(|m| m.channel.as_str());
+        let of = |c: &str| saved.kept(c).map(|k| k.moved);
+        let moved = moved_with(on.map_or(&[], |on| &on[..]), measured, of, every).unwrap_or(0);
+        let at = |t: i64| tick(t).saturating_add(ticks(moved));
         let mut start = at(n.start);
         let mut end = n.end.map(at);
         let past = match end {

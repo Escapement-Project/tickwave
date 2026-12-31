@@ -939,7 +939,8 @@ the unit shown. Where both times have no room, the one of the end in use shows. 
 A frame whose moves differ from those the graph last gave its viewer gives them, and the viewer
 reads its recording moved (`Recording::moved`) from its next query on; while a drag holds a grip or
 a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its
-channel's move since, with a note or a paint on that one channel, so a drag never waits for a query.
+channel's move since, and each note and paint goes with its channels where they all move alike, so a
+drag never waits for a query.
 The probe reads none of those rows meanwhile, nor anything while a grip or a bar drags.
 
 A decode opens the recording through its own opener, apart from the graph's viewer. To decode the

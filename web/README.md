@@ -2113,7 +2113,7 @@ ticks, as Save writes it. In a merge, a slower recording's tick spans several of
 capture's channels, whose source ticks with the axis, take any tick. A group's alignment takes any
 tick.
 
-An annotation on one channel is drawn moved with it. Decoders read the channels moved, as the plot
+An annotation is drawn moved with its channels, where they all move alike. Decoders read the channels moved, as the plot
 draws them. Once the moves settle, as a grip is let go or its arrow key released, or as `shape`,
 `aligns`, `clocks` or `shaping` is set, the decode binds again in place where they changed, never during a
 drag: the shelf, the dialog and the decoders as set stay. An item's citation follows its channels'

@@ -26,7 +26,7 @@ use once_cell::sync::OnceCell;
 use crate::bytes::{Bytes, read};
 use crate::cache::{Cache, Entry, Key, Reading, list_size};
 use crate::cursor::Cut;
-use crate::markers::{Marker, MarkerCursor, by_cursor};
+use crate::markers::{Marker, MarkerCursor, alike, by_cursor, moved_with};
 use crate::read::NotHere;
 use crate::runs::{Runs, data_end, lost_after_time, lost_before_time};
 use crate::shape::ChannelShape;
@@ -1130,8 +1130,7 @@ struct Shaped {
     along: Vec<i64>,
     /// Each moved digital channel's gaps, moved, made the first time `known` asks.
     gaps: Vec<OnceLock<Vec<Gap>>>,
-    /// Every marker, each on one moved channel moved with it, read the first time it is asked
-    /// for.
+    /// Every marker, each moved with its channels, read the first time it is asked for.
     markers: ReadOnce<Markers>,
     /// Each trimmed channel's cut, in channel order. A derived channel has none of its own.
     cuts: Vec<(usize, Cut)>,
@@ -2507,7 +2506,7 @@ impl Recording {
     }
 
     /// Every marker, a finished file's read from its bundle and parts the first time; moved,
-    /// each on one moved channel moved with it.
+    /// each with its channels (`moved_with`).
     pub(crate) fn read_markers(&self) -> Result<&Markers, Error> {
         let unmoved = || read_once(&self.markers, || self.bundled_markers());
         let Some(shaped) = &self.shaped else {
@@ -2518,9 +2517,11 @@ impl Recording {
             let index: HashMap<&str, usize> = (self.channels.iter().enumerate())
                 .map(|(c, info)| (info.name.as_str(), c))
                 .collect();
-            let by = |a: &Annotation| match &a.channels[..] {
-                [one] => index.get(one.as_str()).map_or(0, |&c| self.shift(c)),
-                _ => 0,
+            let every = alike((0..self.channels.len()).map(|c| self.shift(c)));
+            let by = |a: &Annotation| {
+                let measured = a.measure.as_ref().map(|m| m.channel.as_str());
+                let of = |c: &str| index.get(c).map(|&c| self.shift(c));
+                moved_with(&a.channels, measured, of, every).unwrap_or(0)
             };
             let mut list = m.list.clone();
             for x in &mut list {
@@ -2744,8 +2745,9 @@ impl Recording {
     /// `runs`, `mapping`, the statistics, the probe's and the cursors' reads — and a read of a span
     /// asks the channel's data over the span moved back. Nothing is resampled. A channel moved
     /// before tick 0 reaches below it; `length` and `extent` reach the latest moved end. An
-    /// annotation on one moved channel moves with it; one on none or several stays. A move
-    /// replaces the one the recording had, so `moved(&[])` reads it unmoved again.
+    /// annotation moves with its channels where they all move alike, one on none with every
+    /// channel (`moved_with`). A move replaces the one the recording had, so `moved(&[])` reads it
+    /// unmoved again.
     /// `Error::NoChannel` for a channel past the last.
     ///
     /// A move of a whole number of a channel's source's ticks is on the source's timeline, as the

@@ -338,10 +338,10 @@ the rows says how many. Tick any that you'd like to keep after all.
 ### Notes and decoders on a capture
 
 You can add decoders and [notes](viewer.md#editing-annotations) before you save, and they go into
-the file. If you move a channel, the decoders read it where you put it, and a note that's only on
-that channel moves too. Some can't come along: a note on a channel you left out, one outside the
-recording, and a name you gave to a decoded item. The page says how many it left out. Give decoded
-items their names once you've saved.
+the file. If you move a channel, the decoders read it where you put it, and a note on that channel
+moves too. A note on several channels moves once they've all moved by the same time. Some can't come
+along: a note on a channel you left out, one outside the recording, and a name you gave to a decoded
+item. The page says how many it left out. Give decoded items their names once you've saved.
 
 ### Adding another capture
 

@@ -17,6 +17,7 @@ import { expectedAs } from "../web/src/expected.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { formatInterval } from "../web/src/readouts.ts";
 import type { Role } from "../web/src/roles.ts";
+import { movedWith } from "../web/src/shape-rules.ts";
 import { readingStep } from "../web/src/source.ts";
 import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
@@ -38,9 +39,9 @@ export interface Sidecar {
   file: File | null;
   /** Where `tickwave open` takes the file back, or null: the page downloads it. */
   save: string | null;
-  /** While the view shapes: the ticks a note on `channels` is drawn moved by, its channel's move
-   * where it is on one. A note is written where it is drawn; the file holds it unmoved. */
-  moved?: (channels: readonly string[]) => number;
+  /** While the view shapes: each channel's move. A note is written where it is drawn, moved with its
+   * channels; the file holds it unmoved. */
+  moves?: () => ReadonlyMap<string, number>;
   /** The notes go into the recording Save writes, not into a file of their own. */
   held?: boolean;
   /** Save writes the recording with every file of the sidecar in it, not the hand-written one alone:
@@ -289,8 +290,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const warnOnLeave = (e: BeforeUnloadEvent) => {
     if (unsaved()) e.preventDefault();
   };
-  /** The ticks a note on `channels` is drawn moved by. */
-  const moved = (channels: readonly string[] | null | undefined) => sidecar.moved?.(channels ?? []) ?? 0;
+  /** The ticks a note is drawn moved by. */
+  const moved = (n: Pick<WrittenNote, "channels" | "measure"> | Annotation, moves = sidecar.moves?.() ?? new Map<string, number>()) => movedWith(n.channels ?? [], n.measure?.channel, moves);
   on(window, "beforeunload" as keyof HTMLElementEventMap, warnOnLeave as (e: Event) => void);
 
   /** Why the file couldn't be read, once that was tried. */
@@ -435,11 +436,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   /** Each annotation, in sidecar order: the hand-written file's, then each generator's. */
   function renderList(): void {
     const handIds = hand.map((h) => h.id);
+    const moves = sidecar.moves?.();
     const items = resolved.filter((a) => !gone.includes(a.id)).map((a) => {
       const li = document.createElement("li");
       const index = a.source === null ? handIds.indexOf(a.id) : -1;
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
-      const d = moved(a.channels);
+      const d = moved(a, moves);
       const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
       const when = a.end === null ? at(a.start) : `${at(a.start)} to ${at(a.end)}`;
       pick.append(
@@ -538,7 +540,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   function fields(n: WrittenNote): Fields {
     const out: Fields = { id: n.id };
     if (n.ref === null) {
-      const d = moved(n.channels);
+      const d = moved(n);
       out.start = timeText(n.start - d, tb);
       if (n.end !== null) out.end = timeText(n.end - d, tb);
       if (n.channels.length > 0) out.channels = [...n.channels];

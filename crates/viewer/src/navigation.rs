@@ -13,6 +13,8 @@ use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, parse_time, to_
 use escapement_tickwave_egui::{Aliased, Decode, Look, Viewer};
 use escapement_tickwave_import::sidecar::is_agents;
 
+use crate::moves::moved_by;
+
 #[derive(Clone, Debug, Default)]
 pub struct OpenAt {
     pub id: Option<String>,
@@ -84,7 +86,7 @@ struct Entry {
     place: u64,
     target: EntryTarget,
     channels: Vec<String>,
-    /// The ticks it is drawn moved by, with its one channel.
+    /// The ticks it is drawn moved by, with its channels.
     moved: i64,
     /// The program that wrote it, where one did, and what it names or is named by, as its card
     /// says it.
@@ -160,17 +162,14 @@ impl Entry {
                 Some((a.measure.as_ref()?, a.start..a.end?))
             }
             Some(_) => None,
-            None => (self.measure.as_ref()).map(|(m, span)| (m, span.clone())),
+            None => (self.measure.as_ref()).map(|(m, span)| (m, self.to_drawn(span))),
         }
     }
 
     /// Where it is drawn: a point where it has no end. None for an alias whose item isn't there.
     fn drawn(&self) -> Option<Range<i64>> {
         match &self.target {
-            EntryTarget::Marker(span) => {
-                let to = |t: i64| t.saturating_add(self.moved);
-                Some(to(span.start)..to(span.end))
-            }
+            EntryTarget::Marker(span) => Some(self.to_drawn(span)),
             EntryTarget::Alias { .. } => (self.decoded())
                 .filter(|alias| alias.look == Look::Current)
                 .map(|alias| {
@@ -178,6 +177,11 @@ impl Entry {
                     start..alias.annotation.end.unwrap_or(start)
                 }),
         }
+    }
+
+    /// `span` of the recording as its file has it, moved as this is drawn.
+    fn to_drawn(&self, span: &Range<i64>) -> Range<i64> {
+        span.start.saturating_add(self.moved)..span.end.saturating_add(self.moved)
     }
 
     fn start(&self) -> Option<i64> {
@@ -307,6 +311,8 @@ impl Catalog {
         let first = self.entries.iter().map(|e| e.place + 1).max();
         let first = first.unwrap_or(0);
         viewer.recording(|r| {
+            // Each where its file has it: `take_moves` moves them, as the shape changes.
+            let r = r.moved(&[]).map_err(|why| why.to_string())?;
             r.load_markers().map_err(|why| why.to_string())?;
             let mut named: HashMap<String, String> = HashMap::new();
             let mut after = None;
@@ -400,14 +406,11 @@ impl Catalog {
         }
     }
 
-    /// A note on one channel is drawn moved with it.
+    /// A note is drawn moved with its channels.
     fn take_moves(&mut self, moves: &[(String, i64)]) {
         for entry in &mut self.entries {
-            let moved = match entry.channels.as_slice() {
-                [one] => (moves.iter()).find_map(|(channel, by)| (channel == one).then_some(*by)),
-                _ => None,
-            };
-            entry.moved = moved.unwrap_or(0);
+            let measured = entry.measure.as_ref().map(|(m, _)| m.channel.as_str());
+            entry.moved = moved_by(moves, (&entry.channels, measured));
         }
         self.sorted = false;
     }
@@ -641,8 +644,8 @@ impl Navigation {
         self.catalog()?.entries.iter().position(|e| e.id == id)
     }
 
-    /// The capture's shape changed: each moved channel's move, by its name. The list says where the
-    /// notes are now drawn, and goes there.
+    /// The capture's shape changed: every channel's move, by its name, or none where none is moved.
+    /// The list says where the notes are now drawn, and goes there.
     pub fn shaped(&mut self, moves: &[(String, i64)]) {
         if self.moves == moves {
             return;
@@ -838,6 +841,38 @@ impl Selected<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_notes_figure_is_read_where_it_is_drawn() {
+        use escapement_tickwave_egui::view::format::annotations::MeasureKind;
+
+        let measure = Measure {
+            channel: "CLK".into(),
+            what: MeasureKind::Rate,
+        };
+        let mut catalog = Catalog::default();
+        catalog.entries.push(Entry {
+            id: "rate".into(),
+            title: "Rate".into(),
+            kind: None,
+            place: 0,
+            target: EntryTarget::Marker(10..30),
+            channels: vec!["CLK".into(), "DIO".into()],
+            moved: 0,
+            about: Vec::new(),
+            text: None,
+            measure: Some((measure, 10..30)),
+            values: None,
+        });
+        catalog.take_moves(&[("CLK".into(), 100), ("DIO".into(), 0)]);
+        let entry = &catalog.entries[0];
+        assert_eq!(
+            entry.drawn(),
+            Some(110..130),
+            "it goes with what it measures"
+        );
+        assert_eq!(entry.measure().map(|(_, span)| span), entry.drawn());
+    }
 
     #[test]
     fn resolved_alias_joins_the_time_order_and_leaves_it_when_decoder_rebinds() {

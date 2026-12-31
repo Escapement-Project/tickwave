@@ -38,8 +38,8 @@ export interface WriterHost {
   takeMarksAway(): void;
   /** Brings [start, end) into sight where nothing of it is. */
   see(start: number, end: number): void;
-  /** The ticks a note on `channels` is drawn moved by, while the view shapes. */
-  movedBy(channels: readonly string[]): number;
+  /** The ticks a note on `channels` that measures `measure` is drawn moved by, while the view shapes. */
+  movedBy(channels: readonly string[], measure?: string): number;
   figure(measure: { readonly channel: string; readonly what: string }, start: number, end: number): Promise<string | null>;
   /** Draws `note` as it is so far, in place of the annotations `instead`, and with it the role it adds;
    * nothing of null. */
@@ -241,11 +241,11 @@ export class Writer implements NoteWriting {
     this.#changed();
   }
 
-  /** The view's channels moved: a note on one of them goes with it, as those that are drawn do. */
+  /** The view's channels moved: a note goes with its own, as those that are drawn do. */
   shaped(): void {
     const form = this.#form;
     if (!form) return;
-    const by = this.#host.movedBy(form.channels);
+    const by = this.#host.movedBy(form.channels, form.measured);
     const d = by - this.#moved;
     this.#moved = by;
     const { a, b } = this.#host.marks();
@@ -296,7 +296,7 @@ export class Writer implements NoteWriting {
     const { note } = begun;
     this.#begun = begun;
     this.#before = this.#host.marks();
-    this.#moved = this.#host.movedBy(note.channels);
+    this.#moved = this.#host.movedBy(note.channels, note.measure?.channel);
     if (note.start !== null) this.#host.see(note.start, note.end ?? note.start);
     this.#host.setMarks({ a: note.start, b: note.end });
     const notes = this.#host.notes();
@@ -336,7 +336,7 @@ export class Writer implements NoteWriting {
   #changed(): void {
     const form = this.#form;
     if (!form || this.#drawing !== 0) return;
-    this.#moved = this.#host.movedBy(form.channels);
+    this.#moved = this.#host.movedBy(form.channels, form.measured);
     this.#drawing = requestAnimationFrame(() => {
       this.#drawing = 0;
       if (this.#form !== form) return;
