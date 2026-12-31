@@ -12,6 +12,7 @@ import { keepBy } from "../web/src/elements/keep-by.ts";
 import { MENU_CSS, Menu, type MenuItem } from "../web/src/elements/menu.ts";
 import type { PageRows } from "../web/src/elements/row-setup.ts";
 import { formatInterval } from "../web/src/readouts.ts";
+import { of, tr, trMark, trN } from "../web/src/tr.ts";
 import { axisOf, keptIn } from "./carry.ts";
 import { DecodedToo, type Bundle } from "./decoded.ts";
 import { briefFacts, recordingFacts } from "./facts.ts";
@@ -32,7 +33,7 @@ export function linesOf(items: readonly string[]): HTMLElement[] {
   const ul = document.createElement("ul");
   for (const item of items.slice(0, LISTED)) ul.append(Object.assign(document.createElement("li"), { textContent: item }));
   const more = items.length - LISTED;
-  return more > 0 ? [ul, Object.assign(document.createElement("p"), { textContent: `And ${more} more.` })] : [ul];
+  return more > 0 ? [ul, Object.assign(document.createElement("p"), { textContent: trN(more, "And {n} more.", { n: more }) })] : [ul];
 }
 
 /** Says what went wrong in `box`: a lead sentence, and a list under it. */
@@ -52,7 +53,7 @@ export function problems(box: HTMLElement): { say: (lead: string, items?: readon
 }
 
 const listOf = (rows: readonly (readonly [string, string])[]) =>
-  rows.flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v, className: k === "Content id" ? "id" : "" })]);
+  rows.flatMap(([k, v]) => [Object.assign(document.createElement("dt"), { textContent: k }), Object.assign(document.createElement("dd"), { textContent: v, className: v.startsWith("blake3:") ? "id" : "" })]);
 
 /** What a file or a link takes along, as Send says it. */
 export interface Sent {
@@ -98,7 +99,7 @@ export interface Undoes {
   readonly forth: string | null;
 }
 
-const DECODED = "It then opens with its decoding done";
+const DECODED = trMark("It then opens with its decoding done");
 
 export class RecordingCorner {
   readonly #host: CornerHost;
@@ -131,7 +132,7 @@ export class RecordingCorner {
     this.#host = host;
     // The page's marks, menus and sheets, as the view's are.
     document.head.append(Object.assign(document.createElement("style"), { textContent: ICON_CSS + MENU_CSS + SHEET_CSS }));
-    this.#more = splitMenu("stage", "More ways to save, and to discard", () => host.saving());
+    this.#more = splitMenu("stage", tr("More ways to save, and to discard"), () => host.saving());
     this.#name.append(icon("down"));
     const { name, send } = this.#own;
     const [sender, eye] = [byId("send"), byId("read-mark")];
@@ -163,8 +164,8 @@ export class RecordingCorner {
     // One that is dimmed keeps the focus, and does nothing.
     for (const el of [name, send]) el.addEventListener("click", (e) => (e.target as Element).closest('[aria-disabled="true"]') && e.stopPropagation(), true);
     eye.addEventListener("click", () => read.toggle());
-    says(byId("copy-link"), "link", "Copy the link");
-    says(byId("send-file"), "file", "Download the file");
+    says(byId("copy-link"), "link", tr("Copy the link"));
+    says(byId("send-file"), "file", tr("Download the file"));
     byId("agents-too").addEventListener("change", () => {
       this.agentsToo = byId<HTMLInputElement>("agents-too").checked;
       this.#fillSend();
@@ -216,7 +217,7 @@ export class RecordingCorner {
   title(name: string): void {
     byId("shown-name").textContent = name.replace(/\.tickwave$/i, "");
     byId("about-name").textContent = name;
-    this.#name.title = `${name}: what it is, and what to do with it`;
+    this.#name.title = tr("{file}: what it is, and what to do with it", { file: name });
   }
 
   /** What is open, as it is named here. */
@@ -253,7 +254,7 @@ export class RecordingCorner {
 
   /** The tick for agents' notes in Save's menu; null where there are none. */
   get agents(): MenuItem | null {
-    return this.#byAgents ? { label: "Save agents' notes too", ticked: this.agentsToo, run: () => (this.agentsToo = !this.agentsToo) } : null;
+    return this.#byAgents ? { label: tr("Save agents' notes too"), ticked: this.agentsToo, run: () => (this.agentsToo = !this.agentsToo) } : null;
   }
 
   /** Whether it has decoders, so that what they find can be kept. */
@@ -264,20 +265,21 @@ export class RecordingCorner {
   /** The tick for what was decoded in Save's menu, with what it adds; null where nothing is. */
   get decodes(): MenuItem | null {
     const { on, says } = this.decoded;
-    return this.#decodes ? { label: "Save what was decoded too", title: says.startsWith("It can't") ? says : DECODED, ticked: on, says, run: () => this.decoded.tick() } : null;
+    return this.#decodes ? { label: tr("Save what was decoded too"), title: this.decoded.failed ? says : of(DECODED), ticked: on, says, run: () => this.decoded.tick() } : null;
   }
 
   /** What Send's file takes along of its notes; null where there are none. */
   #along(): Sent | null {
     const n = this.notes;
     if (n === "0") return null;
-    const all = n === "1" ? "Its note" : `Its ${n} notes`;
     const { count, more } = this.#view!.agents();
-    if (this.agentsToo || !this.#byAgents) return { says: `${all} ${n === "1" ? "goes" : "go"} along`, whole: true };
-    if (more || n.endsWith("+")) return { says: "Its notes go along, without agents'", whole: true };
+    // What `n` counts, which can have separators and a "+" in it.
+    const k = n === "1" ? 1 : Math.max(2, Number(n.replace(/\D/g, "")));
+    if (this.agentsToo || !this.#byAgents) return { says: trN(k, "Its note goes along", "Its {n} notes go along", { n }), whole: true };
+    if (more || n.endsWith("+")) return { says: tr("Its notes go along, without agents'"), whole: true };
     const left = Number(n.replaceAll(",", "")) - count;
-    if (left === 0) return { says: n === "1" ? "Its note doesn't go along" : "None of its notes go along", whole: false };
-    return { says: `${left.toLocaleString("en-US")} of its ${n} notes ${left === 1 ? "goes" : "go"} along`, whole: true };
+    if (left === 0) return { says: trN(k, "Its note doesn't go along", "None of its notes go along"), whole: false };
+    return { says: trN(left, "{n} of its {all} notes goes along", "{n} of its {all} notes go along", { n: left.toLocaleString("en-US"), all: n }), whole: true };
   }
 
   /** How the recording is to open as the view stands, in place of how its sidecar has it, and what
@@ -342,7 +344,7 @@ export class RecordingCorner {
   /** A program has read what the page shows. */
   read(): void {
     this.#read = new Date().toTimeString().slice(0, 8);
-    const said = `A program on this computer has read what this page shows. Last at ${this.#read}, by tickwave viewing.`;
+    const said = tr("A program on this computer has read what this page shows. Last at {time}, by tickwave viewing.", { time: this.#read });
     const mark = byId("read-mark");
     mark.classList.add("on");
     mark.ariaLabel = mark.title = said;
@@ -383,19 +385,19 @@ export class RecordingCorner {
       this.#host.entries(),
       [own(e?.note, "addnote")],
       [this.#turns(false, phone), this.#turns(true, phone), own(e?.reset, "reset"), own(e?.settings, "sliders")],
-      [own(e?.picture, "wave"), own(e?.export, "copy"), ...(phone ? [] : [{ label: "Print", icon: "text", run: () => print() } as const, own(e?.keys, "keyboard")])],
-      [{ label: "Settings…", icon: "setup", ...(phone ? {} : { keys: `${zoomKey()} ,` }), run: () => this.#settings.sheet.show() }],
+      [own(e?.picture, "wave"), own(e?.export, "copy"), ...(phone ? [] : [{ label: tr("Print"), icon: "text", run: () => print() } as const, own(e?.keys, "keyboard")])],
+      [{ label: tr("Settings…"), icon: "setup", ...(phone ? {} : { keys: `${zoomKey()} ,` }), run: () => this.#settings.sheet.show() }],
     ], () => this.about.shut(true));
   }
 
   /** What Undo takes back, or with `forth` Redo makes again. */
   #turns(forth: boolean, phone: boolean): Entry {
     const undo = this.#host.undo();
-    const [name, says] = forth ? ["Redo", undo.forth] : ["Undo", undo.back];
+    const [name, what] = forth ? [tr("Redo"), undo.forth] : [tr("Undo"), undo.back];
     return {
-      label: says === null ? name : `${name}: ${says}`,
+      label: what === null ? name : tr("{name}: {what}", { name, what: of(what) }),
       icon: forth ? "redo" : "undo",
-      disabled: says === null,
+      disabled: what === null,
       ...(!phone && { keys: `${zoomKey()} ${forth ? "⇧ " : ""}Z` }),
       run: () => this.#host.turn(forth),
     };
@@ -403,7 +405,7 @@ export class RecordingCorner {
 
   #fillDetails(): void {
     const read: [string, string][] = document.documentElement.classList.contains("local")
-      ? [["Read by programs", this.#read === null ? "Not since the page opened" : `Last at ${this.#read}, by tickwave viewing`]]
+      ? [[tr("Read by programs"), this.#read === null ? tr("Not since the page opened") : tr("Last at {time}, by tickwave viewing", { time: this.#read })]]
       : [];
     byId("facts").replaceChildren(...listOf([...recordingFacts(this.#info!, this.#file), ...this.#host.details(), ...read]));
   }
@@ -424,7 +426,7 @@ export class RecordingCorner {
     const share = byId<HTMLAnchorElement>("share");
     share.hidden = byId("copy-link").hidden = none;
     if (!none) share.textContent = share.title = share.href = link.href;
-    says(byId("copy-link"), "link", "Copy the link");
+    says(byId("copy-link"), "link", tr("Copy the link"));
     byId("file-name").textContent = this.#host.file();
     byId("file-says").textContent = goes.says;
     byId("sending").classList.toggle("along", goes.whole);
@@ -448,7 +450,7 @@ export class RecordingCorner {
     const [start, end] = stretch;
     const time = (tick: number, of = end - start) => formatInterval(tick, info.timebase, { num: Math.max(1, Math.round(of / 1000)), den: 1 });
     const all = time(info.length, info.length);
-    byId("paper-stretch").textContent = start <= 0 && end >= info.length ? `All of it, ${all}` : `${time(start)} to ${time(end)}, of ${all}`;
+    byId("paper-stretch").textContent = start <= 0 && end >= info.length ? tr("All of it, {length}", { length: all }) : tr("{start} to {end}, of {length}", { start: time(start), end: time(end), length: all });
   }
 
   /** The settings, or away with them, and the focus back where it was. */
@@ -468,8 +470,8 @@ export class RecordingCorner {
       getSelection()?.selectAllChildren(share);
       return;
     }
-    says(b, "ready", "Copied");
-    setTimeout(() => says(b, "link", "Copy the link"), DONE_MS);
+    says(b, "ready", tr("Copied"));
+    setTimeout(() => says(b, "link", tr("Copy the link")), DONE_MS);
   }
 }
 

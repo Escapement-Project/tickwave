@@ -4,6 +4,7 @@
 // native viewer takes a set by the same rules, both held to testdata/view/files.json.
 
 import type { SourceKind } from "../web/src/convert/protocol.ts";
+import { of, tr, trMark, trN } from "../web/src/tr.ts";
 
 /** A recording, its sidecar's files, a capture to convert, and a zip, told apart by name. */
 export const RECORDING = /\.tickwave$/i;
@@ -11,20 +12,18 @@ export const SIDECAR = /\.(toml|jsonl)$/i;
 export const CAPTURE = /\.(sr|vcd|bin|csv)$/i;
 export const ZIP = /\.zip$/i;
 
-export const NOTHING_HERE =
-  "There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, a sigrok .sr file, or a .vcd or .csv file.";
+export const NOTHING_HERE = trMark("There's nothing here to open or convert. Open a .tickwave recording, or convert a capture: a Saleae export's folder, a sigrok .sr file, or a .vcd or .csv file.");
 /** A table of text, as a capture. */
 const CSV = /\.csv$/i;
 /** Logic 2's own capture, which it alone reads. */
 const LOGIC2 = /\.sal$/i;
-export const LOGIC2_OWN =
-  "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click Options at the bottom right, then Export Raw Data, choose the binary format, and open the folder it writes.";
+export const LOGIC2_OWN = trMark("tickwave doesn't read Logic 2's own .sal files. In Logic 2, click Options at the bottom right, then Export Raw Data, choose the binary format, and open the folder it writes.");
 /** DSView's own capture, which it alone reads. */
 const DSVIEW = /\.dsl$/i;
-const dsviewOwn = (name: string) =>
-  `tickwave doesn't read DSView's own .dsl files. In DSView, open ${name}, choose File, then Export, and open the .csv or .vcd file it writes. If someone sent you ${name}, ask them for that file.`;
-export const NO_HAND = "Choose the annotations' .toml file: the .jsonl files only go along with it.";
-export const SIDECAR_ALONE = "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
+const dsviewOwn = (file: string) =>
+  tr("tickwave doesn't read DSView's own .dsl files. In DSView, open {file}, choose File, then Export, and open the .csv or .vcd file it writes. If someone sent you {file}, ask them for that file.", { file });
+export const NO_HAND = trMark("Choose the annotations' .toml file: the .jsonl files only go along with it.");
+export const SIDECAR_ALONE = trMark("Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.");
 
 /** A recording of the set, by its place in it, with its own sidecar's hand-written file. */
 export interface Member {
@@ -44,7 +43,7 @@ export type Taken =
   | { readonly take: "refuse"; readonly say: string };
 
 /** The list's lead over `n` recordings. */
-export const pickTitle = (n: number) => `There are ${n} recordings here. Choose one to open:`;
+export const pickTitle = (n: number) => trN(n, "There is {n} recording here. Choose one to open:", "There are {n} recordings here. Choose one to open:", { n });
 
 /** What the files named `names` open as. */
 export function taken(names: readonly string[]): Taken {
@@ -54,7 +53,7 @@ export function taken(names: readonly string[]): Taken {
   const sidecar = at((n) => SIDECAR.test(n));
   if (names.some((n) => RECORDING.test(n)) || (names.length > 0 && sidecar.length === names.length)) {
     const recordings = at((n) => !SIDECAR.test(n) && !CSV.test(n));
-    if (recordings.length === 0) return { take: "refuse", say: SIDECAR_ALONE };
+    if (recordings.length === 0) return { take: "refuse", say: of(SIDECAR_ALONE) };
     const tomls = sidecar.filter((i) => /\.toml$/i.test(names[i]));
     const jsonl = sidecar.filter((i) => !tomls.includes(i));
     const handOf = (r: number) => handWritten(names, r, recordings, tomls);
@@ -69,11 +68,15 @@ export function taken(names: readonly string[]): Taken {
   return { take: "refuse", say: refused(names, NOTHING_HERE) };
 }
 
+/** Whether one of the files named `names` is Logic 2's own capture, which a set that opens as nothing is
+ * then refused for. */
+export const logic2Own = (names: readonly string[]) => names.some((n) => LOGIC2.test(n));
+
 /** `nothing`, or where another program's own capture is among `names`, what to do about it. */
 function refused(names: readonly string[], nothing: string): string {
-  if (names.some((n) => LOGIC2.test(n))) return LOGIC2_OWN;
+  if (logic2Own(names)) return of(LOGIC2_OWN);
   const dsview = names.find((n) => DSVIEW.test(n));
-  return dsview === undefined ? nothing : dsviewOwn(dsview);
+  return dsview === undefined ? of(nothing) : dsviewOwn(dsview);
 }
 
 /** Recording `r`'s hand-written sidecar, of the `.toml` files `tomls` among the files named
@@ -84,7 +87,7 @@ function handWritten(names: readonly string[], r: number, recordings: readonly n
   return tomls.find((t) => names[t].toLowerCase() === own) ?? (recordings.length === 1 && tomls.length === 1 ? tomls[0] : null);
 }
 
-export const ONE_CAPTURE = "Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
+export const ONE_CAPTURE = trMark("Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.");
 
 /** A capture to convert: its kind, its files by their places in the set, and the name its
  * recording takes, without .tickwave; or why the set isn't one capture. */
@@ -96,7 +99,7 @@ export type CaptureFiles =
  * .vcd or .csv file, named after itself, or a Saleae export's .bin files, named after their folder.
  * A .csv file beside any other capture is none of it. */
 export function capture(names: readonly string[], folder: string | null): CaptureFiles {
-  return captureOf(names, folder, ONE_CAPTURE);
+  return captureOf(names, folder, of(ONE_CAPTURE));
 }
 
 /** Of the files named `names` that a capture came with, those it leaves out, each with why, as the
@@ -105,8 +108,8 @@ export function capture(names: readonly string[], folder: string | null): Captur
 export function besideCapture(names: readonly string[]): (readonly [string, string])[] {
   const others = names.some((n) => CAPTURE.test(n) && !CSV.test(n));
   return names.flatMap((n): (readonly [string, string])[] => {
-    if (SIDECAR.test(n)) return [[n, "a sidecar opens only with the recording it names"]];
-    return others && CSV.test(n) ? [[n, "a .csv file converts on its own, so open it alone"]] : [];
+    if (SIDECAR.test(n)) return [[n, tr("a sidecar opens only with the recording it names")]];
+    return others && CSV.test(n) ? [[n, tr("a .csv file converts on its own, so open it alone")]] : [];
   });
 }
 
@@ -123,9 +126,8 @@ function captureOf(names: readonly string[], folder: string | null, refuse: stri
   return { kind: "saleae", files: bin, stem: folder ?? "capture" };
 }
 
-export const NOTHING_TO_ADD =
-  "There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, a sigrok .sr file, or a .vcd or .csv file.";
-export const ONE_CAPTURE_TO_ADD = "Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
+export const NOTHING_TO_ADD = trMark("There's nothing here to add. Add a .tickwave recording, or a capture: a Saleae export's folder, a sigrok .sr file, or a .vcd or .csv file.");
+export const ONE_CAPTURE_TO_ADD = trMark("Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.");
 
 /** A recording a merge takes, with its sidecar's files: its hand-written one, then every `.jsonl`
  * of the set; none where it has no hand-written one. */
@@ -159,6 +161,6 @@ export function added(names: readonly string[], folder: string | null): Added {
       const h = handWritten(names, recording, recordings, tomls);
       return { recording, sidecar: h === null ? [] : [h, ...jsonl] };
     }),
-    capture: captures.length > 0 ? captureOf(names, folder, ONE_CAPTURE_TO_ADD) : null,
+    capture: captures.length > 0 ? captureOf(names, folder, of(ONE_CAPTURE_TO_ADD)) : null,
   };
 }

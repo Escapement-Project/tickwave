@@ -4,6 +4,7 @@
 // name for both.
 
 import type { Analysis } from "../web/src/annotations.ts";
+import { tr, trN } from "../web/src/tr.ts";
 import { decoders } from "./carry.ts";
 
 /** The setup a recording holds. */
@@ -36,8 +37,6 @@ export interface Taken {
   said: string;
 }
 
-const s = (n: number) => (n === 1 ? "" : "s");
-
 /** What `capture` takes of `setup`, or why it takes nothing. */
 export function takeSetup(setup: Setup, capture: readonly Channel[]): Taken | { refused: string } {
   const shown = (name: string) => setup.shown?.includes(name) ?? true;
@@ -47,19 +46,25 @@ export function takeSetup(setup: Setup, capture: readonly Channel[]): Taken | { 
     const at = capture.find((c) => c.source === as.sourceName && c.analog === (as.unit !== null));
     if (at && !matched.some((m) => m.at === at)) matched.push({ at, as });
   }
-  if (matched.length === 0) return { refused: `${setup.file} has none of this capture's channels, so nothing changed.` };
+  if (matched.length === 0) return { refused: tr("{file} has none of this capture's channels, so nothing changed.", { file: setup.file }) };
   const rest = capture.filter((c) => !matched.some((m) => m.at === c));
   // A name one of the rest has already stays with it.
   const free = (name: string) => rest.every((c) => c.name !== name);
   const on = decoders(setup.decoders, (name) => matched.find((m) => m.as.name === name)?.at.source);
   const hidden = matched.filter((m) => !shown(m.as.name)).length;
   const all = setup.decoders.length;
-  const with_ = all === 0 ? "" : on.length === all ? `, with ${all} decoder${s(all)}` : `, with ${on.length} of its ${all} decoder${s(all)}`;
+  const with_ = all === 0 ? "" : on.length === all ? trN(all, ", with {n} decoder", ", with {n} decoders", { n: all }) : trN(all, ", with {n} of its {all} decoder", ", with {n} of its {all} decoders", { n: on.length, all });
   const away = on.map((d) => d.id).filter((id) => setup.hidden.includes(id));
-  const hidden_ = away.length === 0 ? "" : on.length === 1 ? ", hidden" : `, ${away.length} of them hidden`;
+  const hidden_ = away.length === 0 ? "" : on.length === 1 ? tr(", hidden") : trN(away.length, ", {n} of them hidden", { n: away.length });
   const n = rest.length;
-  const out = n === 0 ? "" : all === 0 ? `, the other ${n === 1 ? "one" : n} left out` : `, and the other ${n === 1 ? "channel" : `${n} channels`} left out`;
-  const hides = hidden === 0 || hidden === matched.length ? "" : ` The file Save writes hides ${hidden} of ${n === 0 ? "them" : `the ${matched.length}`}.`;
+  const out = n === 0 ? "" : all === 0 ? trN(n, ", the other one left out", ", the other {n} left out", { n }) : trN(n, ", and the other channel left out", ", and the other {n} channels left out", { n });
+  const setUp = trN(capture.length, "{matched} of {of} channel set up as in {file}{with}{away}{out}.", "{matched} of {of} channels set up as in {file}{with}{away}{out}.", { matched: matched.length, of: capture.length, file: setup.file, with: with_, away: hidden_, out });
+  let hides = "";
+  if (hidden > 0 && hidden < matched.length) {
+    const given = { n: hidden, matched: matched.length };
+    const says = n === 0 ? trN(hidden, "The file Save writes hides {n} of them.", { n: hidden }) : trN(hidden, "The file Save writes hides {n} of the {matched}.", given);
+    hides = ` ${says}`;
+  }
   return {
     rows: [
       ...matched.map(({ at, as }) => ({ source: at.source, given: { name: free(as.name) ? as.name : at.source, unit: as.unit, hidden: !shown(as.name) } })),
@@ -67,6 +72,6 @@ export function takeSetup(setup: Setup, capture: readonly Channel[]): Taken | { 
     ],
     decoders: on,
     hidden: away,
-    said: `${matched.length} of ${capture.length} channel${s(capture.length)} set up as in ${setup.file}${with_}${hidden_}${out}.${hides}`,
+    said: `${setUp}${hides}`,
   };
 }

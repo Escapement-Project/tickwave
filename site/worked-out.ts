@@ -10,6 +10,7 @@ import { Sheet } from "../web/src/elements/sheet.ts";
 import { Names } from "../web/src/render/names.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
 import { freeName } from "../web/src/two-levels.ts";
+import { of, tr } from "../web/src/tr.ts";
 import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { converter } from "./converter.ts";
 import { inputsOf, operands, product, renamed, type Choice, type Make } from "./derive.ts";
@@ -161,16 +162,16 @@ export class WorkedOut {
     for (const b of box.querySelectorAll<HTMLElement>("[data-make]")) b.setAttribute("aria-pressed", String(b.dataset.make === make));
     this.#get("circuit").hidden = make !== "current";
     this.#get("out").hidden = this.#get("called").hidden = make === "digital";
-    this.#get("add").textContent = make === "digital" ? "Set its levels" : "Add the row";
+    this.#get("add").textContent = make === "digital" ? tr("Set its levels") : tr("Add the row");
     for (const e of box.querySelectorAll<HTMLElement>("[data-by]")) e.classList.toggle("off", (e.dataset.by === "output") !== this.#byOutput);
-    this.#get("by").textContent = this.#byOutput ? "By a shunt and its gain" : "By what its output stands for";
+    this.#get("by").textContent = this.#byOutput ? tr("By a shunt and its gain") : tr("By what its output stands for");
     const wants = inputsOf(make, this.#host.choices(make));
     const taken: string[] = [];
     for (const [i, { row, word, select, canvas }] of this.#inputs.entries()) {
       const want = wants[i];
       row.hidden = want === undefined;
       if (!want) continue;
-      word.textContent = want.word;
+      word.textContent = of(want.word);
       const had = select.value;
       select.replaceChildren(...want.of.map((c) => optionOf(c.name, c.key)));
       const free = want.of.filter((c) => !taken.includes(c.key));
@@ -195,19 +196,19 @@ export class WorkedOut {
   #asked(): Derive | Missing {
     const from = this.#inputs.filter((i) => !i.row.hidden);
     const empty = from.find((i) => i.select.value === "");
-    if (empty) return { why: `There's no channel for ${empty.word.textContent}.`, at: empty.select.hidden ? this.#get("first") : empty.select };
+    if (empty) return { why: tr("There's no channel for {name}.", { name: empty.word.textContent! }), at: empty.select.hidden ? this.#get("first") : empty.select };
     const name = this.#field("name").value.trim();
     if (this.#make === "power" || this.#make === "difference") return { name, rule: this.#make, from: [from[0].select.value, from[1].select.value] };
     const sensor = { name, rule: "sensor", from: from[0].select.value } as const;
     const text = (field: string) => this.#field(field).value.trim();
     if (this.#byOutput) {
       const lacks = ["output", "reading"].find((f) => text(f) === "");
-      if (lacks) return { why: "Say what its output stands for, such as 100 mV for 1 mA.", at: this.#field(lacks) };
+      if (lacks) return { why: tr("Say what its output stands for, such as 100 mV for 1 mA."), at: this.#field(lacks) };
       return { ...sensor, output: text("output"), reading: text("reading"), zero: text("at-zero") || null };
     }
     const gain = text("gain") || "1";
     const lacks = (["shunt", "gain"] as const).find((f) => product(f === "gain" ? gain : text(f), "1") === null);
-    if (lacks) return { why: lacks === "shunt" ? "Give the shunt's resistance, in Ω." : "The gain is a number over 0.", at: this.#field(lacks) };
+    if (lacks) return { why: lacks === "shunt" ? tr("Give the shunt's resistance, in Ω.") : tr("The gain is a number over 0."), at: this.#field(lacks) };
     // A volt for each amp is a millivolt for each milliamp.
     return { ...sensor, output: `${product(text("shunt"), gain)} mV`, reading: "1 mA", zero: text("zero") ? `${text("zero").replace(",", ".")} mV` : null };
   }

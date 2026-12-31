@@ -5,6 +5,7 @@ import { recordingInfo, TickwaveView, type RecordingInfo } from "tickwave";
 import { SMALL } from "../web/src/elements/small-recording.ts";
 import { formatBrief } from "../web/src/readouts.ts";
 import { readingStep } from "../web/src/source.ts";
+import { trN } from "../web/src/tr.ts";
 
 /** What `smallRecording` gives. */
 export const draw = (TickwaveView as unknown as { [SMALL](src: string, width: number, height: number): Promise<string | null> })[SMALL];
@@ -24,7 +25,7 @@ const seen = new IntersectionObserver((entries) => {
 /** A recording's length and channels. */
 export function brief(info: RecordingInfo): string {
   const n = info.channels.length;
-  return `${formatBrief(info.length, info.timebase, readingStep(info))}, ${n} ${n === 1 ? "channel" : "channels"}`;
+  return trN(n, "{length}, {n} channel", "{length}, {n} channels", { length: formatBrief(info.length, info.timebase, readingStep(info)), n });
 }
 
 /** Puts `png`, black on nothing, in `box`, in the page's ink. */

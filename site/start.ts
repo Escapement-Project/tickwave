@@ -3,10 +3,12 @@
 // recordings of a set, and has the steps for a GitHub attachment. With nothing open it is the page. Else it lies over what is
 // open, which stays as it is until something takes its place.
 
+import type { RecordingInfo } from "tickwave";
 import { icon } from "../web/src/elements/icons.ts";
+import { tr, trParts } from "../web/src/tr.ts";
 import { chosen, dropped, inFolder } from "./chosen.ts";
 import { linesOf, splitMenu } from "./corner.ts";
-import { LOGIC2_OWN, pickTitle } from "./files.ts";
+import { pickTitle } from "./files.ts";
 import { forget, recents } from "./recent.ts";
 import { brief, ink, sketch } from "./small.ts";
 
@@ -19,6 +21,8 @@ export interface Refusal {
   readonly say: string;
   readonly lines?: readonly string[];
   readonly cut?: Cut;
+  /** Shows the steps to an export from Logic 2. */
+  readonly steps?: boolean;
 }
 
 /** A recording cut off before its end. */
@@ -63,7 +67,7 @@ export class Start {
   constructor(host: StartHost) {
     this.#host = host;
     const folder = byId<HTMLInputElement>("folder");
-    splitMenu("choose", "More ways to choose", () => [{ label: "Choose a folder", run: () => folder.click() }]);
+    splitMenu("choose", tr("More ways to choose"), () => [{ label: tr("Choose a folder"), run: () => folder.click() }]);
     byId("folder-it-wrote").addEventListener("click", () => folder.click());
     byId("repair").addEventListener("click", () => this.#cut?.repair());
     chosen(folder, (files) => host.take(...inFolder(files)));
@@ -122,12 +126,12 @@ export class Start {
     byId("told").append(this.#running);
   }
 
-  refuse({ of, say, lines = [], cut }: Refusal): void {
+  refuse({ of, say, lines = [], cut, steps = false }: Refusal): void {
     this.#ofSet = this.#shows === "pick" || (this.#shows === "refused" && this.#ofSet);
     byId("refused-name").textContent = of;
     byId("why").textContent = say;
     byId("why-lines").replaceChildren(...linesOf(lines));
-    byId("steps").hidden = say !== LOGIC2_OWN;
+    byId("steps").hidden = !steps;
     this.#cut = cut ?? null;
     this.#put("refused", byId("refused"));
     const left = cut?.left;
@@ -153,7 +157,8 @@ export class Start {
     byId("attached-name").textContent = name;
     byId<HTMLAnchorElement>("attached-link").href = src;
     history.replaceState(null, "", `?${new URLSearchParams({ src })}`);
-    byId("attached-share").replaceChildren("A link that opens these steps: ", Object.assign(document.createElement("a"), { href: location.href, textContent: location.href }));
+    const link = Object.assign(document.createElement("a"), { href: location.href, textContent: location.href });
+    byId("attached-share").replaceChildren(...trParts("A link that opens these steps: {link}").map((part) => ("name" in part ? link : part.text)));
     this.#put("attached", byId("attached-link"));
   }
 
@@ -175,8 +180,8 @@ export class Start {
       if (this.#host.open()?.file === file) this.back();
       else this.#host.take([file, ...sidecar], null);
     });
-    const beside = sidecar.length > 0 ? ", with its annotations" : "";
-    sketch(small, src, (info, e) => (facts.textContent = info ? brief(info) + beside : (e as Error).name === "TickwaveUnfinished" ? "Cut off before its end" : "It doesn't open"));
+    const said = (info: RecordingInfo) => (sidecar.length > 0 ? tr("{facts}, with its annotations", { facts: brief(info) }) : brief(info));
+    sketch(small, src, (info, e) => (facts.textContent = info ? said(info) : (e as Error).name === "TickwaveUnfinished" ? tr("Cut off before its end") : tr("It doesn't open")));
     return li;
   }
 
@@ -193,7 +198,7 @@ export class Start {
     this.#zone.append(this.#running);
     const listed = what === "refused" && this.#ofSet;
     this.#back.hidden = !listed && open === null;
-    this.#back.replaceChildren(icon("back"), listed ? "Back to the list" : `Back to ${open?.name ?? ""}`);
+    this.#back.replaceChildren(icon("back"), listed ? tr("Back to the list") : tr("Back to {name}", { name: open?.name ?? "" }));
     [...byId("pick-list").querySelectorAll("button")].forEach((b, i) => b.setAttribute("aria-current", String(this.#set[i].file === open?.file)));
     this.#recents();
     this.#el.scrollTop = 0;

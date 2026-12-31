@@ -4,6 +4,7 @@
 
 import { Sheet } from "../web/src/elements/sheet.ts";
 import type { Name } from "../web/src/render/names.ts";
+import { tr } from "../web/src/tr.ts";
 import type { Row } from "./taking.ts";
 
 export interface ChannelSheetHost {
@@ -69,8 +70,8 @@ export class ChannelSheet {
     this.#about.replaceChildren(...(shown === whole ? [] : [whole, document.createElement("br")]), this.#host.about(row));
     if (row.times) this.#fields.replaceChildren(row.times.el, ...(row.typedUnit ? [unitOf(row.typedUnit)] : []));
     else {
-      const change = row.derive?.rule === "levels" ? [this.#does("Change its levels…", `Change the levels of ${row.key}`, () => this.#host.change(row))] : [];
-      this.#fields.replaceChildren(...change, this.#does("Remove", `Remove ${row.key}`, () => this.#host.remove(row)));
+      const change = row.derive?.rule === "levels" ? [this.#does(tr("Change its levels…"), tr("Change the levels of {name}", { name: row.key }), () => this.#host.change(row))] : [];
+      this.#fields.replaceChildren(...change, this.#does(tr("Remove"), tr("Remove {name}", { name: row.key }), () => this.#host.remove(row)));
     }
   }
 
@@ -88,9 +89,9 @@ export class ChannelSheet {
 /** The unit's field in the row, `of`, by a field that says the same. */
 function unitOf(of: HTMLInputElement): HTMLElement {
   const label = document.createElement("label");
-  const f = Object.assign(document.createElement("input"), { type: "text", value: of.value, spellcheck: false, autocomplete: "off", placeholder: "none" });
+  const f = Object.assign(document.createElement("input"), { type: "text", value: of.value, spellcheck: false, autocomplete: "off", placeholder: tr("none") });
   f.addEventListener("input", () => (of.value = f.value));
   f.addEventListener("change", () => of.dispatchEvent(new Event("change", { bubbles: true })));
-  label.append("Unit", f);
+  label.append(tr("Unit"), f);
   return label;
 }

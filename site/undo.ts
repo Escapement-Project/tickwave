@@ -4,6 +4,7 @@
 
 import type { CornerView, RowsStand } from "../web/src/elements/corner.ts";
 import type { Kept } from "../web/src/elements/laying.ts";
+import { tr } from "../web/src/tr.ts";
 import { fileSaid, laidSaid, rowsSaid, setupSaid, type Filed, type SetupStand } from "./changes.ts";
 import type { Editor, Made } from "./editor.ts";
 import { Presses } from "./presses.ts";
@@ -149,7 +150,8 @@ export class Undo {
     } catch (e) {
       this.#put(step, from, to);
       if ((forth ? this.#steps.back : this.#steps.forth) === step) this.#steps.turn(!forth);
-      host.refused(`That can't be ${forth ? "made again" : "undone"}: ${e instanceof Error ? e.message : e}`);
+      const why = e instanceof Error ? e.message : String(e);
+      host.refused(forth ? tr("That can't be made again: {why}", { why }) : tr("That can't be undone: {why}", { why }));
       host.changed();
       return;
     }

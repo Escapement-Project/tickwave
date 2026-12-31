@@ -1,6 +1,8 @@
 // Why a recording didn't open, in plain words, by case. The native viewer says the cases it meets
 // in the same words, both held to testdata/view/explain.json.
 
+import { tr } from "../web/src/tr.ts";
+
 /** A failed open, as far as its words need it. */
 export type Failure =
   | { readonly case: "not-recording" | "unfinished" | "no-loader"; readonly name: string }
@@ -33,19 +35,20 @@ export function failureOf(e: unknown, src: string, name: string): Failure {
 export function explanation(f: Failure): string {
   switch (f.case) {
     case "not-recording":
-      return `${f.name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.`;
+      return tr("{name} isn't a tickwave recording. The viewer reads .tickwave files, and converts a capture into one first.", { name: f.name });
     case "unfinished":
-      return `${f.name} is a tickwave recording cut off before its end, or still being written.`;
+      return tr("{name} is a tickwave recording cut off before its end, or still being written.", { name: f.name });
     case "unrepairable":
-      return `${f.name} is a tickwave recording cut off before its end, or still being written. It can't be repaired: ${f.message}.`;
+      return tr("{name} is a tickwave recording cut off before its end, or still being written. It can't be repaired: {why}.", { name: f.name, why: f.message });
     case "no-loader":
-      return `${f.name} doesn't end in .tickwave. The viewer reads .tickwave files: give the file's own address, or download it and open it from here.`;
+      return tr("{name} doesn't end in .tickwave. The viewer reads .tickwave files: give the file's own address, or download it and open it from here.", { name: f.name });
     case "network":
       return f.crossOrigin
-        ? `${f.host} didn't send the recording. Its server may not let other sites read its files: it has to answer with an Access-Control-Allow-Origin header (CORS). Or it may be out of reach.`
-        : `${f.name} didn't arrive: the server gave no answer.`;
+        ? tr("{host} didn't send the recording. Its server may not let other sites read its files: it has to answer with an Access-Control-Allow-Origin header (CORS). Or it may be out of reach.", { host: f.host })
+        : tr("{name} didn't arrive: the server gave no answer.", { name: f.name });
     case "http":
-      return f.status === "404" ? `There's no file at ${f.url}: the server answered 404.` : `The server answered ${f.status ?? "with an error"} for ${f.url}.`;
+      if (f.status === "404") return tr("There's no file at {url}: the server answered 404.", { url: f.url });
+      return f.status === null ? tr("The server answered with an error for {url}.", { url: f.url }) : tr("The server answered {status} for {url}.", { status: f.status, url: f.url });
     case "other":
       return f.message;
   }

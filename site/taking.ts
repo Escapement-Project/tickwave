@@ -14,6 +14,7 @@ import { Names, type Name } from "../web/src/render/names.ts";
 import type { Ratio, RecordingInfo } from "../web/src/source.ts";
 import { driftText } from "../web/src/two-clocks.ts";
 import { levelAlone } from "../web/src/two-levels.ts";
+import { tr, trN, trParts } from "../web/src/tr.ts";
 import { alignLabel, channelAbout, count, edgesSaid, foldLabel, holdLabel, keptSaid, movedSaid, removeLabel, ticksOf, timeOf } from "./capture.ts";
 import { rescale } from "./carry.ts";
 import { derivedAbout, operands, renamed } from "./derive.ts";
@@ -115,7 +116,7 @@ const timesOf = (t: Times) => [t.offset, t.from, t.to] as const;
 export class Taking {
   readonly #host: TakingHost;
   readonly #all = make("label", "take-all");
-  readonly #every = make("input", "", { type: "checkbox", title: "Take all, or none" });
+  readonly #every = make("input", "", { type: "checkbox", title: tr("Take all, or none") });
   readonly #kept = make("span", "");
   readonly #under: HTMLElement;
   #rows: Row[] = [];
@@ -350,8 +351,8 @@ export class Taking {
       hold.setAttribute("aria-pressed", String(clock !== undefined));
       hold.setAttribute("aria-label", holdLabel(name, drift));
       hold.classList.toggle("off", drift !== "");
-      hold.title = clock ? "Let go: both clocks run alike again" : "Hold it here. Dragged somewhere else after that, it stretches, as a clock that runs apart needs";
-      held.textContent = clock ? drift || "Held here" : "Hold it here";
+      hold.title = clock ? tr("Let go: both clocks run alike again") : tr("Hold it here. Dragged somewhere else after that, it stretches, as a clock that runs apart needs");
+      held.textContent = clock ? drift || tr("Held here") : tr("Hold it here");
     }
   }
 
@@ -382,7 +383,8 @@ export class Taking {
         const { shown, whole } = this.called(e.channel);
         return make("b", "", { textContent: shown, title: whole === shown ? "" : whole });
       };
-      el.replaceChildren(...(met ? [called(met.moved), ` ${wayOf(met.moved)} on `, called(met.onto), ` ${wayOf(met.onto)}`] : []));
+      const parts = met ? trParts("{moved} on {onto}") : [];
+      el.replaceChildren(...parts.flatMap((part) => ("text" in part ? part.text : [called(met![part.name]), ` ${wayOf(met![part.name])}`])));
     }
   }
 
@@ -454,7 +456,7 @@ export class Taking {
     const [n, moved] = [this.#edges.get(r.key), this.#moved.get(r.key)];
     r.says.classList.toggle("moved", moved !== undefined);
     r.says.textContent = moved ?? (n === undefined ? "" : edgesSaid(n));
-    r.says.title = n === undefined ? "" : `${count(n)} edge${n === 1 ? "" : "s"}`;
+    r.says.title = n === undefined ? "" : trN(n, "{n} edge", "{n} edges", { n: count(n) });
   }
 
   #row(c: Taken, derive: Derive | null): Row {
@@ -462,15 +464,15 @@ export class Taking {
     el.dataset.source = c.key;
     el.classList.toggle("analog", c.analog);
     const take = make("input", "take", { type: "checkbox", checked: true });
-    take.setAttribute("aria-label", `Take ${c.key}`);
-    const opens = make("button", "own", { type: "button", title: `${c.own}: move it, or keep part of it` });
+    take.setAttribute("aria-label", tr("Take {name}", { name: c.key }));
+    const opens = make("button", "own", { type: "button", title: tr("{name}: move it, or keep part of it", { name: c.own }) });
     opens.setAttribute("aria-label", c.own);
     sayName(opens, c.own);
-    if (derive) opens.title = `${c.own}: what it's worked out from`;
+    if (derive) opens.title = tr("{name}: what it's worked out from", { name: c.own });
     opens.setAttribute("aria-haspopup", "dialog");
     opens.setAttribute("aria-expanded", "false");
-    const name = field("name", `Name for ${c.key}`, c.key === c.own ? "name" : c.key);
-    const typedUnit = c.analog && !derive ? field("unit", `Unit for ${c.key}`, "unit") : null;
+    const name = field("name", tr("Name for {name}", { name: c.key }), c.key === c.own ? tr("name") : c.key);
+    const typedUnit = c.analog && !derive ? field("unit", tr("Unit for {name}", { name: c.key }), tr("unit")) : null;
     if (typedUnit) typedUnit.value = c.unit ?? "";
     const says = make("span", "says");
     const row: Row = { ...c, el, take, opens, name, typedUnit, says, times: derive ? null : this.#times(c.key), derive };
@@ -504,10 +506,10 @@ export class Taking {
 
   #times(key: string): Times {
     const el = make("div", "times");
-    const [offset, from, to] = [field("offset", `Move ${key} by`, "0"), field("from", `Keep ${key} from`, "its start"), field("to", `Keep ${key} to`, "its end")];
+    const [offset, from, to] = [field("offset", tr("Move {name} by", { name: key }), "0"), field("from", tr("Keep {name} from", { name: key }), tr("its start")), field("to", tr("Keep {name} to", { name: key }), tr("its end"))];
     for (const [i, f] of [offset, from, to].entries()) {
       const label = make("label", "");
-      label.append(make("span", "", { textContent: ["Moved by", "Keep from", "Keep to"][i] }), f);
+      label.append(make("span", "", { textContent: [tr("Moved by"), tr("Keep from"), tr("Keep to")][i] }), f);
       el.append(label);
     }
     return { el, offset, from, to };
@@ -525,12 +527,12 @@ export class Taking {
       this.#host.folded(this.folded);
     });
     const remove = closeButton(() => this.#host.remove(k));
-    Object.assign(remove, { title: "Take it out", ariaLabel: removeLabel(name) });
+    Object.assign(remove, { title: tr("Take it out"), ariaLabel: removeLabel(name) });
     const who = make("div", "who");
     who.append(fold, remove);
     // On the band that drags it, whose press goes through the mark.
     const align = field("align", alignLabel(name), "0");
-    align.title = "Drag the band, or type how far to move it";
+    align.title = tr("Drag the band, or type how far to move it");
     aligned(align, "");
     const by = make("label", "by");
     by.append(icon("move"), align);
