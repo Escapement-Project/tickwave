@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_words::{of, tr_mark};
 
 use crate::capture::{Capture, OPENING, Refused, STALL};
 use crate::capture_list::Asked;
@@ -34,7 +35,7 @@ use crate::told;
 use crate::unzipping::Unzipping;
 
 /// What an empty one is called.
-const EMPTY: &str = "New tab";
+const EMPTY: &str = tr_mark!("New tab");
 
 #[derive(Default)]
 pub struct Tab {
@@ -199,7 +200,7 @@ impl Tab {
             (None, Some(opening), ..) => opening.what.name.clone(),
             (None, None, Some(set), _) => set.name(),
             (None, None, None, Some(waits)) => waits.name(),
-            (None, None, None, None) => self.unopened().unwrap_or(EMPTY).into(),
+            (None, None, None, None) => self.unopened().unwrap_or(of(EMPTY)).into(),
         }
     }
 
@@ -224,14 +225,14 @@ impl Tab {
             || shared.address.is_some()
             || shared.over_all.is_some()
             || self.leaving.is_some();
-        asks.then_some("Answer the dialog that's open first")
+        asks.then_some(tr_mark!("Answer the dialog that's open first"))
     }
 
     /// Why no other file can open, where none can; one that is opening is replaced.
     pub fn busy(&self, shared: &Shared) -> Option<&'static str> {
         (self.asked(shared))
-            .or((self.repairing.is_some()).then_some("A copy is still being repaired"))
-            .or((self.unzipping.is_some()).then_some("A zip is still being unzipped"))
+            .or((self.repairing.is_some()).then_some(tr_mark!("A copy is still being repaired")))
+            .or((self.unzipping.is_some()).then_some(tr_mark!("A zip is still being unzipped")))
     }
 
     /// The export's form is open.

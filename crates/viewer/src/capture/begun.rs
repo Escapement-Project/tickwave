@@ -8,9 +8,11 @@ use escapement_tickwave_egui::view::format::annotations::Persistence;
 use escapement_tickwave_egui::view::format::annotations::persistence::SpanOf;
 use escapement_tickwave_egui::{Expected, NoteMoves};
 use escapement_tickwave_present::persistence::renamed;
+use escapement_tickwave_words::tr;
 
 use super::Capture;
 use crate::carry::{self, Axis, Decoders, Laid, On, Opens, Redone};
+use crate::leaving::Lost;
 use crate::merge::Input;
 
 #[derive(Default)]
@@ -261,31 +263,58 @@ impl Capture {
     /// What is on this merge has changes that aren't saved.
     pub(super) fn merge_changed(&self) -> bool {
         let changed = |f: &First| f.capture.editing_lost(f.kept);
-        self.begun.first.as_deref().is_some_and(changed) || !self.set_up_here().is_empty()
+        self.begun.first.as_deref().is_some_and(changed) || self.set_up_here() != (false, false)
     }
 
-    /// What was set up on this merge and isn't saved.
-    fn set_up_here(&self) -> Vec<&'static str> {
-        let decoders = (self.decoding.recipe != self.begun.brought).then_some("decoders");
-        let views = (self.folding.lays.unsaved()).then_some("persistence views");
-        decoders.into_iter().chain(views).collect()
+    /// Whether decoders, and persistence views, were set up on this merge and aren't saved.
+    fn set_up_here(&self) -> (bool, bool) {
+        let decoders = self.decoding.recipe != self.begun.brought;
+        (decoders, self.folding.lays.unsaved())
     }
 
     /// The question before recording `k` is taken out of this merge, where something that isn't saved
     /// goes with it.
     pub fn asks_without(&self, k: usize) -> Option<String> {
         let inputs = &self.stage.merging()?.inputs;
+        let name = &inputs.get(k)?.name;
         let first = self.begun.first.as_deref().filter(|_| k == 0);
-        let lost = match first.filter(|f| f.capture.editing_lost(f.kept)) {
-            Some(first) => first.capture.changed().to_vec(),
+        let words = match first.filter(|f| f.capture.editing_lost(f.kept)) {
+            Some(first) => match first.capture.changed() {
+                Lost::Annotations => tr!(
+                    "The annotations have changes that aren't saved. Take {name} out and lose them?",
+                    name
+                ),
+                Lost::Channels => tr!(
+                    "The channels have changes that aren't saved. Take {name} out and lose them?",
+                    name
+                ),
+                Lost::Both => tr!(
+                    "The channels and the annotations have changes that aren't saved. Take {name} out \
+                     and lose them?",
+                    name
+                ),
+            },
             // One left alone is as it was before.
-            None if inputs.len() == 2 => self.set_up_here(),
+            None if inputs.len() == 2 => match self.set_up_here() {
+                (true, false) => tr!(
+                    "The decoders have changes that aren't saved. Take {name} out and lose them?",
+                    name
+                ),
+                (false, true) => tr!(
+                    "The persistence views have changes that aren't saved. Take {name} out and lose \
+                     them?",
+                    name
+                ),
+                (true, true) => tr!(
+                    "The decoders and the persistence views have changes that aren't saved. Take \
+                     {name} out and lose them?",
+                    name
+                ),
+                (false, false) => return None,
+            },
             None => return None,
         };
-        let (lost, name) = (lost.join(" and the "), &inputs.get(k)?.name);
-        (!lost.is_empty()).then(|| {
-            format!("The {lost} have changes that aren't saved. Take {name} out and lose them?")
-        })
+        Some(words)
     }
 
     /// The recording this merge began with, as it was then, for where the others are taken out.

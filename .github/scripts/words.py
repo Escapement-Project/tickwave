@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RUST = ["crates/present/src", "crates/egui/src", "crates/desktop/src", "crates/viewer/src", "crates/decode-wasm/src"]
+RUST = ["crates/present/src", "crates/egui/src", "crates/desktop/src", "crates/viewer/src", "crates/import/src", "crates/decode-wasm/src"]
 TS = ["web/src", "site"]
 MARKUP = ["site/pages/open.html"]
 SAID = ("title", "aria-label", "placeholder")

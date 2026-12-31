@@ -1,5 +1,7 @@
 //! What the recording is, which its name drops down, over what can be done with it.
 
+use std::borrow::Cow;
+
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
     Align, CollapsingHeader, Context, FontId, Label, Layout, Rect, Response, RichText, TextStyle,
@@ -7,18 +9,19 @@ use eframe::egui::{
 };
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::sheet::{Sheet, Stands};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::{Dropped, Of, entries};
 use crate::command::Command;
-use crate::facts;
+use crate::facts::{self, Name};
 use crate::lines::text_width;
 use crate::look;
 
 /// The label of when a program last read what the window shows.
-pub const READ_BY: &str = "Read by programs";
-const ID: &str = "Content id";
+pub const READ_BY: &str = tr_mark!("Read by programs");
+const ID: &str = tr_mark!("Content id");
 /// The rows whose values are figures alone, set in the figures font.
-const FIGURES: [&str; 3] = ["Length", "One tick", "Size"];
+const FIGURES: [&str; 3] = [tr_mark!("Length"), tr_mark!("One tick"), tr_mark!("Size")];
 /// Between a label and its value, and between the rows.
 const ACROSS: f32 = 14.0;
 const DOWN: f32 = 6.0;
@@ -49,7 +52,7 @@ pub fn show(
             ui.add_enabled_ui(idle, |ui| shaping.storing(ui));
         }
         let what = capture.described();
-        let all = RichText::new("All details").color(palette.ink);
+        let all = RichText::new(tr!("All details")).color(palette.ink);
         CollapsingHeader::new(all).show_unindented(ui, |ui| {
             let mut all = facts::rows(what);
             all.push((READ_BY.into(), of.read.line.clone()));
@@ -60,9 +63,11 @@ pub fn show(
 }
 
 /// `rows`, a label and a value each, the values in a column of their own.
-fn listed(ui: &mut Ui, p: &Palette, rows: &[(String, String)]) {
+fn listed(ui: &mut Ui, p: &Palette, rows: &[(Name, String)]) {
     let font = TextStyle::Body.resolve(ui.style());
-    let widths = rows.iter().map(|(label, _)| text_width(ui, label, &font));
+    let widths = rows
+        .iter()
+        .map(|(label, _)| text_width(ui, said(label), &font));
     let widest = widths.fold(0.0, f32::max).ceil();
     let first = widest.min(LABELS * ui.available_width());
     let down = Layout::top_down(Align::Min);
@@ -73,12 +78,19 @@ fn listed(ui: &mut Ui, p: &Palette, rows: &[(String, String)]) {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(vec2(first, 0.0), down, |ui| {
                     ui.set_width(first);
-                    ui.add(Label::new(RichText::new(label).weak()).wrap());
+                    ui.add(Label::new(RichText::new(said(label)).weak()).wrap());
                 });
                 ui.add(Label::new(set(label, value, p)).wrap());
             });
         }
     });
+}
+
+fn said(label: &Name) -> &str {
+    match label {
+        Cow::Borrowed(ours) => of(ours),
+        Cow::Owned(key) => key,
+    }
 }
 
 /// A row's value: figures alone are in the figures font, the id small in it, as it is long.

@@ -10,6 +10,7 @@ publish.workspace = true
 escapement-tickwave-files = { version = "0.5.0", path = "../files" }
 escapement-tickwave-format = { version = "0.5.0", path = "../format" }
 escapement-tickwave-look = { version = "0.5.0", path = "../look" }
+escapement-tickwave-words = { version = "0.5.0", path = "../words" }
 itoa = "1.0.19"
 memchr = "2.8.3"
 memmap2 = "0.9.12"

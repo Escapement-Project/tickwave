@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{self, ColorImage};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use crate::figure::Figure;
 
 /// Why a recording being written has no SVG.
 const GROWING: &str =
-    "an SVG can be saved once the recording is finished. Until then, name it .png";
+    tr_mark!("an SVG can be saved once the recording is finished. Until then, name it .png");
 
 #[derive(Default)]
 pub enum Picture {
@@ -112,8 +113,8 @@ fn cut(window: &ColorImage, rect: egui::Rect, pixels: f32) -> ColorImage {
 impl Taken {
     /// The kinds of file it can be written as, each by its extension.
     pub fn kinds(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
-        let svg = self.figure.as_ref().map(|_| ("SVG drawing", "svg"));
-        std::iter::once(("PNG picture", "png")).chain(svg)
+        let svg = self.figure.as_ref().map(|_| (tr!("SVG drawing"), "svg"));
+        std::iter::once((tr!("PNG picture"), "png")).chain(svg)
     }
 
     /// Its bytes for a file named `path`: an SVG where that is what the name ends in, else a PNG.
@@ -127,7 +128,7 @@ impl Taken {
                 Ok(svg) => Ok(svg.into_bytes()),
                 Err(why) => Err(why.to_string()),
             },
-            None => Err(GROWING.into()),
+            None => Err(of(GROWING).into()),
         }
     }
 }

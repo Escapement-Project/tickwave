@@ -9,6 +9,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_egui::Viewer;
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::edit::Fields;
+use escapement_tickwave_words::tr;
 
 use super::Followed;
 use crate::annotation_edit::{Document, Editing, Mode};
@@ -154,7 +155,7 @@ impl Capture {
             Err(why) => {
                 let name = self.source.name();
                 return Err(Failure::Other {
-                    message: format!("Could not put the notes on {name}: {why}"),
+                    message: tr!("Could not put the notes on {name}: {why}", name, why),
                 });
             }
         };

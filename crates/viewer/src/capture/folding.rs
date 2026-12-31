@@ -1,6 +1,7 @@
 //! The persistence views over a capture: those its sidecar declares and those the reader sets up, and
 //! the one shown in the graph's place.
 
+use escapement_tickwave_words::tr;
 use std::sync::Arc;
 
 use escapement_tickwave_egui::view::format::annotations::{self, Persistence};
@@ -68,9 +69,12 @@ impl Folding {
     /// shows the rows, and says so.
     pub(super) fn show_table(&mut self, id: Option<String>) {
         let there = self.lays.show(id.as_deref());
-        self.problem = id
-            .filter(|_| !there)
-            .map(|id| format!("Persistence: the sidecar has no [[persistence]] table {id:?}"));
+        self.problem = id.filter(|_| !there).map(|id| {
+            tr!(
+                "Persistence: the sidecar has no [[persistence]] table {name}",
+                name = format!("{id:?}")
+            )
+        });
     }
 
     /// Takes in the notes there are, where they are others than it has.

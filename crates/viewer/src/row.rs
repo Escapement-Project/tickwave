@@ -4,6 +4,7 @@ use eframe::egui::{Button, Role, Ui, Widget, WidgetInfo};
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::keys::Press;
 use escapement_tickwave_egui::{RowEntry, RowWay};
+use escapement_tickwave_words::of;
 
 use crate::lines;
 
@@ -25,7 +26,7 @@ pub fn entry(
 
 /// `entry`'s, whatever `item` draws it.
 pub fn told(ui: &mut Ui, item: impl Widget, says: Option<&str>, off: Option<&str>) -> bool {
-    offered(ui, item, off.is_none(), off.or(says))
+    offered(ui, item, off.is_none(), off.map(of).or(says))
 }
 
 /// `told`'s, for one that says `more` of itself, or of why it isn't `on` where that isn't plain.
@@ -49,7 +50,7 @@ pub fn of_a_row(ui: &mut Ui, entry: &RowEntry<'_>) -> Option<RowWay> {
         r.widget_info(|| WidgetInfo::labeled(Role::Button, on, said));
         r
     };
-    let more = entry.off.or(entry.says.as_deref()).or(whole);
+    let more = entry.off.map(of).or(entry.says.as_deref()).or(whole);
     let chosen = offered(ui, words, entry.way.is_some(), more);
     entry.way.clone().filter(|_| chosen)
 }

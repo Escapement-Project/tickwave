@@ -1980,6 +1980,7 @@ dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-look",
  "escapement-tickwave-view",
+ "escapement-tickwave-words",
  "fastrand",
  "indicatif",
  "itoa",

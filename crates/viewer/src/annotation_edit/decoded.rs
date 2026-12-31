@@ -18,6 +18,7 @@ use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::auxiliary::{decode_place, placed};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_present::keep;
+use escapement_tickwave_words::tr;
 
 use super::saving::Output;
 use super::{Document, Home, message};
@@ -90,8 +91,8 @@ impl Far {
 
     fn words(&self) -> String {
         match self.percent.load(Ordering::Relaxed) {
-            0 => "Decoding".to_owned(),
-            percent => format!("Decoding, {percent} %"),
+            0 => tr!("Decoding").to_owned(),
+            percent => tr!("Decoding, {percent} %", percent),
         }
     }
 }
@@ -237,12 +238,12 @@ impl Document {
         let decoded = &self.decoded;
         let says = || {
             if let Some((why, _)) = decoded.why.as_ref().filter(|(_, hand)| *hand == self.hand) {
-                return format!("It can't be decoded: {why}");
+                return tr!("It can't be decoded: {why}", why);
             }
-            let adds = |bytes| format!("Adds {}", format_bytes(bytes));
+            let adds = |bytes| tr!("Adds {size}", size = format_bytes(bytes));
             (decoded.far())
                 .or_else(|| decoded.adds(recipe).map(adds))
-                .unwrap_or_else(|| "Decoded as it's saved".to_owned())
+                .unwrap_or_else(|| tr!("Decoded as it's saved").to_owned())
         };
         Too {
             on: decoded.on,
@@ -360,9 +361,10 @@ impl Document {
     /// There is none of the text `hand`, for `why`: nothing is written without a word of that.
     fn undecoded(&mut self, why: String, hand: String) {
         if self.waits.take().is_some() {
-            self.problem = Some(format!(
+            self.problem = Some(tr!(
                 "Not saved, as it can't be decoded: {why}. To save it without, take the tick off What \
-                 was decoded too."
+                 was decoded too.",
+                why
             ));
         }
         self.decoded.why = Some((why, hand));

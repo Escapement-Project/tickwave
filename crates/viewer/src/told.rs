@@ -8,6 +8,7 @@ use eframe::egui::{
 use escapement_tickwave_desktop::Role;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, SQUARE};
+use escapement_tickwave_words::{of, tr, tr_n};
 
 use crate::command::Command;
 use crate::lines;
@@ -105,7 +106,7 @@ fn one(
     let wrong = matches!(said, Said::Problem(_));
     let shuts = !matches!(said, Said::UnderWay(_));
     boxed(ui, p, (wrong, shuts), |ui| {
-        let words = ui.add(worded(p, said.words()));
+        let words = ui.add(worded(p, of(said.words())));
         lines::live(ui, words.id);
         if let Some(way) = way {
             ui.add_space(4.0);
@@ -118,7 +119,7 @@ fn one(
 pub fn offered(ui: &mut Ui, way: Way) -> Option<Command> {
     let off = way.off();
     let mut button = ui.add_enabled(off.is_none(), Button::new(way.words()));
-    if let Some(says) = off.or(way.says()) {
+    if let Some(says) = off.map(of).or(way.says()) {
         button = button.on_hover_text(says).on_disabled_hover_text(says);
     }
     button.clicked().then(|| way.does())
@@ -134,7 +135,7 @@ pub fn linked(ui: &mut Ui, p: &Palette, at: Rect, way: Way) -> Option<Command> {
     }
     let words = RichText::new(way.words()).size(LINK);
     let link = links::link(ui, p, words);
-    let link = match off.or(way.says()) {
+    let link = match off.map(of).or(way.says()) {
         Some(says) => link.on_hover_text(says).on_disabled_hover_text(says),
         None => link,
     };
@@ -156,7 +157,7 @@ fn lay_listed(ui: &mut Ui, p: &Palette, listed: &Listed<'_>) {
     }
     let more = listed.lines.len().saturating_sub(LISTED);
     if more > 0 {
-        ui.add(worded(p, &format!("And {more} more.")));
+        ui.add(worded(p, &tr_n!(more, "And {n} more.", n = more)));
     }
 }
 
@@ -204,5 +205,5 @@ fn boxed(
     let corner = pos2(at.right() - 4.0 - SQUARE, at.top() + 4.0);
     let cross = Rect::from_min_size(corner, Vec2::splat(SQUARE));
     let cross = UiBuilder::new().id_salt("shut").max_rect(cross);
-    icons::plain(&mut ui.new_child(cross), p, Mark::Shut, "Shut").clicked()
+    icons::plain(&mut ui.new_child(cross), p, Mark::Shut, tr!("Shut")).clicked()
 }

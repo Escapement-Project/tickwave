@@ -58,7 +58,7 @@ impl Document {
         let put = |recipe: String| with_decoders(&hand, &included, &recipe, &self.header);
         match recipe.map(|recipe| recipe.and_then(put)) {
             Some(Ok(with)) => hand = with,
-            Some(Err(why)) => self.unwritten = Some(unwritten(super::DECODERS, &why)),
+            Some(Err(why)) => self.unwritten = Some(unwritten(super::After::Decoders, &why)),
             None => {}
         }
         if hand == self.hand {

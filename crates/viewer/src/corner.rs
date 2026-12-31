@@ -21,6 +21,7 @@ use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, SQUARE};
 use escapement_tickwave_egui::sheet::{Sheet, Stands};
+use escapement_tickwave_words::tr;
 
 use crate::asked::Read;
 use crate::capture::Capture;
@@ -156,7 +157,11 @@ impl Corner {
                 self.toggle(Dropped::Read);
             }
             let mut open = self.open == Some(Dropped::Read);
-            let sheet = Sheet::new(Dropped::Read.id(), eye, look::titled("Read by a program"));
+            let sheet = Sheet::new(
+                Dropped::Read.id(),
+                eye,
+                look::titled(tr!("Read by a program")),
+            );
             let sheet = sheet.stands(stands, Stands::Beside);
             sheet.show(ui.ctx(), palette, &mut open, |ui| {
                 ui.add(Label::new(*said).wrap());
@@ -243,7 +248,7 @@ impl Corner {
             return;
         };
         let mut open = self.has_settings();
-        let sheet = Sheet::new(Dropped::Settings.id(), &by, look::titled("Settings"))
+        let sheet = Sheet::new(Dropped::Settings.id(), &by, look::titled(tr!("Settings")))
             .stands(at, Stands::Beside)
             .wide(preferences::WIDTH + SIDES)
             .lasts(true)
@@ -315,7 +320,7 @@ impl Named<'_> {
         ui.ctx().accesskit_node_builder(r.id, |n| {
             n.set_expanded(self.open);
             if self.unsaved {
-                n.set_description("Changes not saved");
+                n.set_description(tr!("Changes not saved"));
             }
         });
         let painter = ui.painter();
@@ -336,6 +341,9 @@ impl Named<'_> {
 
     /// What it drops down.
     fn says(&self) -> String {
-        format!("{}: what it is, and what to do with it", self.file)
+        tr!(
+            "{file}: what it is, and what to do with it",
+            file = self.file
+        )
     }
 }

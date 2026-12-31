@@ -17,6 +17,7 @@ use escapement_tickwave_egui::view::format::{
 };
 use escapement_tickwave_files::{Staged, Update, check as check_place, held};
 use escapement_tickwave_import::sidecar;
+use escapement_tickwave_words::{tr, tr_n};
 use serde_json::{Map, Value, json};
 
 use crate::folders::filename;
@@ -45,13 +46,21 @@ pub fn new_sidecar(header: &Header, recording: &str) -> Result<String, String> {
 impl Sidecar {
     pub fn from_bundle(path: PathBuf, mut files: BTreeMap<String, String>) -> Result<Self, String> {
         let name = annotations::hand_written(files.keys().map(String::as_str))
-            .map_err(|count| format!("The bundle has {count} TOML sidecars."))?
+            .map_err(|count| {
+                tr_n!(
+                    count,
+                    "The bundle has {n} TOML sidecar.",
+                    "The bundle has {n} TOML sidecars.",
+                    n = count
+                )
+            })?
             .to_owned();
         let hand = files.remove(&name).unwrap();
         for name in files.keys() {
             if !sidecar::is_beside(name) {
-                return Err(format!(
-                    "include {name:?} must name a file beside the sidecar"
+                return Err(tr!(
+                    "include {name} must name a file beside the sidecar",
+                    name = format!("{name:?}")
                 ));
             }
         }
@@ -93,7 +102,7 @@ impl Sidecar {
         let read = sidecar::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let unread = (read.unread.iter())
             .filter(|(_, e)| e.kind() != io::ErrorKind::NotFound)
-            .map(|(name, e)| format!("Could not read the included {name}: {e}"))
+            .map(|(name, e)| tr!("Could not read the included {name}: {why}", name, why = e))
             .collect();
         Ok((Self::of(path, read), unread))
     }
@@ -113,9 +122,9 @@ impl Sidecar {
     pub fn check_size(&self, hand: &str) -> Result<(), String> {
         let size = hand.len() + self.files.iter().map(|(_, text)| text.len()).sum::<usize>();
         if size > MAX_BUNDLE {
-            return Err(format!(
-                "Sidecar and includes exceed {} MiB.",
-                MAX_BUNDLE >> 20
+            return Err(tr!(
+                "Sidecar and includes exceed {n} MiB.",
+                n = MAX_BUNDLE >> 20
             ));
         }
         Ok(())
@@ -148,8 +157,13 @@ impl Sidecar {
             .filter(|(was, is)| was != is)
             .map(|((name, _), _)| self.path.with_file_name(name))
             .collect();
-        let could_not =
-            |path: &Path, e: io::Error| format!("Could not save {}: {e}", path.display());
+        let could_not = |path: &Path, e: io::Error| {
+            tr!(
+                "Could not save {file}: {why}",
+                file = path.display(),
+                why = e
+            )
+        };
         // Before the hand-written file is, which may have named one of the notes.
         for path in &changed {
             check_place(path).map_err(|e| could_not(path, e))?;
@@ -168,10 +182,10 @@ impl Sidecar {
             })?;
             match placed {
                 true => Ok(()),
-                false => Err(io::Error::other(
+                false => Err(io::Error::other(tr!(
                     "it changed on disk since it was opened. Save yours as a sidecar on its own, then \
-                     reopen the recording",
-                )),
+                     reopen the recording"
+                ))),
             }
         };
         write().map_err(|e| could_not(&self.path, e))?;
@@ -191,7 +205,7 @@ impl Sidecar {
                 Ok(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
-                        "the sidecar already exists",
+                        tr!("the sidecar already exists"),
                     ));
                 }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -201,9 +215,9 @@ impl Sidecar {
             for (name, text) in &self.files {
                 let include = path.with_file_name(name);
                 if include == path {
-                    return Err(io::Error::other(
-                        "the sidecar and an include have the same name",
-                    ));
+                    return Err(io::Error::other(tr!(
+                        "the sidecar and an include have the same name"
+                    )));
                 }
                 if !same_or_missing(&include, text)? {
                     let mut out = Staged::creating(&include)?;
@@ -226,7 +240,13 @@ impl Sidecar {
             }
             out.place()
         };
-        write().map_err(|error| format!("Could not save {}: {error}", path.display()))
+        write().map_err(|error| {
+            tr!(
+                "Could not save {file}: {why}",
+                file = path.display(),
+                why = error
+            )
+        })
     }
 }
 
@@ -269,7 +289,9 @@ fn change_notes(path: &Path, agents: &Agents) -> io::Result<()> {
             break;
         }
         if Instant::now() > until {
-            return Err(io::Error::other("a program kept writing to it. Save again"));
+            return Err(io::Error::other(tr!(
+                "a program kept writing to it. Save again"
+            )));
         }
     }
     Ok(())
@@ -291,9 +313,9 @@ fn same_or_missing(path: &Path, text: &str) -> io::Result<bool> {
     match same() {
         Ok(true) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        _ => Err(io::Error::other(format!(
-            "{} already exists with different contents",
-            path.display()
+        _ => Err(io::Error::other(tr!(
+            "{file} already exists with different contents",
+            file = path.display()
         ))),
     }
 }

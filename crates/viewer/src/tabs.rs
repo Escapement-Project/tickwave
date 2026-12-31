@@ -7,6 +7,7 @@ use eframe::egui::{
     Ui, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_desktop::{self as desktop, Face};
+use escapement_tickwave_words::tr;
 
 use crate::keys::{self, APP};
 use crate::look;
@@ -194,12 +195,12 @@ fn draw(
         vec2(SQUARE, SQUARE),
     );
     let new = square(ui, face, (plus, Id::unique("a new tab")), off.is_none());
-    new.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), "New tab"));
+    new.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), tr!("New tab")));
     stroke(ui, face, plus.center(), [vec2(5.0, 0.0), vec2(0.0, 5.0)]);
     if new.clicked() {
         does.push(Do::New);
     }
-    new.on_hover_text(format!("New tab ({})", keys::NEW_TAB.text(ui.ctx())));
+    new.on_hover_text(tr!("New tab ({key})", key = keys::NEW_TAB.text(ui.ctx())));
     does
 }
 
@@ -273,13 +274,17 @@ fn one(
     let top = slot.center().y - text.size().y / 2.0;
     ui.painter().galley(pos2(left, top), text, ink);
     let named = match tab.unsaved {
-        true => format!("{}, not saved", tab.name),
+        true => tr!("{name}, not saved", name = tab.name),
         false => tab.name.clone(),
     };
     response.widget_info(|| WidgetInfo::selected(Role::Tab, off.is_none(), front, &named));
     let shut = square(ui, face, (cross, id.with("shut")), off.is_none());
     shut.widget_info(|| {
-        WidgetInfo::labeled(Role::Button, off.is_none(), format!("Close {}", tab.name))
+        WidgetInfo::labeled(
+            Role::Button,
+            off.is_none(),
+            tr!("Close {name}", name = tab.name),
+        )
     });
     let diagonal = 4.0;
     let cross = [vec2(diagonal, diagonal), vec2(diagonal, -diagonal)];
@@ -288,7 +293,7 @@ fn one(
         Some(place) => response.on_hover_text(place),
         None => response,
     };
-    (response, shut.on_hover_text("Close the tab"))
+    (response, shut.on_hover_text(tr!("Close the tab")))
 }
 
 /// A square that is pressed, washed under the pointer. The keys have their own way to what it does.

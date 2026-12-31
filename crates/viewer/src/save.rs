@@ -22,10 +22,11 @@ use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge::{self, Files};
 use escapement_tickwave_import::saleae::SampleRate;
 use escapement_tickwave_import::sidecar;
+use escapement_tickwave_words::tr;
 
 use crate::annotation_bundle;
 use crate::capture_words::{failed, merge_report, stored, took};
-use crate::carry::{self, Axis, Carried, Decoders, Kept, Opens, Redone, Saved};
+use crate::carry::{self, Axis, Carried, CarriedFrom, Decoders, Kept, Opens, Redone, Saved};
 use crate::convert::{Origin, Progress};
 use crate::folders::filename;
 use crate::merge::Input;
@@ -168,7 +169,8 @@ fn save(plan: CapturePlan, progress: &Progress, cancelled: &AtomicBool) -> Resul
         destination,
     } = plan;
     let name = filename(&destination);
-    let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
+    let could_not =
+        |why: &dyn std::fmt::Display| tr!("Could not save {file}: {why}", file = name, why);
     refuse_read(&destination, origin.files.iter().map(Item::read_from))?;
     let mut out = Staged::replacing(&destination).map_err(|e| could_not(&e))?;
     let (seconds, stored_words) = match first {
@@ -242,7 +244,11 @@ fn with_files(
         .map(|(out, _)| out)
         .map_err(|e| {
             let name = filename(destination);
-            format!("{name} couldn't be saved with what's on it: {e}")
+            tr!(
+                "{file} couldn't be saved with what's on it: {why}",
+                file = name,
+                why = e
+            )
         })
 }
 
@@ -253,9 +259,9 @@ fn refuse_read<'a>(
     reads: impl IntoIterator<Item = Option<&'a Path>>,
 ) -> Result<(), String> {
     match (reads.into_iter().flatten()).find(|read| same_file(read, destination)) {
-        Some(read) => Err(format!(
-            "Choose another file to save to: {} stays as it is.",
-            filename(read)
+        Some(read) => Err(tr!(
+            "Choose another file to save to: {name} stays as it is.",
+            name = filename(read)
         )),
         None => Ok(()),
     }
@@ -280,7 +286,8 @@ fn save_merge(
 ) -> Result<Written, String> {
     let destination = &plan.destination;
     let name = filename(destination);
-    let could_not = |why: &dyn std::fmt::Display| format!("Could not save {name}: {why}");
+    let could_not =
+        |why: &dyn std::fmt::Display| tr!("Could not save {file}: {why}", file = name, why);
     let inputs = &plan.inputs;
     let sidecars: Vec<Option<Files>> = (inputs.iter().map(Input::sidecar))
         .collect::<Result<_, _>>()
@@ -357,14 +364,14 @@ impl MergePlan {
             let recipe = annotations::recipe_text(&decoders.tables);
             match recipe.and_then(|recipe| edited(&hand, &op(recipe))) {
                 Ok(with) => hand = with,
-                Err(why) => said.push(format!("The decoders couldn't be kept: {why}")),
+                Err(why) => said.push(tr!("The decoders couldn't be kept: {why}", why)),
             }
             let carried = Carried {
                 decode: decoders.tables,
                 decoders: *left_out,
                 ..Carried::default()
             };
-            said.extend(carry::carried_text(&carried, "the merge"));
+            said.extend(carry::carried_text(&carried, CarriedFrom::Merge));
         }
         let was = annotations::view(&hand, header).ok().flatten();
         if let Some((op, words)) = opens.stored(header, &was.unwrap_or_default()) {
@@ -384,9 +391,9 @@ impl MergePlan {
             return true;
         };
         let (decoders, views) = (self.decoders.is_some(), self.opens.laid.is_some());
-        counts.retain(|(_, what)| match *what {
-            "decoder" => !decoders,
-            "persistence view" => !views,
+        counts.retain(|(_, what)| match what {
+            merge::Held::Decoder => !decoders,
+            merge::Held::View => !views,
             _ => true,
         });
         !counts.is_empty()
@@ -410,7 +417,10 @@ fn carried_or_said(
     let (mut text, mut said) = match notes {
         Some(Ok(carried)) => carried,
         Some(Err(e)) => {
-            let said = format!("The notes on the capture couldn't be carried: {e}");
+            let said = tr!(
+                "The notes on the capture couldn't be carried: {why}",
+                why = e
+            );
             (None, Some(said))
         }
         None => (None, None),
@@ -456,7 +466,7 @@ fn carried(
         length: header.length,
     };
     let c = carry::carry(&notes, &tables, &saved);
-    let said = carry::carried_text(&c, "the capture");
+    let said = carry::carried_text(&c, CarriedFrom::Capture);
     if c.fields.is_empty() && c.decode.is_empty() {
         return Ok((None, said));
     }

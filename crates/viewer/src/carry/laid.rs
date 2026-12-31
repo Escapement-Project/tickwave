@@ -5,10 +5,11 @@ use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::edit::{self, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_present::persistence::{Filed, written};
+use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
 
 use super::{Axis, Opens, rescale, window_in};
 
-const KEPT: &str = "It keeps your persistence views.";
+const KEPT: &str = tr_mark!("It keeps your persistence views.");
 
 /// Every view the sidecar is to have, by the names in the file Save writes.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,16 +64,18 @@ impl Opens {
         );
         let left_out = match laid.left_out {
             0 => None,
-            1 => Some("Left out: 1 persistence view of what isn't kept.".to_owned()),
-            n => Some(format!(
-                "Left out: {n} persistence views of what isn't kept."
+            n => Some(tr_n!(
+                n,
+                "Left out: {n} persistence view of what isn't kept.",
+                "Left out: {n} persistence views of what isn't kept.",
+                n
             )),
         };
         let Some(out) = written(&tables, &filed, header.timebase)? else {
             return Ok((hand.to_owned(), left_out));
         };
         let hand = edit::edit(hand, &Op::Persistence { tables: out }).map_err(|e| e.to_string())?;
-        let kept = (!tables.is_empty()).then(|| KEPT.to_owned());
+        let kept = (!tables.is_empty()).then(|| of(KEPT).to_owned());
         let said: Vec<String> = kept.into_iter().chain(left_out).collect();
         Ok((hand, (!said.is_empty()).then(|| said.join(" "))))
     }
@@ -91,7 +94,7 @@ impl Opens {
                 .map_err(|why| why.join("; "))
         });
         laid.unwrap_or_else(|why| {
-            let said = format!("The persistence views couldn't be kept: {why}");
+            let said = tr!("The persistence views couldn't be kept: {why}", why);
             (hand, Some(said))
         })
     }

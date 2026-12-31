@@ -10,6 +10,7 @@ use escapement_tickwave_egui::view::Recording;
 use escapement_tickwave_egui::view::format::annotations::Persistence;
 use escapement_tickwave_egui::{BindFailure, Expected};
 use escapement_tickwave_render::{Ask, Decode, Error, render_with};
+use escapement_tickwave_words::in_english;
 
 type Opens = dyn FnOnce() -> Result<Recording, BindFailure> + Send;
 
@@ -38,6 +39,10 @@ pub enum Shows {
 impl Figure {
     /// Reads the recording, and decodes it from its start where no record holds the decode.
     pub fn svg(self) -> Result<String, BindFailure> {
+        in_english(|| self.drawn())
+    }
+
+    fn drawn(self) -> Result<String, BindFailure> {
         let tables = self.decoders.to_tables();
         let mut recording = (self.open)()?.with_analyses(tables)?;
         let (window, ask) = match self.shows {

@@ -7,6 +7,7 @@ use eframe::egui::{
     Align, Label, Layout, Pos2, Rect, RichText, Shape, Stroke, Ui, UiBuilder, Vec2, vec2,
 };
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{of, tr_mark};
 
 use super::refused::{self, Refused};
 use super::several::{self, Several};
@@ -17,9 +18,11 @@ use crate::said::{Said, Way};
 use crate::{lines, told};
 
 /// What it says opens: the Open page's words.
-const HINT: &str = "A Logic 2 export's folder, a sigrok .sr, .vcd or .csv file, or a \
-                        .tickwave recording with its sidecar. A .zip of these opens too.";
-const TITLE: &str = "Drop a capture here";
+const HINT: &str = tr_mark!(
+    "A Logic 2 export's folder, a sigrok .sr, .vcd or .csv file, or a \
+     .tickwave recording with its sidecar. A .zip of these opens too."
+);
+const TITLE: &str = tr_mark!("Drop a capture here");
 /// The room inside it, and between what it holds.
 const INSIDE: Vec2 = vec2(24.0, 30.0);
 const APART: f32 = 13.0;
@@ -63,8 +66,8 @@ pub fn show(
     let wide = ui.available_width();
     let within = (wide - 2.0 * INSIDE.x).max(0.0);
     let opens = [
-        words::title(ui, p, TITLE, within),
-        words::quiet(ui, p, HINT, within.min(WIDE)),
+        words::title(ui, p, of(TITLE), within),
+        words::quiet(ui, p, of(HINT), within.min(WIDE)),
     ];
     let tall = WIRE.y + opens.iter().map(|g| g.size().y).sum::<f32>() + ways::TALL;
     let tall = tall + 3.0 * APART;

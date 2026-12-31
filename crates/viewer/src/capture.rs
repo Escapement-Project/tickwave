@@ -56,7 +56,7 @@ use escapement_tickwave_egui::{
 use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
-use escapement_tickwave_words::in_english;
+use escapement_tickwave_words::{in_english, of, tr, tr_mark};
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::begun::Begun;
@@ -108,7 +108,7 @@ use crate::undo::{NO_PRESS, SETUP_TAKEN};
 /// Seconds of input time an open, or the plot's data, may take before the window says it is
 /// still loading: the web's `STALL_MS`.
 pub const STALL: f64 = 5.0;
-pub const STILL_LOADING: &str = "Still loading after 5 s.";
+pub const STILL_LOADING: &str = tr_mark!("Still loading after 5 s.");
 
 pub struct Capture {
     /// What its bytes are read from, and where it stands among the files.
@@ -287,8 +287,8 @@ fn scroll_rows(ui: &egui::Ui, shown: &Shown) {
 }
 
 /// The lane's words where no annotation lies on a channel shown: the web's `EMPTY_LANE`.
-const CURSORS: &str = "The cursors asked for are outside the tick range.";
-const EMPTY_LANE: &str = "No notes on the channels shown";
+const CURSORS: &str = tr_mark!("The cursors asked for are outside the tick range.");
+const EMPTY_LANE: &str = tr_mark!("No notes on the channels shown");
 
 impl Capture {
     /// The recording at `path`, with the sidecar `annotations` or the one beside it; or why it
@@ -312,13 +312,13 @@ impl Capture {
         let read_at = SystemTime::now();
         let name = source.name();
         let other = |why: &dyn std::fmt::Display| Failure::Other {
-            message: format!("Could not open {name}: {why}"),
+            message: tr!("Could not open {name}: {why}", name, why),
         };
         let size = match source.file() {
             Some(file) => {
                 let metadata = file.metadata().map_err(|error| other(&error))?;
                 if !metadata.is_file() {
-                    return Err(other(&"Choose a capture file"));
+                    return Err(other(&tr!("Choose a capture file")));
                 }
                 metadata.len()
             }
@@ -1025,21 +1025,36 @@ impl Capture {
         let notes = self.annotating.editing.document();
         let written = matches!(self.stage, Stage::Saved(_));
         (notes.and_then(|d| d.last_saved(!self.opens_otherwise())))
-            .or_else(|| written.then(|| format!("Saved {}", self.name())))
+            .or_else(|| written.then(|| tr!("Saved {file}", file = self.name())))
     }
 
-    /// Where Save puts the notes, the decoders and how it opens, after those words.
+    /// What Save says it does with the notes, the decoders and how it opens.
     pub fn saves_to(&self) -> String {
         match (self.annotating.own_sidecar(), self.source.file()) {
             (Some((sidecar, true)), Some(recording))
                 if sidecar.path.parent() == recording.parent() =>
             {
-                format!("to {}, beside the recording", filename(&sidecar.path))
+                tr!(
+                    "Save the notes, the decoders and how it opens to {file}, beside the recording",
+                    file = filename(&sidecar.path)
+                )
             }
-            (Some((sidecar, true)), _) => format!("to {}", filename(&sidecar.path)),
-            (Some((sidecar, false)), _) => format!("as {}", filename(&sidecar.path)),
-            (None, Some(recording)) => format!("in {}", filename(recording)),
-            (None, None) => format!("as {}", self.name()),
+            (Some((sidecar, true)), _) => tr!(
+                "Save the notes, the decoders and how it opens to {file}",
+                file = filename(&sidecar.path)
+            ),
+            (Some((sidecar, false)), _) => tr!(
+                "Save the notes, the decoders and how it opens as {file}",
+                file = filename(&sidecar.path)
+            ),
+            (None, Some(recording)) => tr!(
+                "Save the notes, the decoders and how it opens in {file}",
+                file = filename(recording)
+            ),
+            (None, None) => tr!(
+                "Save the notes, the decoders and how it opens as {file}",
+                file = self.name()
+            ),
         }
     }
 
@@ -1067,7 +1082,7 @@ impl Capture {
     fn unread(&self) -> Option<String> {
         let waits = self.annotating.wants.is_some();
         let reads = matches!(self.annotating.editing, Editing::Loading { .. });
-        (waits && reads).then(|| "Reading the sidecar…".to_owned())
+        (waits && reads).then(|| tr!("Reading the sidecar…").to_owned())
     }
 
     /// Asks whether to put the notes, the decoders and the persistence views back as they were last
@@ -1450,7 +1465,7 @@ impl Capture {
             .or_else(|| {
                 self.viewer
                     .failure()
-                    .map(|why| format!("Data did not load: {why}"))
+                    .map(|why| tr!("Data did not load: {why}", why))
             })
             .or_else(|| self.navigating.problem.clone())
             .or_else(|| Some(self.annotating.editing.document()?.problem()?.to_owned()))
@@ -1459,12 +1474,12 @@ impl Capture {
                 self.decoding
                     .problem
                     .as_ref()
-                    .map(|p| format!("Decoders: {p}"))
+                    .map(|why| tr!("Decoders: {why}", why))
             })
             .or_else(|| {
                 let (decode, _) = self.decoding.decode.as_ref()?;
                 (decode.failure().or_else(|| decode.left_out()))
-                    .map(|problem| format!("Decoders: {problem}"))
+                    .map(|why| tr!("Decoders: {why}", why))
             })
     }
 
@@ -1473,9 +1488,10 @@ impl Capture {
     pub fn annotation_failure(&self) -> Option<String> {
         let p = self.annotating.problems.as_ref()?;
         let path = p.path.display();
-        Some(format!(
-            "Could not load annotations from {path}: {}",
-            p.lines.join("; ")
+        Some(tr!(
+            "Could not load annotations from {file}: {why}",
+            file = path,
+            why = p.lines.join("; ")
         ))
     }
 
@@ -1714,7 +1730,7 @@ impl Capture {
             graph = graph.notes(Notes::Always);
             // A picture says nothing of where a note could go.
             if !self.picture.next() {
-                graph = graph.empty_notes(EMPTY_LANE);
+                graph = graph.empty_notes(of(EMPTY_LANE));
             }
         }
         graph = graph.writing(written);

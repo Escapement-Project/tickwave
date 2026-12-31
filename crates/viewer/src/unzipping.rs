@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_words::tr;
 
 use crate::folders::filename;
 use crate::navigation::OpenAt;
@@ -50,7 +51,8 @@ impl Unzipping {
             }
             Ok(taken)
         });
-        let result = started.map_err(|why| format!("Could not start unzipping {names}: {why}"))?;
+        let result = started
+            .map_err(|why| tr!("Could not start unzipping {name}: {why}", name = names, why))?;
         Ok(Self {
             names,
             folder,

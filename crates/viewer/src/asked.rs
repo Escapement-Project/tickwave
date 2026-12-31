@@ -7,13 +7,14 @@ use std::time::SystemTime;
 
 use eframe::egui;
 use escapement_tickwave_viewing::{ANSWERED_WITHIN, Listener, Places, Reply, now};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use crate::behind::Behind;
 use crate::capture::Showing;
 use crate::tab::Tab;
 
 /// What the eye by the recording's name says, before the time.
-pub const READ: &str = "A program on this computer has read what this viewer shows";
+pub const READ: &str = tr_mark!("A program on this computer has read what this viewer shows");
 
 /// What the reader is told of the programs that read what the window shows.
 #[derive(Default)]
@@ -133,12 +134,17 @@ impl Asking {
     /// What the reader is told of it.
     pub fn read(&self) -> Read {
         let line = match (&self.last, &*lock(&self.listening)) {
-            (Some(last), _) => format!("Last at {last}, by `tickwave viewing`"),
-            (None, Listening::Cant(why)) => format!("They can't read it: {why}"),
-            (None, _) => "Not since the viewer opened".into(),
+            (Some(last), _) => tr!("Last at {time}, by `tickwave viewing`", time = last),
+            (None, Listening::Cant(why)) => tr!("They can't read it: {why}", why),
+            (None, _) => tr!("Not since the viewer opened").into(),
         };
-        let said = (self.last.as_ref())
-            .map(|last| format!("{READ}. Last at {last}, by `tickwave viewing`."));
+        let said = (self.last.as_ref()).map(|last| {
+            tr!(
+                "{read}. Last at {time}, by `tickwave viewing`.",
+                read = of(READ),
+                time = last
+            )
+        });
         Read { line, said }
     }
 }

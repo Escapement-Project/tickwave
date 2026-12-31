@@ -1,6 +1,7 @@
 //! What there is to say of what a tab has open, and what the reader can do about it.
 
 use eframe::egui::Context;
+use escapement_tickwave_words::tr;
 
 use crate::command::{Command, Next};
 
@@ -48,10 +49,10 @@ pub enum Way {
 impl Way {
     pub fn words(self) -> &'static str {
         match self {
-            Way::StopRepair => "Stop repair",
-            Way::Repair(_) => "Repair a copy",
-            Way::Stop => "Stop",
-            Way::Cancel | Way::CancelSave => "Cancel",
+            Way::StopRepair => tr!("Stop repair"),
+            Way::Repair(_) => tr!("Repair a copy"),
+            Way::Stop => tr!("Stop"),
+            Way::Cancel | Way::CancelSave => tr!("Cancel"),
         }
     }
 
@@ -63,7 +64,7 @@ impl Way {
     }
 
     pub fn says(self) -> Option<&'static str> {
-        let copies = "What there is, as a finished recording. This one stays as it is";
+        let copies = tr!("What there is, as a finished recording. This one stays as it is");
         matches!(self, Way::Repair(_)).then_some(copies)
     }
 

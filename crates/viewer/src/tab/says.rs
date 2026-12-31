@@ -2,6 +2,7 @@
 
 use eframe::egui::{Context, Id, Rect};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::tr;
 
 use super::Tab;
 use crate::capture::Capture;
@@ -16,7 +17,7 @@ impl Tab {
     fn says(&self, now: f64) -> Vec<Said> {
         let repairing = self.repairing.as_ref().map(|r| r.line());
         let names = self.unzipping.as_ref().map(|u| &u.names);
-        let unzipping = names.map(|names| format!("Unzipping {names}…"));
+        let unzipping = names.map(|names| tr!("Unzipping {name}…", name = names));
         let opening = self.opening.as_ref().map(|o| o.line(now));
         let under_way = [repairing, unzipping, opening].into_iter().flatten();
         let shown = self.capture.iter().filter(|_| !self.lists());

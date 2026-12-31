@@ -10,6 +10,7 @@ use escapement_tickwave_egui::{
 };
 use escapement_tickwave_import::merge::worked::Change;
 use escapement_tickwave_present::persistence::By;
+use escapement_tickwave_words::tr;
 
 use super::Capture;
 use super::right_click::heading;
@@ -145,10 +146,10 @@ impl Capture {
         heading(ui, &row.is.name, &row.is.whole);
         let idle = !self.saving();
         if let Some(shaping) = self.stage.shaping_mut() {
-            if shaping.lists(channel) && menu_item(ui, idle, Button::new("Rename…")) {
+            if shaping.lists(channel) && menu_item(ui, idle, Button::new(tr!("Rename…"))) {
                 shaping.rename(channel);
             }
-            let current = Button::new("Work out a current from it…");
+            let current = Button::new(tr!("Work out a current from it…"));
             if let Some(key) = shaping.sensor(channel)
                 && menu_item(ui, idle, current)
             {

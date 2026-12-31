@@ -5,23 +5,30 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
-pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
-                                recording, or convert a capture: a Saleae export's folder, a \
-                                sigrok .sr file, or a .vcd or .csv file.";
+use escapement_tickwave_words::{tr, tr_mark, tr_n};
+
+pub const NOTHING_HERE: &str = tr_mark!(
+    "There's nothing here to open or convert. Open a .tickwave \
+     recording, or convert a capture: a Saleae export's folder, a \
+     sigrok .sr file, or a .vcd or .csv file."
+);
 /// What Logic 2's own capture, which it alone reads, is refused with.
-pub const LOGIC2_OWN: &str = "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click \
-                              Options at the bottom right, then Export Raw Data, choose the \
-                              binary format, and open the folder it writes.";
+pub const LOGIC2_OWN: &str = tr_mark!(
+    "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click \
+     Options at the bottom right, then Export Raw Data, choose the \
+     binary format, and open the folder it writes."
+);
 /// What DSView's own capture `name`, which it alone reads, is refused with.
 fn dsview_own(name: &str) -> String {
-    format!(
-        "tickwave doesn't read DSView's own .dsl files. In DSView, open {name}, choose File, then \
-         Export, and open the .csv or .vcd file it writes. If someone sent you {name}, ask them \
-         for that file."
+    tr!(
+        "tickwave doesn't read DSView's own .dsl files. In DSView, open {file}, choose File, then \
+         Export, and open the .csv or .vcd file it writes. If someone sent you {file}, ask them \
+         for that file.",
+        file = name
     )
 }
 pub const SIDECAR_ALONE: &str =
-    "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
+    tr_mark!("Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.");
 
 /// What a set takes, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +103,7 @@ pub fn together(names: &[String], folder: Option<&str>) -> String {
     match (folder, names) {
         (Some(folder), _) => folder.into(),
         (None, [one]) => one.clone(),
-        (None, names) => format!("{} files", names.len()),
+        (None, names) => tr_n!(names.len(), "{n} files", n = names.len()),
     }
 }
 
@@ -244,8 +251,9 @@ pub fn order(a: &str, b: &str) -> Ordering {
         .then_with(|| unequal(ra.iter().zip(&rb).map(|(x, y)| case(x, y))))
 }
 
-pub const ONE_CAPTURE: &str =
-    "Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
+pub const ONE_CAPTURE: &str = tr_mark!(
+    "Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file."
+);
 
 /// A capture's kind, as the converter names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -278,8 +286,8 @@ pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &
 pub fn beside_capture(names: &[String]) -> Vec<(String, String)> {
     let others = names.iter().any(|n| ends(n, CAPTURE) && !csv(n));
     let why = |n: &str| match n {
-        n if sidecar(n) => Some("a sidecar opens only with the recording it names"),
-        n if others && csv(n) => Some("a .csv file converts on its own, so open it alone"),
+        n if sidecar(n) => Some(tr!("a sidecar opens only with the recording it names")),
+        n if others && csv(n) => Some(tr!("a .csv file converts on its own, so open it alone")),
         _ => None,
     };
     (names.iter())
@@ -325,11 +333,13 @@ fn capture_of(
     })
 }
 
-pub const NOTHING_TO_ADD: &str = "There's nothing here to add. Add a .tickwave recording, or a \
-                                  capture: a Saleae export's folder, a sigrok .sr file, or a \
-                                  .vcd or .csv file.";
+pub const NOTHING_TO_ADD: &str = tr_mark!(
+    "There's nothing here to add. Add a .tickwave recording, or a \
+     capture: a Saleae export's folder, a sigrok .sr file, or a \
+     .vcd or .csv file."
+);
 pub const ONE_CAPTURE_TO_ADD: &str =
-    "Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
+    tr_mark!("Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.");
 
 /// What a set added to a merge brings, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]

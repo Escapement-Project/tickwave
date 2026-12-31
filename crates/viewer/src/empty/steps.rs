@@ -9,11 +9,12 @@ use eframe::egui::{
 };
 use escapement_tickwave_desktop::Role;
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::tr_mark;
 
 const WORDS: [&str; 3] = [
-    "Options, at the lower right",
+    tr_mark!("Options, at the lower right"),
     "Export Raw Data",
-    "Binary, not CSV",
+    tr_mark!("Binary, not CSV"),
 ];
 /// Between two of them, and between a drawing and its words.
 const BESIDE: f32 = 12.0;

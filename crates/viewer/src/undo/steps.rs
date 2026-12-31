@@ -4,12 +4,13 @@
 use std::sync::Arc;
 
 use escapement_tickwave_present::persistence::View;
+use escapement_tickwave_words::tr_mark;
 
 use super::RowsStand;
 use crate::setup_stand::SetupStand;
 use crate::sidecar::Agents;
 
-const CHANGED_SINCE: &str = "the sidecar has changed since";
+const CHANGED_SINCE: &str = tr_mark!("the sidecar has changed since");
 
 /// What comes into sight once a step is undone, or made again.
 #[derive(Clone, Debug, PartialEq)]

@@ -15,6 +15,7 @@ use eframe::egui::{
     Ui, UiBuilder, vec2,
 };
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use self::ones::One;
 use self::place::Place;
@@ -52,10 +53,10 @@ const OPEN: f32 = 68.0;
 const FOLD: f32 = 15.0;
 /// How tall its foot is, and what stands there before the links.
 const FOOT: f32 = 32.0;
-const SETTINGS: &str = "Settings…";
-const KEYS: &str = "Keys";
-const CLEAR: &str = "Clear the list";
-const CLEARS: &str = "Also forgets where you left off in each recording";
+const SETTINGS: &str = tr_mark!("Settings…");
+const KEYS: &str = tr_mark!("Keys");
+const CLEAR: &str = tr_mark!("Clear the list");
+const CLEARS: &str = tr_mark!("Also forgets where you left off in each recording");
 
 /// What one of them keeps from frame to frame.
 #[derive(Default)]
@@ -163,7 +164,7 @@ fn address(
     pressed: &mut Vec<Command>,
 ) -> Result<(), &'static str> {
     let quiet = |words: &str| RichText::new(words).color(p.ink_2);
-    let said = ui.label(quiet("From an address"));
+    let said = ui.label(quiet(tr!("From an address")));
     ui.add_space(6.0);
     let mut opens = false;
     ui.horizontal(|ui| {
@@ -174,18 +175,18 @@ fn address(
             field.request_focus();
         }
         lines::in_sight(field.labelled_by(said.id));
-        let open = ui.add_sized(vec2(OPEN, FIELD), Button::new("Open"));
+        let open = ui.add_sized(vec2(OPEN, FIELD), Button::new(tr!("Open")));
         opens = entered || lines::in_sight(open).clicked();
     });
     ui.add_space(8.0);
     ui.scope(|ui| {
         ui.spacing_mut().indent = FOLD;
-        let words = quiet(SIDECARS).text_style(TextStyle::Body);
+        let words = quiet(of(SIDECARS)).text_style(TextStyle::Body);
         let fold = CollapsingHeader::new(words).show_unindented(ui, |ui| {
             ui.add_space(6.0);
             let size = vec2(ui.available_width(), FIELD);
             let (field, entered) = start.given.sidecar_field(ui, size);
-            lines::named(ui, &lines::in_sight(field), SIDECARS);
+            lines::named(ui, &lines::in_sight(field), of(SIDECARS));
             opens |= entered;
         });
         lines::in_sight(fold.header_response);
@@ -200,10 +201,10 @@ fn address(
 /// Those opened before, the last first, and what clears the list.
 fn before(ui: &mut Ui, p: &Palette, recent: &mut Recent, pressed: &mut Vec<Command>) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Opened before").color(p.ink_2));
+        ui.label(RichText::new(tr!("Opened before")).color(p.ink_2));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let clear = lines::in_sight(link(ui, p, CLEAR));
-            if clear.on_hover_text(CLEARS).clicked() {
+            let clear = lines::in_sight(link(ui, p, of(CLEAR)));
+            if clear.on_hover_text(of(CLEARS)).clicked() {
                 pressed.push(Command::Forget);
             }
         });
@@ -230,7 +231,7 @@ fn before(ui: &mut Ui, p: &Palette, recent: &mut Recent, pressed: &mut Vec<Comma
 fn examples(ui: &mut Ui, p: &Palette, sketches: &mut [Option<Sketch>], pressed: &mut Vec<Command>) {
     let first = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
     let mut grid = Grid::of(first, CARDS);
-    let names = EXAMPLES.each_ref().map(|example| example.says);
+    let names = EXAMPLES.each_ref().map(|example| of(example.says));
     let tall = ones::card_height(ui, &names, grid.first.width());
     grid.first.set_height(tall);
     for (k, (name, sketch)) in names.into_iter().zip(sketches).enumerate() {
@@ -285,7 +286,7 @@ impl Grid {
 /// Gives the first.
 fn the_foot(ui: &mut Ui, p: &Palette, at: Rect, pressed: &mut Vec<Command>) -> Response {
     let font = TextStyle::Body.resolve(ui.style());
-    let words = [SETTINGS, KEYS, DOCUMENTS, ABOUT];
+    let words = [SETTINGS, KEYS, DOCUMENTS, ABOUT].map(of);
     let wide: f32 = words.map(|words| text_width(ui, words, &font)).iter().sum();
     let wide = wide + (words.len() - 1) as f32 * links::APART;
     let left = (at.center().x - wide / 2.0).max(at.left());
@@ -295,11 +296,11 @@ fn the_foot(ui: &mut Ui, p: &Palette, at: Rect, pressed: &mut Vec<Command>) -> R
         .layout(Layout::left_to_right(Align::Center));
     let laid = ui.scope_builder(build, |ui| {
         ui.spacing_mut().item_spacing.x = links::APART;
-        let settings = link(ui, p, SETTINGS).on_hover_text(keys::SETTINGS.text(ui.ctx()));
+        let settings = link(ui, p, of(SETTINGS)).on_hover_text(keys::SETTINGS.text(ui.ctx()));
         if settings.clicked() {
             pressed.push(Command::Settings);
         }
-        let every = link(ui, p, KEYS).on_hover_text(keys::EVERY.text(ui.ctx()));
+        let every = link(ui, p, of(KEYS)).on_hover_text(keys::EVERY.text(ui.ctx()));
         if every.clicked() {
             pressed.push(Command::Help(Page::Keys));
         }

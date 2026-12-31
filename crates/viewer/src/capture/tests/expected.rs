@@ -9,6 +9,7 @@ use super::right_click::{says as reads, words};
 use super::*;
 use crate::annotation_bundle;
 use crate::capture::off::Saves;
+use crate::capture::sending::Added;
 
 const BUS: &str = r#"
 [[decode]]
@@ -289,14 +290,14 @@ fn what_is_expected_is_said_of_a_link_after_the_decoders_and_the_notes() {
     assert_eq!(scene.added(), None);
     scene.press("Expect these: No answer from 0x2C");
     scene.until("something to save", |s| s.to_save() == Ok(Saves::Notes));
-    assert_eq!(scene.added(), Some("expected errors"));
+    assert_eq!(scene.added(), Some(Added::ExpectedErrors));
     let mut recipe = scene.decoding.recipe.clone();
     recipe.analyses[0].id = "wire".to_owned();
     let Scene { capture, ctx, .. } = &mut scene;
     capture.decode(ctx, recipe);
     // As one changed in its form is.
     capture.decoding.recipe = Default::default();
-    scene.until("the decoder", |s| s.added() == Some("decoders"));
+    scene.until("the decoder", |s| s.added() == Some(Added::Decoders));
     let Scene { capture, ctx, .. } = &mut scene;
     let note = Op::Insert {
         index: 0,
@@ -307,7 +308,7 @@ fn what_is_expected_is_said_of_a_link_after_the_decoders_and_the_notes() {
         },
     };
     capture.annotating.editing.apply(ctx, note);
-    scene.until("the note", |s| s.added() == Some("notes"));
+    scene.until("the note", |s| s.added() == Some(Added::Notes));
 }
 
 /// Left without a Save, what the reader expects is as they left it, and what the sidecar says

@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::Error;
+use escapement_tickwave_words::{tr, tr_n};
 
 use crate::jobs::landed;
 use crate::navigation::OpenAt;
@@ -13,7 +14,6 @@ use crate::source::{self, Hand, Item, Source};
 
 /// How many columns each is drawn in, about two for each point of its picture.
 const COLUMNS: u16 = 296;
-const WITH: &str = ", with its annotations";
 
 /// A recording of a set, to open with its sidecar's hand-written file.
 #[derive(Clone, Debug)]
@@ -60,12 +60,19 @@ impl Set {
 
     /// What a tab with nothing open but this is called.
     pub fn name(&self) -> String {
-        format!("{} recordings", self.members.len())
+        let n = self.members.len();
+        tr_n!(n, "{n} recording", "{n} recordings", n)
     }
 
     /// The list's lead: the web's `pickTitle`.
     pub fn title(&self) -> String {
-        format!("There are {} here. Choose one to open:", self.name())
+        let n = self.members.len();
+        tr_n!(
+            n,
+            "There is {n} recording here. Choose one to open:",
+            "There are {n} recordings here. Choose one to open:",
+            n
+        )
     }
 
     /// Has one after the other read on a worker, what they look like. Called in each frame that lists
@@ -99,11 +106,13 @@ impl Member {
     fn look(&self, stop: &AtomicBool) -> Sketch {
         let facts = match Sketch::read(&self.source, COLUMNS, stop) {
             Ok(mut sketch) => {
-                sketch.facts += if self.hand.is_some() { WITH } else { "" };
+                if self.hand.is_some() {
+                    sketch.facts = tr!("{facts}, with its annotations", facts = sketch.facts);
+                }
                 return sketch;
             }
-            Err(Error::Unfinished) => "Cut off before its end",
-            Err(_) => "It doesn't open",
+            Err(Error::Unfinished) => tr!("Cut off before its end"),
+            Err(_) => tr!("It doesn't open"),
         };
         Sketch {
             facts: facts.into(),

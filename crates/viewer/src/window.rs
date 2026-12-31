@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 
 use eframe::egui::{Context, ViewportCommand};
+use escapement_tickwave_words::tr;
 
+use crate::capture_words::listed;
 use crate::files::{Taken, only_sidecars};
 use crate::handed::Given;
 use crate::leaving::Leave;
@@ -107,7 +109,7 @@ impl App {
         let Some(words) = &self.shared.over_all else {
             return;
         };
-        let answers = ["Close without saving", "Keep editing"];
+        let answers = [tr!("Close without saving"), tr!("Keep editing")];
         let palette = &self.shared.palettes[theme];
         let Some(answer) = question::ask(ctx, palette, words, &answers, 1) else {
             return;
@@ -186,7 +188,7 @@ impl App {
     pub(crate) fn asker(&self) -> Option<String> {
         let by = self.tab.by.filter(|_| self.tab.set.is_none())?;
         let tab = self.behind.row(&self.tab).find(|tab| tab.id == by)?;
-        Some(tab.name())
+        Some(tr!("Back to {name}", name = tab.name()))
     }
 
     fn place_of(&self, tab: TabId) -> usize {
@@ -315,10 +317,8 @@ fn on_disk(items: &[Item], recording: usize, sidecar: &[usize]) -> Option<Given>
 }
 
 fn over_all(names: &[&str]) -> String {
-    let names = match names {
-        [] => String::new(),
-        [one] => (*one).into(),
-        [most @ .., last] => format!("{} and {last}", most.join(", ")),
-    };
-    format!("{names} have changes that aren't saved. Close the window and lose them?")
+    tr!(
+        "{names} have changes that aren't saved. Close the window and lose them?",
+        names = listed(names)
+    )
 }
