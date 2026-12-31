@@ -11,6 +11,7 @@ use egui::{
 use crate::Palette;
 
 /// The class of the button that does what a dialog is for, for a host with a look for its own.
+/// `escapement-tickwave-desktop`'s `raise_buttons` has one.
 pub const PRIMARY: ClassName = ClassName::from_static("tickwave::prime");
 
 /// The room inside a dialog, which is less in a window narrower than `NARROW`.

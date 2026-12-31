@@ -434,7 +434,7 @@ annotations it had.
 
 `SmallRecording` draws a whole recording in small, for a list of them: up to six of its channels, from its
 first tick to its last. Read one from an open `Recording`, in about two columns for each point it will be
-wide, and paint it in a rect of any size. `to_bytes` and `from_bytes` let you keep it, so that a list shows
+wide, and paint it in a rect of any size. `read` takes the first channels, and `of` those you name. `to_bytes` and `from_bytes` let you keep it, so that a list shows
 its recordings without opening them.
 
 ## A recording being written

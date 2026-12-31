@@ -55,7 +55,9 @@
   `FormAsk` has `Unplace`, which asks you to take your cursors away. `Palette::from(&Face)` gives the face's
   text font for `labels`, so your rows' names take another width, and a line of notes is 18 px high.
   A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
-  for words of your own, and `ChannelRow::of` takes them.
+  for words of your own, and `ChannelRow::of` takes them. `SmallRecording::of` draws the channels you name.
+- **`desktop`.** With the `buttons` feature, `raise_buttons` gives a window the buttons that tickwave's own
+  viewer has.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - `format`'s `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the
   annotations how many are done.
