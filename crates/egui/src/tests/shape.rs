@@ -496,6 +496,22 @@ fn a_paint_or_a_note_moves_with_its_channel_and_one_on_channels_apart_stays() {
     check(&h, "drawn from the moved recording's");
 }
 
+/// A note goes with its recording as that is aligned, whatever moves one of its channels has: it's
+/// there in a window that is nowhere near where the file has it.
+#[test]
+fn a_note_is_read_where_its_recordings_alignment_has_it() {
+    let (mut h, _gate) = shaped(bundled(&fixture(), "1", PAINTED), false);
+    let all = viewer(&h).recording(|r| (0..r.channels().len()).collect());
+    let shape = shape(&mut h);
+    shape.set_groups(vec![("one".into(), all)]);
+    shape.set_align(0, SECOND);
+    shape.set_offset(DIO3, PER);
+    h.state_mut().state.window = Window::At(1_250 * MS..1_350 * MS);
+    landed_moved(&mut h);
+    let off = left_of(&h, "every channel") - x_of(&h, 1_300 * MS);
+    assert!((0.0..20.0).contains(&off), "{off} from where it lies");
+}
+
 /// The answer held was read with DIO3 moved alone: a paint on DIO3 and DIO2 goes with them once DIO2
 /// has come after, and the note on every channel once they all have.
 #[test]

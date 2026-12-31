@@ -32,7 +32,7 @@ use crate::palette::Palette;
 use crate::probe::{self, Flag, Probed, REST, Reading};
 use crate::rows::{self, Row, Sized};
 use crate::state::{Kept, ShapeState, ViewState, Window, Y};
-use crate::viewer::{Facts, Held, Landed, Measure, Measured, Request, Viewer, raw_whole};
+use crate::viewer::{Facts, Held, Landed, Measure, Measured, Moves, Request, Viewer, raw_whole};
 
 mod ahead;
 mod clocks;
@@ -3060,7 +3060,8 @@ impl<'a> Graph<'a> {
         self.viewer.trims(shape.trims());
         let mut live = shape.moves();
         live.retain(|&(c, _)| c < facts.channels.len());
-        if self.viewer.asked().as_deref() != Some(&live[..]) {
+        let live = Moves::new(live, shape.note_moves(&facts.channels));
+        if self.viewer.asked().as_ref() != Some(&live) {
             self.viewer.shape(live);
             (memory.rest, memory.measured) = (None, None);
         }

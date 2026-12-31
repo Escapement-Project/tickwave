@@ -51,23 +51,6 @@ impl NoteMoves {
         }
     }
 
-    /// Where `Recording::moved` by `moves` has them.
-    pub(crate) fn as_read(moves: &[(usize, i64)], channels: &[ChannelInfo]) -> Self {
-        let by = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
-        let of = |(c, info): (usize, &ChannelInfo)| Channel {
-            name: info.name.clone(),
-            own: by(c),
-            whole: by(c),
-            group: None,
-            left_out: false,
-        };
-        let channels = channels.iter().enumerate().filter(|_| !moves.is_empty());
-        Self {
-            channels: channels.map(of).collect(),
-            groups: Vec::new(),
-        }
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.channels.is_empty()
     }

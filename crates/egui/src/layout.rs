@@ -12,7 +12,7 @@ use crate::column::Placed;
 use crate::note_moves::NoteMoves;
 use crate::rows::Row;
 use crate::state::{Kept, ShapeState};
-use crate::viewer::{Facts, Viewer};
+use crate::viewer::{Facts, Moves, Viewer};
 
 pub(crate) const AXIS_HEIGHT: f32 = 24.0;
 /// Room above and below the key's labels.
@@ -484,11 +484,7 @@ pub(crate) struct Shifts {
 
 impl Shifts {
     /// Those of `channels` as `shape` has them, against `held`'s moves of those moved then.
-    pub(crate) fn since(
-        shape: &ShapeState,
-        channels: &[ChannelInfo],
-        held: &[(usize, i64)],
-    ) -> Self {
+    pub(crate) fn since(shape: &ShapeState, channels: &[ChannelInfo], held: &Moves) -> Self {
         let moved = |c: usize| held.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
         let shifts = (0..channels.len()).map(|c| Shift {
             from: moved(c),
@@ -497,10 +493,7 @@ impl Shifts {
         });
         Self {
             channels: shifts.collect(),
-            notes: [
-                NoteMoves::as_read(held, channels),
-                shape.note_moves(channels),
-            ],
+            notes: [(*held.notes).clone(), shape.note_moves(channels)],
         }
     }
 
