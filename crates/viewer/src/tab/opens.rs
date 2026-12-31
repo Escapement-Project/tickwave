@@ -469,7 +469,7 @@ impl Tab {
                 message: tr!(
                     "Could not open {name}: {why}",
                     name = what.name,
-                    why = "The file reader stopped"
+                    why = tr!("The file reader stopped")
                 ),
             })
         });

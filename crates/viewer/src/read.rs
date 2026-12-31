@@ -9,6 +9,7 @@ use eframe::egui;
 use escapement_tickwave_desktop::{Pending, Stopped};
 use escapement_tickwave_egui::Viewer;
 use escapement_tickwave_egui::view::Recording;
+use escapement_tickwave_words::tr;
 
 /// The least between two reads of the same of a recording that grows, and how many times as long as
 /// the last took.
@@ -87,7 +88,7 @@ impl<Q: Clone + PartialEq + Send + 'static, A: Send + 'static> Read<Q, A> {
             match job.poll() {
                 Some(Ok(answer)) if self.asked.is_some() => self.answer = Some(answer),
                 Some(Err(Stopped)) if self.asked.is_some() => {
-                    self.problem = Some("The measurement reader stopped.".into());
+                    self.problem = Some(tr!("The measurement reader stopped.").into());
                 }
                 None => return,
                 _ => {}

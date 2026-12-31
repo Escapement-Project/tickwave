@@ -283,7 +283,7 @@ impl Reading {
     }
 
     fn poll(&self) -> Option<Result<Catalog, String>> {
-        let stopped = |Stopped| Err("The annotation reader stopped.".into());
+        let stopped = |Stopped| Err(tr!("The annotation reader stopped.").into());
         Some(self.0.poll()?.unwrap_or_else(stopped))
     }
 }

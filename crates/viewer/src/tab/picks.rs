@@ -153,7 +153,7 @@ impl Tab {
         match answer {
             Ok(Some(paths)) => self.picked(shared, ctx, wants, paths),
             Ok(None) => {}
-            Err(Stopped) => self.error = Some("The file dialog stopped.".into()),
+            Err(Stopped) => self.error = Some(tr!("The file dialog stopped.").into()),
         }
     }
 

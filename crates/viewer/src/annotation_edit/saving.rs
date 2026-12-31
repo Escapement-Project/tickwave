@@ -245,7 +245,7 @@ impl Document {
         match picked {
             Ok(Some(path)) => self.write(ctx, path, output, true),
             Ok(None) => {}
-            Err(Stopped) => self.problem = Some("The file dialog stopped.".into()),
+            Err(Stopped) => self.problem = Some(tr!("The file dialog stopped.").into()),
         }
     }
 

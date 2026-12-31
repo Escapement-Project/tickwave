@@ -270,7 +270,7 @@ impl Tab {
         match saved {
             Ok(Ok(())) => {}
             Ok(Err(problem)) => self.error = Some(problem),
-            Err(Stopped) => self.error = Some("The export writer stopped.".into()),
+            Err(Stopped) => self.error = Some(tr!("The export writer stopped.").into()),
         }
     }
 

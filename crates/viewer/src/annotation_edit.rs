@@ -303,7 +303,7 @@ impl Editing {
                     Self::Ready(Box::new(doc))
                 }
                 Ok(Err(error)) => Self::Failed(error),
-                Err(Stopped) => Self::Failed("The annotation reader stopped.".into()),
+                Err(Stopped) => Self::Failed(tr!("The annotation reader stopped.").into()),
             };
         }
         match self {
@@ -956,7 +956,7 @@ impl Document {
                 });
             }
             Ok(Err(why)) => self.failed(after, why),
-            Err(Stopped) => self.failed(after, "The annotation writer stopped.".into()),
+            Err(Stopped) => self.failed(after, tr!("The annotation writer stopped.").into()),
         }
         None
     }
