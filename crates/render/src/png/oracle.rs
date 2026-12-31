@@ -160,6 +160,10 @@ fn cases() -> Vec<(&'static str, Scene)> {
         "testdata/decoders/jtag-dap.tickwave",
         Some("crates/render/tests/sidecars/jtag-dap.annotations.toml"),
     );
+    let uart = open(
+        "testdata/decoders/uart.tickwave",
+        Some("crates/render/tests/sidecars/uart.annotations.toml"),
+    );
     let energy = open("web/fixtures/energy.tickwave", None);
     let overlaid = open(
         "web/fixtures/overlaid.tickwave",
@@ -170,33 +174,20 @@ fn cases() -> Vec<(&'static str, Scene)> {
         Some("crates/render/tests/sidecars/identify-swd-aliases.annotations.toml"),
     );
     let all = |rec: &Recording| (0..rec.channels().len()).collect::<Vec<_>>();
+    let whole = |rec, width| scene(rec, Ask::new(0..rec.length(), all(rec)).width(width));
     vec![
         (
             "swd-transfer",
             scene(&swd, Ask::new(23_000..70_000, all(&swd)).width(660.0)),
         ),
+        ("swd-crowded", whole(&swd, 200.0)),
+        ("jtag-dap", whole(&jtag, 960.0)),
         (
-            "swd-crowded",
-            scene(&swd, Ask::new(0..swd.length(), all(&swd)).width(200.0)),
+            "uart-lines",
+            scene(&uart, Ask::new(0..5_000_000, all(&uart)).width(580.0)),
         ),
-        (
-            "jtag-dap",
-            scene(&jtag, Ask::new(0..jtag.length(), all(&jtag)).width(960.0)),
-        ),
-        (
-            "energy",
-            scene(
-                &energy,
-                Ask::new(0..energy.length(), all(&energy)).width(480.0),
-            ),
-        ),
-        (
-            "overlaid",
-            scene(
-                &overlaid,
-                Ask::new(0..overlaid.length(), all(&overlaid)).width(480.0),
-            ),
-        ),
+        ("energy", whole(&energy, 480.0)),
+        ("overlaid", whole(&overlaid, 480.0)),
         (
             "aliases",
             scene(

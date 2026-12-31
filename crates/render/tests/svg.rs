@@ -212,6 +212,18 @@ fn cases() -> Vec<Case> {
             sidecar: Some(SWD_DECODED),
             decode: Some(&["swd"]),
         },
+        // Two UARTs: the bytes of the faster are too narrow for a letter, so its row says its text a
+        // stretch at a time, and the slower's row says letters.
+        Case {
+            name: "uart-lines",
+            file: UART,
+            channels: &["TX", "RX"],
+            window: Some(0..5_000_000),
+            width: 580.0,
+            oversample: Oversample::default(),
+            sidecar: Some(UART_DECODED),
+            decode: Some(&[]),
+        },
         // The lane of notes over a decode's row: a hand-written span's bracket, an alias's
         // bracket with its item's label after its own, and a missing alias's point, dashed.
         Case {
@@ -234,6 +246,10 @@ const ALIASES: &str = "crates/render/tests/sidecars/identify-swd-aliases.annotat
 const SWD: &str = "testdata/decoders/swd-wait-runs.tickwave";
 const SWD_DECODED: &str = "crates/render/tests/sidecars/swd-wait-runs.annotations.toml";
 const JTAG_DECODED: &str = "crates/render/tests/sidecars/jtag-dap.annotations.toml";
+
+/// The synthetic UART lines, and the sidecar that decodes them.
+const UART: &str = "testdata/decoders/uart.tickwave";
+const UART_DECODED: &str = "crates/render/tests/sidecars/uart.annotations.toml";
 
 /// The synthetic rails and load, and the sidecar that overlays them, as
 /// fixtures/overlaid.bundle.tickwave bundles them.
@@ -2316,6 +2332,52 @@ fn what_went_wrong_is_marked_and_what_is_expected_isnt() {
     let expected = text.replacen("annotations/1.1", "annotations/1.4", 1) + view;
     assert_eq!(faults(&drawn(&expected, near, 640.0)), []);
     assert_eq!(faults(&drawn(&expected, 0..1_040_010, 200.0)), []);
+}
+
+/// A stretch of text has nothing upright over its box: the box's own top and bottom edges are in the
+/// attention ink over the bytes in doubt, and the byte with a framing error has its foot there.
+#[test]
+fn a_stretch_of_text_is_marked_over_its_bytes_and_not_across_its_words() {
+    let both = std::fs::read_to_string(root().join(UART_DECODED)).unwrap();
+    let (tx, _) = both.split_once("\n[[decode]]\nid = \"rx\"").unwrap();
+    let rec = open_with(UART, tx);
+    // TX up to its first long idle: every byte in doubt, and the seventh's stop bit wrong, after which the
+    // line idles for two bits.
+    let ask = Ask::new(0..1_500_000, channels(&rec, &["TX"])).width(320.0);
+    let out = svg(&rec, &ask.decoders(registry()));
+    let doc = roxmltree::Document::parse(&out).unwrap();
+    let of = |class: &str| -> Vec<[f64; 4]> {
+        let rects = (doc.descendants()).filter(|n| n.has_tag_name("rect"));
+        let rects = rects.filter(|n| n.attribute("class") == Some(class));
+        let at = |n| ["x", "y", "width", "height"].map(|a| attr(n, a) / 2.0);
+        rects.map(at).collect()
+    };
+    let boxes = of("s-ink-2");
+    let [[x, y, _, height]] = boxes[..] else {
+        panic!("{boxes:?}");
+    };
+    let (left, right) = plot_edges(&doc);
+    let at = |tick: f64| (left + (right - left) * tick / 1.5e6) / 2.0;
+    assert!((x - at(30_383.0) - 0.5).abs() < 0.02);
+    let mut marked = vec![];
+    for (from, to) in [(30_383.0, 638_021.0), (655_383.0, 1_349_827.0)] {
+        let edge = |y| [at(from), y, at(to) - at(from), 1.0];
+        marked.extend([y - 0.5, y + height - 0.5].map(edge));
+    }
+    let edges = of("f-attention-ink");
+    assert_eq!(edges.len(), marked.len(), "{edges:?}");
+    for (edge, marked) in edges.iter().flatten().zip(marked.iter().flatten()) {
+        assert!((edge - marked).abs() < 0.02, "{edges:?}, {marked:?}");
+    }
+    assert_eq!(of("s-attention-ink"), [] as [[f64; 4]; 0]);
+    let [(x, width, height)] = faults(&out)[..] else {
+        panic!("{:?}", faults(&out));
+    };
+    let foot = [x - at(551_216.0), width - (at(638_021.0) - at(551_216.0))];
+    assert!(
+        foot.iter().all(|by| by.abs() < 0.02) && height == 3.0,
+        "{foot:?}, {height}"
+    );
 }
 
 /// A decoder that the recording's stored view hides has no row, its wires stand as any channels do, and

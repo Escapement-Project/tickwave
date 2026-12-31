@@ -3,7 +3,8 @@
 //! for their rate, its conditions marked along its top, and each bits row where the items start whose
 //! parts it draws; else each item is a box with the fullest label that fits
 //! (`present::first_fitting`), those that overlap sharing their row's height, and its parts and bits in
-//! their bits row. The row that stands for its decoder says what went wrong in the others too.
+//! their bits row. A row that says its items' text (`present::rows_said`) has a box for each stretch of
+//! it in place of theirs. The row that stands for its decoder says what went wrong in the others too.
 //! What a row draws is what the web's decode worker answers it (crates/decode-wasm's
 //! `Session::answer_of`), from the same calls on `present`, once the decode has run to the
 //! recording's end: an image has nothing provisional and nothing left to decode.
@@ -22,8 +23,8 @@ use escapement_tickwave_present::decoding::{
 use escapement_tickwave_present::rows::wires;
 use escapement_tickwave_present::wrong::wrong;
 use escapement_tickwave_present::{
-    Kept, Lanes, candidates, condition, every_cell, first_fitting, heading, part_texts,
-    summary_rows,
+    Kept, Lanes, SAID_APART, SAID_WIDEST, candidates, condition, every_cell, first_fitting,
+    heading, part_texts, rows_said, said_in_row, summary_rows,
 };
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::annotations::roles::Role;
@@ -33,7 +34,7 @@ use escapement_tickwave_view::shade;
 use crate::Error;
 use crate::plot::{LABEL_PX, View, WASH};
 use crate::scene::{Item as Drawn, Paint};
-use crate::text::{Face, Text};
+use crate::text::{Face, Text, elide};
 
 /// The height of the row that stands for a decoder, of its other rows, and of each item where some
 /// share a row's.
@@ -248,8 +249,10 @@ struct Said {
 
 /// An item as its row draws it, in CSS px: its box's left and right, its lane among the `of` that
 /// share the row's height there (None where every lane its row may take holds one it overlaps),
-/// whether it is a condition, whether something went wrong with it, what it says, and its parts.
+/// whether it is a condition, whether something went wrong with it, what it says, and its parts. One
+/// that is `joined` in a stretch draws only its parts.
 struct Boxed {
+    joined: bool,
     cut: bool,
     x0: f64,
     x1: f64,
@@ -260,6 +263,21 @@ struct Boxed {
     wrong: bool,
     said: Option<Said>,
     parts: Vec<Part>,
+}
+
+/// A stretch of a row's text in one box over its items, in CSS px: `cut` where its last item was cut
+/// short, its lane among the `of` that share the row's height there, and from where to where the items lie
+/// that are conditions, and those that something went wrong with.
+struct Stretch {
+    cut: bool,
+    x0: f64,
+    x1: f64,
+    row: usize,
+    lane: usize,
+    of: usize,
+    conditions: Vec<(f64, f64)>,
+    wrong: Vec<(f64, f64)>,
+    said: Option<Said>,
 }
 
 /// A spanned field in a bits row, in axis ticks: its driver, by its place among its decoder's
@@ -281,6 +299,7 @@ pub(crate) struct Answer {
     /// Crowded: its rows' counts in `columns`.
     counted: Option<(Columns, Vec<Counted>)>,
     items: Vec<Boxed>,
+    stretches: Vec<Stretch>,
     /// Where the row that stands for it is marked at its foot, in CSS px across: at the errors that
     /// happened to nothing in it, over what it has there, or at every one where it only counts.
     marks: Vec<(f64, f64)>,
@@ -393,7 +412,7 @@ impl Decode {
             rows.any(|c| c.row == row)
         };
         let lead = lane.schema.lead;
-        let (items, over) = self.placed(k, &src, &meeting, &rows);
+        let (mut placed, over) = self.placed(k, &src, &meeting, &rows);
         let mut marks: Vec<(f64, f64)> = (over.iter())
             .map(|&(start, end)| {
                 let x0 = v.x(start).max(v.layout.left);
@@ -420,13 +439,15 @@ impl Decode {
             per: (window.end - window.start) as f64 / width,
             bit,
         };
-        let items = (items.iter())
+        let stretches = scale.stretches(&lane.schema, &mut placed);
+        let items = (placed.iter())
             .map(|p| scale.boxed(lane, (store, src.items), p, !counts_row(p.row)))
             .collect();
         Answer {
             lost,
             counted: counts,
             items,
+            stretches,
             marks,
         }
     }
@@ -461,6 +482,7 @@ impl Decode {
                 lane: lane.map(|lane| lane - laid.row(item.id.kind).start),
                 of: 1,
                 next: f64::INFINITY,
+                joined: false,
                 wrong: match wrong.items.get(&item.id).and_then(|id| src.items.get(id)) {
                     Some(error) => Went::By(error),
                     None if is_error(item) => Went::Itself,
@@ -486,6 +508,7 @@ impl Decode {
                 lane: Some(0),
                 of: 1,
                 next: f64::INFINITY,
+                joined: false,
                 wrong: Went::Apart,
             });
         }
@@ -507,7 +530,8 @@ enum Went<'a> {
 }
 
 /// An item where its row draws it, before it has a size: from where to where in axis ticks, its lane
-/// among the `of` that share the row's height there, and where the row's next one starts.
+/// among the `of` that share the row's height there, where the row's next one starts, and whether it is
+/// in a stretch of the row's text.
 struct Placed<'a> {
     item: &'a Item,
     row: usize,
@@ -515,6 +539,7 @@ struct Placed<'a> {
     lane: Option<usize>,
     of: usize,
     next: f64,
+    joined: bool,
     wrong: Went<'a>,
 }
 
@@ -553,8 +578,96 @@ struct Scale<'a> {
 }
 
 impl Scale<'_> {
+    /// How wide `text` is in a box.
+    fn width(&self, text: &str) -> f32 {
+        self.text.width(Face::Text400, LABEL_PX as f32, text)
+    }
+
+    /// From where to where the box of `p` goes in the plot, and whether it was cut short in sight.
+    fn across(&self, p: &Placed) -> (f64, f64, bool) {
+        let (v, l) = (self.v, self.v.layout);
+        let x0 = v.x(p.span.0).max(l.left);
+        let x1 = v.x(p.span.1).min(l.right).max(x0 + 1.0);
+        (x0, x1, p.item.cut.is_some() && v.x(p.span.1) <= l.right)
+    }
+
+    /// The room for words in a box from `x0` to `x1`, less what the mark of one `cut` short takes.
+    fn room(&self, (x0, x1, cut): (f64, f64, bool)) -> f64 {
+        let mark = if cut {
+            f64::from(self.width("/")) + PAD
+        } else {
+            0.0
+        };
+        x1 - x0 - 2.0 * PAD - mark
+    }
+
+    /// The stretches of text that rows of `placed` say in place of their items' own words, each of which
+    /// is then `joined`. What ends as the window starts is in none, so it goes from those rows.
+    fn stretches(&self, schema: &Schema, placed: &mut Vec<Placed>) -> Vec<Stretch> {
+        let wide = |p: &Placed| (p.item.id.kind, (p.span.1 - p.span.0) / self.per);
+        let least = || f64::from(self.width(SAID_WIDEST)) + 2.0 * PAD;
+        let rows = rows_said(schema, placed.iter().map(wide), least);
+        let from = self.v.window.start as f64;
+        placed.retain(|p| p.span.1 > from || !rows.contains(&p.row));
+        let mut lanes: BTreeMap<(usize, usize), Vec<&mut Placed>> = BTreeMap::new();
+        for p in placed.iter_mut().filter(|p| rows.contains(&p.row)) {
+            if let Some(lane) = p.lane {
+                lanes.entry((p.row, lane)).or_default().push(p);
+            }
+        }
+        let mut out = vec![];
+        for (at, mut on) in lanes {
+            let items: Vec<_> = (on.iter().map(|p| (p.item, p.span.0..p.span.1))).collect();
+            for said in said_in_row(schema, &items, SAID_APART * self.per) {
+                let of = &mut on[said.items];
+                of.iter_mut().for_each(|p| p.joined = true);
+                out.push(self.stretch(at, of, &said.text));
+            }
+        }
+        out
+    }
+
+    /// The stretch `text` of the items `of` on `lane` of `row`.
+    fn stretch(&self, (row, lane): (usize, usize), of: &[&mut Placed], text: &str) -> Stretch {
+        let last = &of[of.len() - 1];
+        let (x0, ..) = self.across(of[0]);
+        let (_, x1, cut) = self.across(last);
+        let room = self.room((x0, x1, cut));
+        let end = self.v.x(last.next).min(self.v.layout.right);
+        let past = end - x1 - 2.0 * PAD;
+        let wide = f64::from(self.width(text));
+        let said = match wide > room && wide <= past {
+            true => Some((x1 + PAD, text.to_owned(), "ink-2")),
+            false => {
+                (elide(text, room as f32, 1, |t| self.width(t))).map(|text| (x0 + PAD, text, "ink"))
+            }
+        };
+        // Those less than a px apart as one, for no seam to show between them.
+        let runs = |which: &dyn Fn(&Placed) -> bool| {
+            let mut runs: Vec<(f64, f64)> = vec![];
+            for (x0, x1, _) in of.iter().filter(|p| which(p)).map(|p| self.across(p)) {
+                match runs.last_mut() {
+                    Some(run) if run.1 + 1.0 > x0 => run.1 = x1,
+                    _ => runs.push((x0, x1)),
+                }
+            }
+            runs
+        };
+        Stretch {
+            cut,
+            x0,
+            x1,
+            row,
+            lane,
+            of: of.iter().map(|p| p.of).max().unwrap_or(1),
+            conditions: runs(&|p| condition(p.item)),
+            wrong: runs(&|p| !matches!(p.wrong, Went::Well)),
+            said: said.map(|(x, text, ink)| Said { x, text, ink }),
+        }
+    }
+
     /// `p` of `lane` as a box, labelled by `store`, the errors among `errors`; where it is too narrow
-    /// for its words, those go `beside` it, up to the next.
+    /// for its words, those go `beside` it, up to the next. None are looked for where it's `joined`.
     fn boxed(
         &self,
         lane: &Lane,
@@ -565,15 +678,9 @@ impl Scale<'_> {
         let (v, l) = (self.v, self.v.layout);
         let (schema, labels) = (&lane.schema, &lane.labels);
         let item = p.item;
-        let x0 = v.x(p.span.0).max(l.left);
-        let x1 = (v.x(p.span.1).min(l.right)).max(x0 + 1.0);
-        let cut = item.cut.is_some() && v.x(p.span.1) <= l.right;
-        let width = |s: &String| self.text.width(Face::Text400, LABEL_PX as f32, s);
-        let mut room = x1 - x0 - 2.0 * PAD;
-        if cut {
-            room -= f64::from(width(&"/".to_owned())) + PAD;
-        }
+        let (x0, x1, cut) = self.across(p);
         let words: Vec<String> = match p.wrong {
+            _ if p.joined => vec![],
             Went::By(error) => {
                 let both = format!(
                     "{}: {}",
@@ -591,11 +698,11 @@ impl Scale<'_> {
         let condition = condition(item);
         let fitting = |room: f64| {
             let words = words.iter().filter(|_| room > 0.0).cloned();
-            first_fitting(words, room as f32, |s| s, width)
+            first_fitting(words, room as f32, |s| s, |s| self.width(s))
         };
         let past = v.x(p.next).min(l.right) - x1 - 2.0 * PAD;
         let ink = |plain| if wrong { "fault-ink" } else { plain };
-        let said = match fitting(room) {
+        let said = match fitting(self.room((x0, x1, cut))) {
             Some(text) => Some(Said {
                 x: x0 + PAD,
                 text,
@@ -614,6 +721,7 @@ impl Scale<'_> {
         };
         parts.retain(|p| v.x(p.end) >= l.left && v.x(p.start) <= l.right);
         Boxed {
+            joined: p.joined,
             cut,
             x0,
             x1,
@@ -765,7 +873,7 @@ impl Draw<'_> {
         if let Some((columns, rows)) = &answer.counted {
             self.density(*columns, rows, &mut drawn);
         }
-        self.items(&answer.items, &mut drawn);
+        self.items(&answer.items, &answer.stretches, &mut drawn);
         if let Some((top, height)) = self.places.row(self.schema.lead) {
             let (_, foot) = within((top, height), 0, 1);
             drawn
@@ -863,9 +971,10 @@ impl Draw<'_> {
 
     /// The items: boxes outlined in the second ink, a condition in the attention ink, each with what
     /// it says; along the foot of one that something went wrong with, the fault's colour; an item no
-    /// lane holds an overflow mark over its row; and in their bits rows their spanned fields. Fills
-    /// first, then outlines, then text, as the web view batches them.
-    fn items(&self, items: &[Boxed], out: &mut Vec<Drawn>) {
+    /// lane holds an overflow mark over its row; and in their bits rows their spanned fields. And the
+    /// boxes of `stretches`, for the items joined in them. Fills first, then outlines, then text, as the
+    /// web view batches them.
+    fn items(&self, items: &[Boxed], stretches: &[Stretch], out: &mut Vec<Drawn>) {
         let mut layers = Layers::default();
         for item in items {
             if let Some(place) = self.bits(item.row)
@@ -875,7 +984,7 @@ impl Draw<'_> {
                     .iter()
                     .for_each(|part| self.part(part, place.0, &mut layers));
             }
-            let Some(place) = self.places.row(item.row) else {
+            let Some(place) = self.places.row(item.row).filter(|_| !item.joined) else {
                 continue;
             };
             let Some(lane) = item.lane else {
@@ -885,6 +994,11 @@ impl Draw<'_> {
             };
             self.boxed(item, within(place, lane, item.of), &mut layers);
         }
+        for s in stretches {
+            if let Some(place) = self.places.row(s.row) {
+                self.stretch(s, within(place, s.lane, s.of), &mut layers);
+            }
+        }
         out.extend(layers.fills);
         out.extend(layers.outlines);
         out.extend(layers.texts);
@@ -892,7 +1006,6 @@ impl Draw<'_> {
 
     /// `item`'s box, from `y0` to `y1`.
     fn boxed(&self, item: &Boxed, (y0, y1): (f64, f64), layers: &mut Layers) {
-        let s = self.s;
         let (x0, x1) = (item.x0, item.x1);
         let narrow = x1 - x0 < FOOT_FROM;
         let ink = match (item.wrong && narrow, item.condition) {
@@ -906,8 +1019,35 @@ impl Draw<'_> {
             let foot = self.fill(x0, top, x1 - x0, height, "fault-fill");
             layers.fills.push(foot);
         }
-        let mid = (y0 + y1) / 2.0;
-        if item.cut {
+        self.frame((x0, x1, item.cut), (y0, y1), ink, layers);
+        self.said(item.said.as_ref(), (y0, y1), layers);
+    }
+
+    /// `of`'s box from `y0` to `y1`, with a foot under what went wrong, its own top and bottom edges in
+    /// the attention ink over a condition, and its words.
+    fn stretch(&self, of: &Stretch, (y0, y1): (f64, f64), layers: &mut Layers) {
+        let feet = of.wrong.iter();
+        let feet =
+            feet.map(|&(x0, x1)| self.fill(x0, y1 - 1.0 - FOOT, x1 - x0, FOOT, "fault-fill"));
+        layers.fills.extend(feet);
+        self.frame((of.x0, of.x1, of.cut), (y0, y1), "ink-2", layers);
+        for &(x0, x1) in &of.conditions {
+            let edges = [y0, y1 - 1.0].map(|y| self.fill(x0, y, x1 - x0, 1.0, "attention-ink"));
+            layers.outlines.extend(edges);
+        }
+        self.said(of.said.as_ref(), (y0, y1), layers);
+    }
+
+    /// The outline of a box, open at its right with a "/" there where it is of something `cut` short.
+    fn frame(
+        &self,
+        (x0, x1, cut): (f64, f64, bool),
+        (y0, y1): (f64, f64),
+        ink: &'static str,
+        layers: &mut Layers,
+    ) {
+        let (s, mid) = (self.s, (y0 + y1) / 2.0);
+        if cut {
             let (left, right) = ((x0 + 0.5) * s, (x1 - 0.5) * s);
             let (top, bottom) = ((y0 + 0.5) * s, (y1 - 0.5) * s);
             layers.outlines.push(Drawn::Path {
@@ -930,8 +1070,12 @@ impl Draw<'_> {
         } else {
             layers.outlines.push(self.outline((x0, x1), (y0, y1), ink));
         }
-        if let Some(said) = item.said.as_ref().filter(|_| y1 - y0 >= TEXT) {
-            let at = (said.x, mid + 4.0);
+    }
+
+    /// What a box from `y0` to `y1` says, where it's tall enough for words.
+    fn said(&self, said: Option<&Said>, (y0, y1): (f64, f64), layers: &mut Layers) {
+        if let Some(said) = said.filter(|_| y1 - y0 >= TEXT) {
+            let at = (said.x, (y0 + y1) / 2.0 + 4.0);
             self.put(Face::Text400, at, &said.text, said.ink, layers);
         }
     }
@@ -1048,7 +1192,8 @@ fn within((top, height): (f64, f64), lane: usize, of: usize) -> (f64, f64) {
 mod tests {
     use super::*;
     use crate::plot::Layout;
-    use escapement_tickwave_decode::KindId;
+    use escapement_tickwave_decode::{Cause, Field, KindId, Status, Value};
+    use escapement_tickwave_decoders::uart::{self, BYTE, CHAR, DATA, FRAMING};
 
     fn item(at: i64) -> Item {
         Item::new(Id::new(KindId(0), at), at)
@@ -1062,6 +1207,7 @@ mod tests {
             lane,
             of: 1,
             next: f64::INFINITY,
+            joined: false,
             wrong: Went::Well,
         }
     }
@@ -1131,6 +1277,7 @@ mod tests {
             s: 2.0,
         };
         let boxed = |lane| Boxed {
+            joined: false,
             cut: false,
             x0: 100.4,
             x1: 150.0,
@@ -1143,9 +1290,153 @@ mod tests {
             parts: vec![],
         };
         let mut out = vec![];
-        draw.items(&[boxed(Some(0)), boxed(None)], &mut out);
+        draw.items(&[boxed(Some(0)), boxed(None)], &[], &mut out);
         let mark = draw.fill(100.0, layout.rows[0].0, 1.0, PAD, "attention-ink");
         assert_eq!(out[0], mark, "fills come before outlines");
         assert!(matches!(out[1..], [Drawn::Outline { .. }]), "{out:?}");
+    }
+
+    /// How many ticks a CSS px takes in what `stretches` answers: enough that no place is rounded away.
+    const TICKS: f64 = 100.0;
+
+    /// A UART's bytes that send `text` back to back from `x` on, each `wide` px.
+    fn sent(text: &str, x: f64, wide: f64) -> Vec<Item> {
+        let starts = (0..).map(|n| x + f64::from(n) * wide);
+        (text.bytes().zip(starts))
+            .map(|(byte, x)| {
+                let tick = |x: f64| (x * TICKS).round() as i64;
+                let mut item = Item::new(Id::new(BYTE, tick(x)), tick(x));
+                item.end = Some(tick(x + wide));
+                let (value, bits) = (byte.into(), 8);
+                item.fields = vec![
+                    Field::new(DATA, Value::Word { value, bits }),
+                    Field::new(CHAR, Value::Text(char::from(byte).into())),
+                ];
+                item
+            })
+            .collect()
+    }
+
+    /// The stretches a UART's row says of `items` from the px `from` on, those in `wrong` with an error,
+    /// their places in px from the plot's left.
+    fn stretches(items: &[Item], from: f64, wrong: &[usize]) -> Vec<Stretch> {
+        let text = Text::default();
+        let layout = Layout::across(700.0, 40.0);
+        let width = layout.right - layout.left;
+        let window = (from * TICKS) as i64..((from + width) * TICKS) as i64;
+        let v = View {
+            layout: &layout,
+            window: &window,
+        };
+        let scale = Scale {
+            v: &v,
+            text: &text,
+            per: TICKS,
+            bit: 8.0,
+        };
+        let error = Item::new(Id::new(FRAMING, 0), 0);
+        let meets = |i: &Item| i.end.unwrap() >= window.start && i.start < window.end;
+        let mut placed: Vec<Placed> = (items.iter().enumerate())
+            .filter(|(_, i)| meets(i))
+            .map(|(n, i)| {
+                let went = match wrong.contains(&n) {
+                    true => Went::By(&error),
+                    false => Went::Well,
+                };
+                Placed {
+                    wrong: went,
+                    ..placed(i, 1, (i.start as f64, i.end.unwrap() as f64), Some(0))
+                }
+            })
+            .collect();
+        share(&mut placed);
+        let mut stretches = scale.stretches(&uart::schema(), &mut placed);
+        let px = |x: &mut f64| *x = (*x - layout.left).round();
+        for s in &mut stretches {
+            [&mut s.x0, &mut s.x1].into_iter().for_each(px);
+            let runs = s.conditions.iter_mut().chain(&mut s.wrong);
+            runs.for_each(|(x0, x1)| [x0, x1].into_iter().for_each(px));
+            s.said.iter_mut().for_each(|s| px(&mut s.x));
+        }
+        stretches
+    }
+
+    /// A stretch's box, and its words with where they start.
+    type Says<'a> = (f64, f64, Option<(f64, &'a str)>);
+
+    fn says(stretches: &[Stretch]) -> Vec<Says<'_>> {
+        let each = stretches.iter().map(|s| {
+            let said = s.said.as_ref();
+            (s.x0, s.x1, said.map(|s| (s.x, s.text.as_str())))
+        });
+        each.collect()
+    }
+
+    fn wide(text: &str) -> f64 {
+        f64::from(Text::default().width(Face::Text400, LABEL_PX as f32, text))
+    }
+
+    /// Bytes with less room than a "W" needs say their text, whether a "W" is in sight or not, and wider
+    /// ones don't.
+    #[test]
+    fn the_zoom_alone_says_whether_a_row_says_letters_or_lines() {
+        let least = wide("W") + 2.0 * PAD;
+        let text = format!("{}W", "i".repeat(60));
+        for from in [0.0, 600.0] {
+            let count = |wide| stretches(&sent(&text, 0.0, wide), from, &[]).len();
+            assert_eq!([least - 0.1, least + 0.1].map(count), [1, 0], "from {from}");
+        }
+    }
+
+    /// The text starts at the window's left edge, with the byte that is cut off there, and not with one
+    /// that ends there. A silence of 24 px parts it, and one of 23 doesn't.
+    #[test]
+    fn a_stretch_is_what_shows_of_a_line_up_to_a_silence() {
+        for (from, of) in [(0.0, "abcdef"), (25.0, "cdef"), (30.0, "def")] {
+            let shown = stretches(&sent("abcdef", 0.0, 10.0), from, &[]);
+            assert_eq!(says(&shown), [(0.0, 60.0 - from, Some((PAD, of)))]);
+        }
+        let gap = |gap: f64| {
+            let items = [sent("hey ", 0.0, 10.0), sent("you", 40.0 + gap, 10.0)].concat();
+            stretches(&items, 0.0, &[])
+        };
+        assert_eq!(says(&gap(23.0)), [(0.0, 93.0, Some((PAD, "hey you")))]);
+        let two = [
+            (0.0, 40.0, Some((PAD, "hey "))),
+            (64.0, 94.0, Some((67.0, "you"))),
+        ];
+        assert_eq!(says(&gap(24.0)), two);
+    }
+
+    /// Words too long for their box stand beside it where the next box leaves them the room, else they
+    /// are cut, and a box with no room for a letter and the "…" is empty.
+    #[test]
+    fn a_stretchs_words_stand_beside_a_box_too_short_for_them_or_are_cut() {
+        let long = "MMMMMMMM";
+        let room = (wide(long) + 2.0 * PAD).ceil();
+        let after = |wide: f64, room: f64| {
+            let items = [sent(long, 0.0, wide), sent("a", 8.0 * wide + room, 9.0)].concat();
+            let shown = stretches(&items, 0.0, &[]);
+            let said = says(&shown)[0].2;
+            said.map(|(x, text)| (x, text.to_owned()))
+        };
+        assert_eq!(after(5.0, room), Some((40.0 + PAD, long.to_owned())));
+        assert_eq!(after(5.0, room - 1.0), Some((PAD, "MM…".to_owned())));
+        assert_eq!(after(3.0, room - 1.0), None);
+    }
+
+    /// Over the box, what is said of one byte is at its place: that something went wrong with it, and
+    /// that it has a value it can't know.
+    #[test]
+    fn what_is_said_of_one_byte_is_at_its_place_in_the_stretch() {
+        let mut items = sent("abcdef", 0.0, 10.0);
+        for n in [3, 4] {
+            items[n].status = Some(Status::Incomplete(Cause(0)));
+        }
+        let [stretch] = &stretches(&items, 0.0, &[1])[..] else {
+            panic!("one stretch");
+        };
+        assert_eq!(stretch.wrong, [(10.0, 20.0)]);
+        assert_eq!(stretch.conditions, [(30.0, 50.0)]);
     }
 }
