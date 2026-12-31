@@ -19,7 +19,7 @@ export const SUMMARY_PROPERTIES = {
   "--tickwave-open-button-height": "26px",
 } as const;
 
-/** The words of an open view's link to the Open page. */
+/** The words of a view's link to the Open page. */
 export const OPEN_LINK = "Open in tickwave";
 
 type Property = keyof typeof SUMMARY_PROPERTIES;
@@ -74,17 +74,18 @@ export function viewSheet(): string {
   // the button side by side: their words on a line, once with Open's and once with Close's, each
   // word apart from the next by a right-to-left mark, which takes no room and keeps the two from
   // kerning into each other as they don't in boxes of their own. Each side of each box's padding is
-  // taken once by ::after's padding and once by its border; an empty column after the words, the
-  // 1 px borders and the 6 px between boxes. No taller than nothing: ::before keeps the button's
-  // height. A page naming a sidecar too has one Download control, whose menu holds its files, and an
-  // open view the link to the Open page.
+  // taken once by ::after's padding, once by its border and, of a third box, once by its margin; an
+  // empty column after the words, the 1 px borders and the 6 px between boxes. No taller than nothing: ::before keeps the button's
+  // height. A page naming a sidecar too has one Download control, whose menu holds its files. Every
+  // published recording's view has the link to the Open page.
   const pad = v("--tickwave-open-button-padding");
-  const links = (attributes: string, words: string[], extra: string) => {
+  const links = (attributes: string, words: string[]) => {
     const line = words.map((w) => `${w}\\200F `).join("");
     const fixed = 2 * (words.length + 1) + 6 * words.length;
+    const third = words.length > 1 ? ` margin: ${pad}; margin-block: 0;` : "";
     return `${undefinedView(attributes)}::after { content: "${line}${WORDS[0]}\\A ${line}${WORDS[1]}"; white-space: pre;
   display: grid; grid-template-columns: max-content ${fixed}px; border-style: solid; border-color: transparent;
-  border-width: ${pad}; ${extra}border-top-width: 0; border-bottom-width: 0; padding-top: 0; padding-bottom: 0;
+  border-width: ${pad}; border-top-width: 0; border-bottom-width: 0; padding-top: 0; padding-bottom: 0;${third}
   min-height: 0; height: 0; overflow: hidden; }`;
   };
   return `${UNDEFINED} { ${HOST_TEXT}
@@ -94,12 +95,9 @@ ${UNDEFINED} > :where([slot="facts"]) { ${FACTS} }
 ${UNDEFINED}::before, ${UNDEFINED}::after { ${BUTTON}
   border: 1px solid transparent; visibility: hidden; }
 ${UNDEFINED}::before { content: "${WORDS[0]}"; }
-${UNDEFINED}::after { content: "${WORDS[1]}"; }
-${links("[download]", ["Download"], "")}
-${links("[download][annotations]", ["Download ▾"], "")}
-${links("[open]", [OPEN_LINK], "")}
-${links("[open][download]", ["Download", OPEN_LINK], "")}
-${links("[open][download][annotations]", ["Download ▾", OPEN_LINK], "")}
+${links("", [OPEN_LINK])}
+${links("[download]", ["Download", OPEN_LINK])}
+${links("[download][annotations]", ["Download ▾", OPEN_LINK])}
 ${PHONE} { ${UNDEFINED} > :where([slot="title"], [slot="facts"]) { ${WHOLE} } ${UNDEFINED}::before, ${UNDEFINED}::after { ${UNDER} } }
 `;
 }

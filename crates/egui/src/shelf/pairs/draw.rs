@@ -219,8 +219,9 @@ impl Pairs {
         let marks = 3.0 + f32::from(u8::from(scene.exports));
         let marks = marks * (tall + gap);
         let wires = on.from.wires();
-        let listed = scene.listed();
-        let names: Vec<String> = wires.iter().map(|&c| listed(c).to_owned()).collect();
+        let names: Vec<String> = (wires.iter())
+            .map(|&c| scene.channel(c).to_owned())
+            .collect();
         let (names, kinds) = (pick::width(ui, &names), KINDS.map(|kind| kinded(ui, kind)));
         let words = ["From", "to the next"];
         let [first, second] = words.map(|words| {
@@ -273,16 +274,15 @@ impl Pairs {
     ) {
         let (p, scene) = (on.scene.p, on.scene);
         ui.label(RichText::new(words).color(p.ink_2));
-        let listed = scene.listed();
-        let names: Vec<Choice<'_>> = wires.iter().map(|&c| Choice::new(listed(c))).collect();
+        let names: Vec<Choice<'_>> = wires.iter().map(|&c| scene.choice(c)).collect();
         let name = ["From wire", "To wire"][k];
-        let now = scene.channel(to[k].channel);
+        let now = scene.named(to[k].channel);
         let id = ui.scope_id().with(("wire", k));
         let at = wires.iter().position(|&c| c == to[k].channel);
-        let choose = Pick::new(id, listed(to[k].channel), "Wire", &names);
+        let choose = Pick::new(id, now.shown, "Wire", &names);
         let choose = choose.width(wide).most(wide).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
-        icons::named(&button, &format!("{name}: {now}"));
+        icons::named(&button, &format!("{name}: {}", now.whole));
         if let Some(n) = taken {
             to[k].channel = wires[n];
         }
@@ -492,12 +492,17 @@ impl Pairs {
             ui.end_row();
         }
         let mut pressed = None;
-        for (alone, n, says) in &chips {
+        for (alone, n, [says, whole]) in &chips {
             let on = match alone {
                 Some(_) => self.alone == *alone,
                 None => self.widened.is_some() && wider.is_none(),
             };
-            if chip(ui, p, ([n, says], 0), on, 0.0).clicked() {
+            let mut chip = chip(ui, p, ([n, says], 0), on, 0.0);
+            if says != whole {
+                icons::named(&chip, &format!("{n} {whole}"));
+                chip = chip.on_hover_text(whole);
+            }
+            if chip.clicked() {
                 pressed = Some(*alone);
             }
         }
@@ -509,20 +514,24 @@ impl Pairs {
         ui.ctx().request_repaint();
     }
 
-    /// What each of those chips lists, or None for the wider question; how many, and of what.
+    /// What each of those chips lists, or None for the wider question; how many, and of what, with
+    /// the wire's name as shown and whole.
     fn aparts(
         &self,
         on: &On<'_>,
         (ends, pairs): ([PairEnd; 2], &Counted),
-    ) -> Vec<(Option<Alone>, String, String)> {
-        let (scene, listed) = (on.scene, on.scene.listed());
+    ) -> Vec<(Option<Alone>, String, [String; 2])> {
+        let scene = on.scene;
+        let says = |end: usize, says: &dyn Fn(&str) -> String| {
+            let name = scene.named(ends[end].channel);
+            [says(name.shown), says(name.whole)]
+        };
         let mut chips = Vec::new();
         for (k, left) in pairs.alone.iter().enumerate() {
             // Of one wire each edge between two pairs is of both.
             if left.count > 0 && ends[0].channel != ends[1].channel {
-                let end = ends[k];
-                let (name, kind) = (listed(end.channel), edges(end.kind, left.count));
-                let says = format!("{name} {kind} in no pair");
+                let kind = edges(ends[k].kind, left.count);
+                let says = says(k, &|name| format!("{name} {kind} in no pair"));
                 chips.push((Some(Alone::End(k)), format_count(left.count as i64), says));
             }
         }
@@ -530,23 +539,26 @@ impl Pairs {
             let n = pairs.unsure.count;
             let edges = edges(EdgeKind::Edge, n);
             let says = format!("{edges} whose partner may not be recorded");
-            chips.push((Some(Alone::Unsure), format_count(n as i64), says));
+            let n = format_count(n as i64);
+            chips.push((Some(Alone::Unsure), n, [says.clone(), says]));
         }
         let cut = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, scene.timebase));
         let (n, says) = if let Some(wider) = &pairs.wider {
             let shortest = pairs.unit.format(wider.shortest.ticks, scene.timebase);
-            let name = listed(ends[wider.end].channel);
             let under = match (&self.limit, cut.and_then(|cut| pairs.wider_past(cut))) {
                 (Some(limit), Some(past)) => {
                     format!(", {} under {}", format_count(past.under as i64), limit.says)
                 }
                 _ => String::new(),
             };
-            let says = format!("with both edges of {name}, the shortest {shortest}{under}");
+            let past = format!("the shortest {shortest}{under}");
+            let says = says(wider.end, &|name| {
+                format!("with both edges of {name}, {past}")
+            });
             (wider.count, says)
         } else if let Some((end, _)) = self.widened {
-            let name = listed(ends[end].channel);
-            (pairs.count, format!("with both edges of {name}"))
+            let says = says(end, &|name| format!("with both edges of {name}"));
+            (pairs.count, says)
         } else {
             return chips;
         };
@@ -615,18 +627,17 @@ impl Pairs {
         let channels = &scene.facts.channels;
         let one = (a.channel == b.channel).then_some(a.channel);
         let other = |c: &usize| channels[*c].unavailable.is_none() && Some(*c) != one;
-        let listed = scene.listed();
-        let own = one.map_or(BOTH_WIRES, &listed);
         let others: Vec<usize> = (0..channels.len()).filter(other).collect();
-        let mut choices = vec![Choice::new(own)];
-        choices.extend(others.iter().map(|&c| Choice::new(listed(c))));
-        let now = self.wire.map_or(own, &listed);
+        let mut choices = vec![one.map_or(Choice::new(BOTH_WIRES), |c| scene.choice(c))];
+        choices.extend(others.iter().map(|&c| scene.choice(c)));
+        let now = (self.wire.or(one)).map(|c| scene.named(c));
+        let now = now.map_or([BOTH_WIRES; 2], |now| [now.shown, now.whole]);
         let id = ui.scope_id().with("trace");
         // After both wires' own.
         let at = (self.wire).map_or(Some(0), |c| Some(1 + others.iter().position(|&o| o == c)?));
-        let choose = Pick::new(id, now, "Channel", &choices).current(at);
+        let choose = Pick::new(id, now[0], "Channel", &choices).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
-        icons::named(&button, &format!("Channel: {now}"));
+        icons::named(&button, &format!("Channel: {}", now[1]));
         button.on_hover_text("The channel of the small traces");
         if let Some(k) = taken {
             self.wire = k.checked_sub(1).map(|k| others[k]);

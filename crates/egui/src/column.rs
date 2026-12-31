@@ -138,7 +138,7 @@ impl Placed {
 }
 
 /// Rows that move as one: their places in the order, where they lie down the graph, the channels
-/// they stand for, in the host's order, and a name for them.
+/// they stand for, in the host's order, and a name for them, a channel's whole.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Block {
     pub rows: Range<usize>,

@@ -6,8 +6,9 @@
 
 import type { Analysis } from "../annotations.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, DecoderInfo, LinesInfo, Progress, SettingInfo } from "../decode/protocol.ts";
+import type { Names } from "../render/names.ts";
 import { moduleOf, type Addable } from "./add-list.ts";
-import { el } from "./dom.ts";
+import { cutChosen, el, optionOf } from "./dom.ts";
 import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
@@ -24,7 +25,7 @@ export interface DecoderFormHost {
   decoding(): { readonly analyses: Analyses | null; readonly aliases: Aliases | null; readonly progress: readonly Progress[] };
   /** Makes a change: answered once it is made, or refused with why in the analyses' `refused`. */
   change(change: Change): Promise<void>;
-  names(): ReadonlyMap<string, string>;
+  readonly names: Names;
   /** Whether the recording's tables hold analysis `id`. */
   tabled(id: string): boolean;
   pictured(): Pictured | null;
@@ -96,11 +97,12 @@ const citedId = (citation: string) => citation.split("/")[0];
 
 /** A port's choices: each channel by the name it shows under, its value its recorded name, with its
  * edges in all where they are known. */
-const channelOptions = (a: Analyses, names: ReadonlyMap<string, string>): HTMLOptionElement[] =>
+const channelOptions = (a: Analyses, names: Names): HTMLOptionElement[] =>
   a.channels.map((c, k) => {
     const n = a.edges[k] ?? null;
-    const shown = names.get(c) ?? c;
-    return new Option(n === null ? shown : `${shown} (${n.toLocaleString("en-US")} ${n === 1 ? "edge" : "edges"})`, c);
+    const counted = n === null ? "" : ` (${n.toLocaleString("en-US")} ${n === 1 ? "edge" : "edges"})`;
+    const { shown, whole } = names.of(c);
+    return optionOf({ shown: shown + counted, whole: whole + counted }, c);
   });
 
 /** A wire or a setting, and what its decoder says of it. */
@@ -206,7 +208,7 @@ export class DecoderForm {
     const { analyses: a, aliases, progress } = this.#host.decoding();
     if (!a || this.gone || this.#still) return;
     const k = a.analyses.findIndex((x) => x.id === this.id);
-    const drawn = JSON.stringify([this.#info ?? this.#add!.id, a.channels, a.edges, aliases?.lines ?? [], this.#held, this.#lines, this.#name, this.#refused, this.#refusedKey, [...this.#host.names()], this.#yours.has(this.id ?? ""), k < 0 ? null : this.#host.place(k)]);
+    const drawn = JSON.stringify([this.#info ?? this.#add!.id, a.channels, a.edges, aliases?.lines ?? [], this.#held, this.#lines, this.#name, this.#refused, this.#refusedKey, [...this.#host.names.shown], this.#yours.has(this.id ?? ""), k < 0 ? null : this.#host.place(k)]);
     if (drawn !== this.#drawn) {
       this.#drawn = drawn;
       const active = (this.el.getRootNode() as ShadowRoot | Document).activeElement as HTMLElement | null;
@@ -272,7 +274,7 @@ export class DecoderForm {
     const from = tables.map(({ table }) => moduleOf(table.decoder)).find((f) => f !== undefined);
     if (from !== undefined) out.push(el("p", "quiet line", `from ${from}`));
     if (info) {
-      const why = whyNone(info.inputs, a.channels, a.edges, this.#host.names());
+      const why = whyNone(info.inputs, a.channels, a.edges, this.#host.names.shown);
       const decoded = el("p", "quiet line figures");
       decoded.dataset.pass = "";
       if (why !== null) decoded.dataset.whyNone = why;
@@ -407,12 +409,13 @@ export class DecoderForm {
       if (p.about) label.title = p.about;
       const none = new Option("none", "");
       none.disabled = !p.optional;
-      select.append(none, ...channelOptions(a, this.#host.names()));
+      select.append(none, ...channelOptions(a, this.#host.names));
       select.value = typeof chosen === "string" ? chosen : "";
       // The count of the one chosen would be cut off: it is the field's title.
       if (typeof chosen === "string" && select.selectedIndex > 0) {
         const own = select.options[select.selectedIndex];
-        [select.title, own.text] = [own.text, this.#host.names().get(chosen) ?? chosen];
+        [select.title, own.text] = [(own.title ||= own.text), this.#host.names.of(chosen).shown];
+        cutChosen(select);
       }
       select.addEventListener("change", () => put(p.name, select.value || null, select.dataset.key!));
       const at = `${t} ${p.name}`;

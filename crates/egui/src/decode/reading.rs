@@ -104,7 +104,7 @@ pub(super) fn more(
     if !cell.intersects(ui.clip_rect()) {
         return;
     }
-    let wires = wires.iter().map(|&c| of.name(c));
+    let wires = wires.iter().map(|&c| of.name(c).shown);
     let decoders = analyses.iter().map(|&k| of.r.lanes[k].name.as_str());
     let names: Vec<&str> = wires.chain(decoders).collect();
     let says = match cited.all {

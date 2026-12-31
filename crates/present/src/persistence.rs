@@ -32,10 +32,29 @@ const CLOCKS: [&str; 5] = ["scl", "sck", "tck", "clk", "clock"];
 pub struct Channel {
     pub name: String,
     pub shown: String,
+    /// Its whole name, where `shown` is a short one.
+    #[serde(default)]
+    pub whole: Option<String>,
     pub digital: bool,
     /// An analog or a derived channel's unit.
     pub unit: Option<String>,
     pub edges: u64,
+}
+
+/// The name of a channel to say: the one it's shown by, or the whole one, for what is read out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Shown,
+    Whole,
+}
+
+impl Channel {
+    pub fn called(&self, by: By) -> &str {
+        match (&self.whole, by) {
+            (Some(whole), By::Whole) => whole,
+            _ => &self.shown,
+        }
+    }
 }
 
 /// A decoder that runs: `on` its ports, each with its channel's name, those of the decoder under
@@ -229,14 +248,14 @@ impl Holds {
         rows
     }
 
-    fn shown<'a>(&'a self, name: &'a str) -> &'a str {
-        self.channel(name).map_or(name, |c| &c.shown)
+    fn shown<'a>(&'a self, name: &'a str, by: By) -> &'a str {
+        self.channel(name).map_or(name, |c| c.called(by))
     }
 
     /// What `at` takes, one of it: "console byte", "\u{201c}write\u{201d} note", or a wire's name.
-    fn one(&self, at: &Anchor) -> String {
+    fn one(&self, at: &Anchor, by: By) -> String {
         match at {
-            Anchor::Edge { channel, .. } => self.shown(channel).into(),
+            Anchor::Edge { channel, .. } => self.shown(channel, by).into(),
             Anchor::Decoded { analysis, kind } => {
                 let decoder = self.decoders.iter().find(|d| d.id == *analysis);
                 format!("{} {kind}", decoder.map_or(analysis, |d| &d.shown))
@@ -247,16 +266,16 @@ impl Holds {
     }
 
     /// What a view taken at `at` is at: "every rise of SCL", "every console byte".
-    pub fn every(&self, at: &Anchor) -> String {
+    pub fn every(&self, at: &Anchor, by: By) -> String {
         match at {
-            Anchor::Edge { edge, .. } => format!("{} of {}", every(*edge), self.one(at)),
-            _ => format!("every {}", self.one(at)),
+            Anchor::Edge { edge, .. } => format!("{} of {}", every(*edge), self.one(at, by)),
+            _ => format!("every {}", self.one(at, by)),
         }
     }
 
     /// What `n` of what `at` takes are called: "SCL rises", "console byte".
-    pub fn many(&self, at: &Anchor, n: u64) -> String {
-        let one = self.one(at);
+    pub fn many(&self, at: &Anchor, n: u64, by: By) -> String {
+        let one = self.one(at, by);
         match at {
             Anchor::Edge { edge, .. } => format!("{one} {}", edges(*edge, n)),
             _ if n == 1 => one,
@@ -266,23 +285,23 @@ impl Holds {
     }
 
     /// What a view is called: its table's label, else what it is taken at.
-    pub fn named(&self, table: &Persistence) -> String {
-        (table.label.clone()).unwrap_or_else(|| self.many(&table.anchor, 0))
+    pub fn named(&self, table: &Persistence, by: By) -> String {
+        (table.label.clone()).unwrap_or_else(|| self.many(&table.anchor, 0, by))
     }
 
     /// What `table` says of its view that no control shows: its paint, a span it names by an id, and
     /// each trace under an anchor of its own.
-    pub fn besides(&self, table: &Persistence) -> Option<String> {
+    pub fn besides(&self, table: &Persistence, by: By) -> Option<String> {
         let paint = table.paint.as_ref();
         let paint =
-            paint.map(|p| format!("where {} is painted {}", self.shown(&p.channel), p.role));
+            paint.map(|p| format!("where {} is painted {}", self.shown(&p.channel, by), p.role));
         let within = match &table.span {
             Some(SpanOf::Annotation { id }) => Some(format!("within \u{201c}{id}\u{201d}")),
             _ => None,
         };
         let own = table.traces.iter().filter_map(|t| {
-            let at = self.every(t.anchor.as_ref()?);
-            Some(format!("{} at {at}", self.shown(&t.channel)))
+            let at = self.every(t.anchor.as_ref()?, by);
+            Some(format!("{} at {at}", self.shown(&t.channel, by)))
         });
         let says: Vec<String> = paint.into_iter().chain(within).chain(own).collect();
         (!says.is_empty()).then(|| says.join(", "))
@@ -290,13 +309,13 @@ impl Holds {
 
     /// What a picture says that `table`'s view is, where there is nothing to press: "At every rise of
     /// SCL", after its label where it has one, and with what no control shows.
-    pub fn said(&self, table: &Persistence) -> String {
-        let every = self.every(&table.anchor);
+    pub fn said(&self, table: &Persistence, by: By) -> String {
+        let every = self.every(&table.anchor, by);
         let at = match &table.label {
             Some(label) => format!("{label}, at {every}"),
             None => format!("At {every}"),
         };
-        let besides = self.besides(table).map(|says| format!(", {says}"));
+        let besides = self.besides(table, by).map(|says| format!(", {says}"));
         at + &besides.unwrap_or_default()
     }
 

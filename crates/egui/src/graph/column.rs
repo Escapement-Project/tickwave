@@ -350,7 +350,7 @@ impl<'a> Graph<'a> {
             let (name, mut all) = match listing.zip(of) {
                 // The listing knows a row of several by its first alone.
                 Some((l, b)) if channels.len() < 2 => l.blocks[b].clone(),
-                _ => (self.row_name(layout, facts, r), Vec::new()),
+                _ => (self.row_name(layout, facts, r, whole_name), Vec::new()),
             };
             all.extend(channels);
             let at = |c: &usize| self.order.iter().position(|o| o == c);
@@ -726,11 +726,14 @@ impl<'a> Graph<'a> {
             let row = Row::Trace(o.traces.first()?.0);
             let channel = |&(t, _): &(usize, usize)| self.trace_channels().nth(t);
             let channels = o.traces.iter().filter_map(channel).collect();
-            Some((self.row_name(layout, facts, row), channels))
+            Some((self.row_name(layout, facts, row, shown_name), channels))
         });
         let blocks = layout.column.iter().flat_map(|placed| &placed.blocks);
-        let analog = (blocks.enumerate())
-            .filter_map(|(k, b)| Some((b.name.clone(), self.joinable(layout, facts, k)?)));
+        let analog = blocks.enumerate().filter_map(|(k, b)| {
+            let channel = self.joinable(layout, facts, k)?;
+            let row = layout.order[b.rows.start];
+            Some((self.row_name(layout, facts, row, shown_name), channel))
+        });
         InColumn {
             held: named.held.take(),
             places: self.places(layout),

@@ -273,7 +273,7 @@ pub(crate) fn read(
     let probed = Probed {
         row,
         rect,
-        name: f.name(channel).to_owned(),
+        name: f.named(channel).whole.to_owned(),
         reading: Reading {
             channel,
             traces: vec![channel],
@@ -388,7 +388,7 @@ fn read_overlaid<'h>(
         let pen = overlay_pen(f.palette, overlay, place, f.ink, f.pixels_per_point);
         (probed.swatches).push((pen, f.palette.swatch(overlay, place)));
     }
-    probed.name = row_label(overlay, channels.iter().map(|&c| f.name(c)));
+    probed.name = row_label(overlay, channels.iter().map(|&c| f.named(c).whole));
     probed.reading.traces = channels;
     probed
 }

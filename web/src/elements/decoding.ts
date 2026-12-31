@@ -432,7 +432,7 @@ export class Decoding {
         void this.#applyCite();
         void this.#applyShape();
         void this.#applyWays();
-        if (plot.shownNames.size > 0) void this.#applyNames();
+        if (plot.names.shown.size > 0) void this.#applyNames();
         this.#host.layout(true);
         return;
       }
@@ -453,7 +453,7 @@ export class Decoding {
         void this.#applyCite();
         void this.#applyShape();
         void this.#applyWays();
-        if (plot.shownNames.size > 0) void this.#applyNames();
+        if (plot.names.shown.size > 0) void this.#applyNames();
       }
     });
   }
@@ -500,7 +500,7 @@ export class Decoding {
     const decode = this.#decode;
     if (!decode?.bound) return;
     try {
-      await decode.setNames(this.#plot.shownNames);
+      await decode.setNames(this.#plot.names.shown);
     } catch (e) {
       if (this.#decode === decode && !isAbort(e)) this.#host.fail(e);
       return;

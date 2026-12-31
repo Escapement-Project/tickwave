@@ -14,7 +14,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
-use escapement_tickwave_present::persistence::Anchor;
+use escapement_tickwave_present::persistence::{Anchor, By};
 use escapement_tickwave_view::format::annotations::persistence::{Edge, SpanOf};
 
 use super::live::Live;
@@ -198,9 +198,9 @@ fn a_kind_of_note_is_laid_over_itself() {
     h.run_steps(2);
     let lays = &mut h.state_mut().lays;
     lays.show(None);
-    assert_eq!(lays.named().unwrap().1, Some(3));
+    assert_eq!(lays.named(By::Shown).unwrap().1, Some(3));
     lays.noted(notes[1..].to_vec());
-    assert_eq!(lays.named().unwrap().1, None);
+    assert_eq!(lays.named(By::Shown).unwrap().1, None);
 }
 
 /// A host's place beside the strip goes with the strip while such a view is there.
@@ -280,7 +280,7 @@ fn a_view_of_a_recording_being_written_grows_with_it() {
 
     // Left, the foot has its count until more comes.
     until(&mut h, "folded", |h| folded(h).is_some_and(|f| f.complete));
-    let foot = |h: &H| h.state().lays.named().unwrap();
+    let foot = |h: &H| h.state().lays.named(By::Shown).unwrap();
     h.state_mut().lays.show(None);
     h.run_steps(2);
     assert_eq!(foot(&h), ("DIO3 rises".to_owned(), Some(800)));
@@ -352,11 +352,17 @@ fn a_view_taken_at_something_else_has_no_count_of_what_it_was_taken_at() {
     h.state_mut().lays.lay(&at(Edge::Rise), None);
     let n = full(&mut h).anchors[0].folded;
     let lays = &mut h.state_mut().lays;
-    assert_eq!(lays.named(), Some(("DIO3 rises".to_owned(), Some(n))));
+    assert_eq!(
+        lays.named(By::Shown),
+        Some(("DIO3 rises".to_owned(), Some(n)))
+    );
     lays.take_at(&at(Edge::Either));
-    assert_eq!(lays.named(), Some(("DIO3 changes".to_owned(), None)));
+    assert_eq!(
+        lays.named(By::Shown),
+        Some(("DIO3 changes".to_owned(), None))
+    );
     full(&mut h);
-    let now = h.state().lays.named().unwrap().1;
+    let now = h.state().lays.named(By::Shown).unwrap().1;
     assert!(now.is_some_and(|now| now > n), "{now:?}, {n} rises");
 }
 
@@ -462,7 +468,7 @@ fn clocked(rises: i64, pulses: &[i64]) -> Vec<u8> {
 }
 
 /// `clocked`, its wires called `names`, those after the second low throughout.
-fn wired(names: &[&str], rises: i64, pulses: &[i64]) -> Vec<u8> {
+pub fn wired(names: &[&str], rises: i64, pulses: &[i64]) -> Vec<u8> {
     let timebase = Ratio::integer(1_000_000).unwrap();
     let wire = |name: &str| DeclaredChannel::new(name.into(), DeclaredKind::digital(false));
     let source = SourceHeader::new(SourceFormat::Other("t".into()), timebase);

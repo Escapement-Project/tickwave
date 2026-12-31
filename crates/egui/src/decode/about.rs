@@ -63,6 +63,8 @@ pub(crate) struct About {
 #[derive(Clone, Debug)]
 pub(crate) struct Cell {
     pub cell: cells::Cell,
+    /// What is said in place of its text, where that has a channel's short name: with the whole one.
+    pub whole: Option<String>,
     /// Where it lies on the axis.
     pub at: Range<i64>,
     pub driver: Option<String>,
@@ -310,6 +312,7 @@ impl Cell {
             part_elements(an.schema, &an.map, timebase, read, f)
         });
         Self {
+            whole: None,
             at: an.map.axis_saturating(cell.span.start)..an.map.axis_saturating(cell.span.end),
             driver: (cell.driver).map(|d| an.schema.roles[usize::from(d.0)].to_string()),
             fault: part.and_then(|i| Fault::of(r, a, an.items, i)),
