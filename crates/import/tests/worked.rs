@@ -362,7 +362,7 @@ label = "The most it takes"
 }
 
 #[test]
-fn a_digital_one_that_the_notes_name_can_be_made_again() {
+fn a_digital_one_that_a_note_and_a_decoder_name_can_be_made_again() {
     let between = |name: &str, high: &str| Derive {
         name: name.into(),
         rule: Rule::Levels {
@@ -378,6 +378,12 @@ id = "rise"
 start = 30
 channels = ["UP"]
 label = "It comes up"
+
+[[decode]]
+id = "uart"
+decoder = "uart"
+version = 1
+inputs = { line = "UP" }
 "#;
     let files = sidecar(&header.content_id.to_string(), on_it);
     let instead = |by: Derive| Change {
@@ -388,7 +394,8 @@ label = "It comes up"
     let levels = header.channels.last().unwrap().shaping.levels.as_ref();
     assert_eq!(levels.map(|l| (&*l.low, &*l.high)), Some(("1", "3")));
     let files_now = open(Arc::new(new)).unwrap().bundled.unwrap();
-    assert!(files_now["new.annotations.toml"].contains("It comes up"));
+    let hand = &files_now["new.annotations.toml"];
+    assert!(hand.contains("It comes up") && hand.contains(r#"line = "UP""#));
     // Not under another name, nor as an analog channel, which has no edges to name.
     for by in [between("DOWN", "3 V"), sensor("UP", "VSENSE")] {
         let refused = changed(&file, Some(&files), &instead(by)).unwrap_err();
