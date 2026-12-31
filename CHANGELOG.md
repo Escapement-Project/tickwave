@@ -19,6 +19,10 @@
 - **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down
   to 0.8 V. So you can decode a line that you recorded with an analog channel, list its edges and time
   them. It takes a `--sensor`'s channel too, a `--power`'s or a `--difference`'s.
+- **`merge` takes your notes along,** and each recording's decoders, overlays and persistence views. Where
+  two recordings use one name, the later one's gets its file's name in front. What has no place in the
+  merged recording stays behind, and `merge` says how much that was and why.
+- `merge` takes the sidecar beside a recording before the one inside it, as opening the recording does.
 
 ### Recordings and sidecars
 
@@ -33,6 +37,9 @@
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them.
+  `merge` takes an `Output`, which it can read back, and `Input` has the sidecar `beside` a recording.
+  `Note` has other variants.
+- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved.
 
 ## v0.4.0
 
