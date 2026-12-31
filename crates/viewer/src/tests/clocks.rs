@@ -287,7 +287,8 @@ fn save_writes_the_merge_stretched_as_shown() {
     );
 }
 
-/// A Save pressed while the merge is made again writes it as it is held, and what was being made goes.
+/// A Save pressed while the merge is made again writes it as it is held, and what was being made goes
+/// until Shape again.
 #[test]
 fn a_save_meanwhile_is_kept() {
     let ctx = desktop_context();
@@ -312,6 +313,9 @@ fn a_save_meanwhile_is_kept() {
         app.tab.opening.is_none()
     });
     assert!(app.tab.capture.as_ref().unwrap().stage.saved().is_some());
+    in_sheet(&mut app, &ctx, "Shape again");
+    settled(&mut app, &ctx, "the merge made again");
+    assert_eq!(stretched(&app)[ENERGY], stretch);
 }
 
 /// Its trim stays on the samples it was set at, by the recording's own clock, and is written so.

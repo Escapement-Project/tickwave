@@ -309,6 +309,306 @@ fn a_channel_worked_out_moves_with_what_it_is_from() {
     assert_eq!((i, on - i), (of, 2000 - vi));
 }
 
+/// A table of V at 0.2 and 3 V by turns for 20 rows each, W at half of that and I at 1 A and 2 A, shown,
+/// Save writing beside it.
+fn volts_and_amps(dir: &Path) -> (Context, App) {
+    let mut text = "Time [s],V [V],W [V],I [A]\n".to_owned();
+    for i in 0..200 {
+        let row = ["0.2,0.1,1", "3.0,1.5,2"][i / 20 % 2];
+        text += &format!("{:.6},{row}\n", i as f64 * 1e-6);
+    }
+    let table = dir.join("table.csv");
+    std::fs::write(&table, text).unwrap();
+    let (ctx, mut app) = (desktop_context(), app(None));
+    crate::testing::set_save_to(&ctx, dir.join("table.tickwave"));
+    dropping(&mut app, &ctx, &[table]);
+    settled(&mut app, &ctx, "the conversion");
+    (ctx, app)
+}
+
+/// Adds what `make` makes of `from`, the words at its inputs with their channels, as `name`.
+fn make(app: &mut App, ctx: &Context, make: &str, from: &[(&str, &str)], name: &str) {
+    form(app, ctx);
+    press(app, ctx, make);
+    for &(word, channel) in from {
+        choose(app, ctx, word, channel);
+    }
+    typed(app, ctx, "Name", name);
+    press(app, ctx, "Add the row");
+    added(app, ctx);
+}
+
+/// The unit of the channel `name` of what is shown, which its row has too, with its least and its
+/// greatest value.
+fn reads(app: &App, name: &str) -> (String, f64, f64) {
+    let capture = app.tab.capture.as_ref().unwrap();
+    capture.viewer().recording(|r| {
+        let c = r.channel(name).unwrap();
+        if let Some(unit) = capture.stage.shaping().and_then(|s| s.unit_of(c)) {
+            assert_eq!(unit, r.channels()[c].unit, "{name}");
+        }
+        let all = r
+            .statistics(0..r.length(), &AtomicBool::new(false))
+            .unwrap();
+        let of = all.channels[c].as_ref().unwrap();
+        (
+            r.channels()[c].unit.clone(),
+            of.min.unwrap(),
+            of.max.unwrap(),
+        )
+    })
+}
+
+/// A unit typed later is in what is worked out from its channel, on the plot and in the recording Save
+/// writes: a sensor's reading of so many mV is another, and a power has another unit. Undo takes it back
+/// there too.
+#[test]
+fn a_unit_typed_later_is_in_what_is_worked_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    ask(&mut app, &ctx, "C", "V");
+    typed(&mut app, &ctx, "Output at 0", "");
+    press(&mut app, &ctx, "Add the row");
+    added(&mut app, &ctx);
+    make(
+        &mut app,
+        &ctx,
+        "Power",
+        &[("Voltage", "V"), ("Current", "I")],
+        "P",
+    );
+    let both = |app: &App| [reads(app, "C"), reads(app, "P")];
+    let volts = [("A".into(), 0.002, 0.03), ("W".into(), 0.2, 6.0)];
+    assert_eq!(both(&app), volts);
+
+    typed(&mut app, &ctx, "Unit for V", "mV");
+    for _ in 0..5 {
+        quiet(&mut app, &ctx);
+    }
+    assert!(app.tab.opening.is_none(), "not while it's typed");
+    enter(&mut app, &ctx, "Unit for V");
+    added(&mut app, &ctx);
+    let millivolts = [("A".into(), 0.000_002, 0.000_03), ("mW".into(), 0.2, 6.0)];
+    assert_eq!(both(&app), millivolts);
+    let undoes = |app: &App, forth| app.tab.capture.as_ref().unwrap().undoes(forth);
+    assert_eq!(undoes(&app, false), Some("unit changed"));
+    for (forth, reads) in [(false, &volts), (true, &millivolts)] {
+        app.tab.capture.as_mut().unwrap().undo(&ctx, forth);
+        added(&mut app, &ctx);
+        assert_eq!(both(&app), *reads);
+        assert_eq!(undoes(&app, !forth), Some("unit changed"));
+    }
+
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+    assert_eq!(both(&app), millivolts);
+}
+
+/// The unit `unit` typed for V, whose conversion waits at the gate it gives.
+fn held_in(app: &mut App, ctx: &Context, unit: &str) -> Arc<Gate> {
+    let gate = Gate::shut();
+    crate::testing::hold_passes(ctx, Some(Arc::clone(&gate)));
+    super::shaping::type_into(app, ctx, "Unit for V", unit);
+    until(app, ctx, "the conversion begun", |_| {
+        gate.reached.load(Relaxed) > 0
+    });
+    gate
+}
+
+/// What the reader does while that is converted stays: a note, a channel they removed, and the sheet they
+/// opened, with a time half typed in it.
+#[test]
+fn what_is_done_while_a_unit_is_taken_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    let factors = [("Voltage", "V"), ("Current", "I")];
+    for name in ["P", "Q"] {
+        make(&mut app, &ctx, "Power", &factors, name);
+    }
+    let gate = held_in(&mut app, &ctx, "mV");
+    take_away(&mut app, &ctx, "P");
+    edit(&mut app, &ctx, note(0, "late", (10, 20), &["V"]));
+    press_own(&mut app, &ctx, "I");
+    typed(&mut app, &ctx, "Move I by", "3");
+    assert_eq!(reads(&app, "Q").0, "W", "still converting");
+    crate::testing::hold_passes(&ctx, None);
+    gate.open();
+    run_until(&mut app, &ctx, SIZE, "the conversion", |app| {
+        reads(app, "Q").0 == "mW" && app.tab.opening.is_none()
+    });
+    let field = |app: &mut App| {
+        let field = (focused(app, &ctx), nodes(app, &ctx));
+        (field.0, node(&field.1, "Move I by").value.clone())
+    };
+    let is = |text: &str| (Some("Move I by".to_owned()), text.to_owned());
+    assert_eq!(field(&mut app), is("3"));
+    let more = vec![egui::Event::Text(" µs".into())];
+    frame(&mut app, &ctx, more, false, None).drop_without_applying_deltas();
+    assert_eq!(field(&mut app), is("3 µs"));
+    assert_eq!(rows(&app), ["V", "Q", "W", "I"]);
+    run_until(&mut app, &ctx, SIZE, "the note", |app| {
+        app.tab.capture.as_ref().unwrap().annotations() == 1
+    });
+}
+
+/// A unit that one can't be worked out in is said, once, and converts nothing; it's taken as the other
+/// channel gets one that goes with it.
+#[test]
+fn a_unit_that_does_not_go_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    let two = [("This", "V"), ("less", "W")];
+    make(&mut app, &ctx, "Difference", &two, "X");
+    assert_eq!(reads(&app, "X"), ("V".into(), 0.1, 1.5));
+    super::shaping::type_into(&mut app, &ctx, "Unit for V", "mV");
+    let says = "X: a difference is of two channels in one unit, and V is in \"mV\", W in \"V\"";
+    comes(&mut app, &ctx, says);
+    assert!(app.tab.opening.is_none());
+    super::shaping::type_into(&mut app, &ctx, "Unit for W", "mV");
+    added(&mut app, &ctx);
+    assert_eq!(reads(&app, "X"), ("mV".into(), 0.1, 1.5));
+    let said = quiet(&mut app, &ctx);
+    assert!(!said.iter().any(|(l, _)| l == says));
+}
+
+/// Takes away `name`, a channel worked out here.
+fn take_away(app: &mut App, ctx: &Context, name: &str) {
+    press_own(app, ctx, name);
+    press(app, ctx, &format!("Remove {name}"));
+}
+
+/// One removed is worked out in the unit too, for Undo to bring back as it's worked out by then.
+#[test]
+fn one_removed_comes_back_from_before_a_unit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    let factors = [("Voltage", "V"), ("Current", "I")];
+    for name in ["P", "Q"] {
+        make(&mut app, &ctx, "Power", &factors, name);
+    }
+    take_away(&mut app, &ctx, "Q");
+    super::shaping::type_into(&mut app, &ctx, "Unit for V", "mV");
+    added(&mut app, &ctx);
+    let (watts, milliwatts) = (("W".into(), 0.2, 6.0), ("mW".into(), 0.2, 6.0));
+    assert_eq!(reads(&app, "P"), milliwatts);
+    assert_eq!(rows(&app), ["V", "P", "W", "I"]);
+    app.tab.capture.as_mut().unwrap().undo(&ctx, false);
+    added(&mut app, &ctx);
+    assert_eq!(rows(&app), ["V", "P", "W", "I"]);
+    app.tab.capture.as_mut().unwrap().undo(&ctx, false);
+    let every = ["V", "Q", "P", "W", "I"];
+    until(&mut app, &ctx, "it's back", |app| rows(app) == every);
+    assert_eq!([reads(&app, "P"), reads(&app, "Q")], [watts.clone(), watts]);
+}
+
+/// So does one removed while that is converted, in the unit it's worked out in by then.
+#[test]
+fn one_removed_while_a_unit_is_taken_comes_back_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    let factors = [("Voltage", "V"), ("Current", "I")];
+    make(&mut app, &ctx, "Power", &factors, "P");
+    let gate = held_in(&mut app, &ctx, "mV");
+    take_away(&mut app, &ctx, "P");
+    crate::testing::hold_passes(&ctx, None);
+    gate.open();
+    run_until(&mut app, &ctx, SIZE, "the conversion", |app| {
+        reads(app, "P").0 == "mW" && app.tab.opening.is_none()
+    });
+    app.tab.capture.as_mut().unwrap().undo(&ctx, false);
+    let every = ["V", "P", "W", "I"];
+    until(&mut app, &ctx, "it's back", |app| rows(app) == every);
+    assert_eq!(reads(&app, "P"), ("mW".into(), 0.2, 6.0));
+}
+
+/// One removed that can't be worked out in the unit doesn't keep the others from it. Undo has nothing to
+/// bring it back to then, and begins anew.
+#[test]
+fn one_removed_that_does_not_go_is_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    make(
+        &mut app,
+        &ctx,
+        "Difference",
+        &[("This", "V"), ("less", "W")],
+        "X",
+    );
+    let factors = [("Voltage", "V"), ("Current", "I")];
+    make(&mut app, &ctx, "Power", &factors, "P");
+    take_away(&mut app, &ctx, "X");
+    super::shaping::type_into(&mut app, &ctx, "Name for P", "RX");
+    super::shaping::type_into(&mut app, &ctx, "Unit for V", "mV");
+    added(&mut app, &ctx);
+    assert_eq!(reads(&app, "P"), ("mW".into(), 0.2, 6.0));
+    let capture = app.tab.capture.as_ref().unwrap();
+    assert_eq!(capture.own_names(), ["V", "W", "I", "P"]);
+    assert_eq!(capture.undoes(false), None);
+    assert_eq!(capture.failure(), None);
+    assert_eq!(rows(&app), ["V", "RX", "W", "I"]);
+}
+
+/// Cancel leaves them as they were, and nothing converts for the same unit again.
+#[test]
+fn a_unit_whose_conversion_is_cancelled_is_let_be() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    let factors = [("Voltage", "V"), ("Current", "I")];
+    make(&mut app, &ctx, "Power", &factors, "P");
+    let gate = held_in(&mut app, &ctx, "mV");
+    comes(&mut app, &ctx, "Cancel");
+    press(&mut app, &ctx, "Cancel");
+    crate::testing::hold_passes(&ctx, None);
+    gate.open();
+    for _ in 0..5 {
+        run_until(&mut app, &ctx, SIZE, "a frame", |_| true);
+        assert!(app.tab.opening.is_none());
+    }
+    assert_eq!(reads(&app, "P").0, "W");
+}
+
+/// Save pressed meanwhile writes them in that unit, and Shape again has them so too.
+#[test]
+fn a_save_while_a_unit_is_taken_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    let factors = [("Voltage", "V"), ("Current", "I")];
+    make(&mut app, &ctx, "Power", &factors, "P");
+    let gate = held_in(&mut app, &ctx, "mV");
+    press(&mut app, &ctx, "Save");
+    crate::testing::hold_passes(&ctx, None);
+    gate.open();
+    saved(&mut app, &ctx);
+    let milliwatts = ("mW".into(), 0.2, 6.0);
+    assert_eq!(reads(&app, "P"), milliwatts);
+    in_sheet(&mut app, &ctx, "Shape again");
+    run_until(&mut app, &ctx, SIZE, "it in that unit", |app| {
+        app.tab.opening.is_none() && reads(app, "P") == milliwatts
+    });
+    assert_eq!(rows(&app), ["V", "P", "W", "I"]);
+}
+
+/// Save says which channel is lacking for one worked out from it, by the names on the rows, and writes
+/// nothing until the other one is left out too.
+#[test]
+fn a_channel_isnt_saved_without_what_it_is_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ctx, mut app) = volts_and_amps(dir.path());
+    let factors = [("Voltage", "V"), ("Current", "I")];
+    make(&mut app, &ctx, "Power", &factors, "P");
+    super::shaping::type_into(&mut app, &ctx, "Name for V", "VBUS");
+    super::shaping::type_into(&mut app, &ctx, "Name for P", "RX");
+    press(&mut app, &ctx, "Take V");
+    press(&mut app, &ctx, "Save");
+    comes(&mut app, &ctx, "RX is worked out from VBUS: take VBUS too.");
+    assert!(!app.tab.capture.as_ref().unwrap().saving());
+    press(&mut app, &ctx, "Take P");
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+    let capture = app.tab.capture.as_ref().unwrap();
+    assert_eq!(capture.own_names(), ["W", "I"]);
+}
+
 /// A row of how long a channel's pulses last stays under it as a channel is added.
 #[test]
 fn a_row_of_pulses_stays_as_a_channel_is_added() {

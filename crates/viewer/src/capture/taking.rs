@@ -60,9 +60,11 @@ impl Capture {
         }
     }
 
-    /// Whether a merge is to be made again, once the reader lets go of what stretched a recording.
+    /// Whether a merge is to be made again, once the reader lets go of what stretched a recording, or a
+    /// capture, once they've typed a unit.
     pub fn is_stale(&mut self, ctx: &Context) -> bool {
-        let shaping = self.stage.shaping_mut().filter(|_| !shapes_now(ctx));
+        let settled = !shapes_now(ctx) && (self.stage.merging().is_some() || self.setup_noted());
+        let shaping = self.stage.shaping_mut().filter(|_| settled);
         shaping.is_some_and(Shaping::is_stale)
     }
 

@@ -234,14 +234,15 @@ impl Capture {
             makes: Makes { offers, over },
             noted,
         }));
-        // Each under the first it's worked out from, or last where that has no row. One in place of
-        // another has that one's.
-        let stood = shown.listed_names();
+        // One in place of another is that one here, by its new name: it has all that one's row had.
+        if let ([made], [gone]) = (&change.add[..], &change.remove[..])
+            && let Some(was) = shown.channels.iter_mut().find(|c| c.name == *gone)
+        {
+            was.name.clone_from(&made.name);
+        }
+        // Each other under the first it's worked out from, or last where that has no row.
         let place = |name: &str, listed: &[String]| {
             let added = change.add.iter().find(|d| d.name == name);
-            if let (Some(_), [gone]) = (added, &change.remove[..]) {
-                return under_those_over(gone, &stood, listed);
-            }
             let from = added.and_then(|added| added.operands().first().cloned());
             let from = from.and_then(|from| shown.channels.iter().position(|c| c.name == from));
             let from = from.filter(|&from| shown.rows.shows(from));

@@ -288,7 +288,7 @@ impl App {
                     repairing.result.cancel();
                 }
             }
-            Command::MergeAgain => tab.merge_again(shared, ctx),
+            Command::MakeAgain => tab.make_again(shared, ctx),
             Command::Derive(adding) => tab.add_channel(shared, ctx, adding),
             Command::Forget => {
                 tab.forget(shared);

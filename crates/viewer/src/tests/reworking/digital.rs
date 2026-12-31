@@ -8,6 +8,7 @@ use escapement_tickwave_format::model::Levels;
 
 use super::super::deriving::{added, list, rows, shaped};
 use super::super::following;
+use super::super::shaping::type_into;
 use super::*;
 use crate::testing::HANGS;
 
@@ -355,6 +356,36 @@ fn the_form_stays_on_its_trace_as_another_channel_joins() {
     }
 }
 
+/// Under another name it keeps what its row had: its place at the top, its height and the row of how
+/// long its pulses last.
+#[test]
+fn another_name_leaves_its_row_as_it_was() {
+    let mut s = Shown::new("energy.tickwave", "never.tickwave");
+    s.digital("Up", "1.6 mA", "1.2 mA");
+    s.entries("Up");
+    s.press("Keep it at the top");
+    s.entries("Up");
+    s.press("A row of how long each pulse lasts");
+    let at = |s: &mut Shown, name: &str| {
+        let channel = |r: &escapement_tickwave_egui::view::Recording| r.channel(name).unwrap();
+        s.capture().viewer().recording(channel)
+    };
+    let up = at(&mut s, "Up");
+    s.capture().rows_mut().0.insert(up, 91.5);
+    s.form_after_change("Up");
+    s.types("Name", "Down");
+    s.makes("Change the row");
+    let down = at(&mut s, "Down");
+    assert_eq!(s.capture().rows_mut().0.get(&down), Some(&91.5));
+    let entries = s.entries("Down");
+    for words in [
+        "Let it scroll with the rest",
+        "Take away the row of how long each pulse lasts",
+    ] {
+        assert!(entries.iter().any(|n| n.label == words), "{words}");
+    }
+}
+
 /// A note on it stays on it as its levels change; its name can't change while the note has it.
 #[test]
 fn a_note_on_it_keeps_its_name() {
@@ -519,4 +550,39 @@ fn one_in_a_capture_being_set_up_changes_in_its_place() {
     let shown = app.tab.capture.as_ref().unwrap();
     assert_eq!(levels(shown, "RX"), at("VI", "0.01", "0.03"));
     assert_eq!(levels(shown, "VI digital"), None);
+}
+
+/// A unit typed later for its channel says what that one's numbers are in: its edges stay, and its levels
+/// are the same numbers in that unit, here and in the recording Save writes.
+#[test]
+fn a_unit_typed_later_leaves_its_edges() {
+    for (unit, says) in [
+        ("mV", "from V: high from 2 mV, low from 1 mV"),
+        ("A", "from V: high from 2 A, low from 1 A"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = (desktop_context(), app(None));
+        crate::testing::set_save_to(&ctx, dir.path().join("one.tickwave"));
+        dropping(&mut app, &ctx, &[table(dir.path())]);
+        settled(&mut app, &ctx, "the conversion");
+        form(&mut app, &ctx);
+        press(&mut app, &ctx, "Digital");
+        form_says(&mut app, &ctx);
+        typing(&mut app, &ctx, "High from", "2 V");
+        typing(&mut app, &ctx, "Low from", "1 V");
+        typing(&mut app, &ctx, "Name", "RX");
+        press_on(&mut app, &ctx, "Add the row");
+        added(&mut app, &ctx);
+        let turns = edges(app.tab.capture.as_ref().unwrap(), "RX");
+        assert_eq!(turns.len(), 9);
+        type_into(&mut app, &ctx, "Unit for V", unit);
+        press_own(&mut app, &ctx, "RX");
+        comes(&mut app, &ctx, says);
+        assert!(app.tab.opening.is_none(), "nothing to convert again");
+        press(&mut app, &ctx, "Save");
+        saved(&mut app, &ctx);
+        let shown = app.tab.capture.as_ref().unwrap();
+        assert_eq!(edges(shown, "RX"), turns, "in {unit}");
+        assert_eq!(levels(shown, "RX"), at("V", "1", "2"));
+    }
 }

@@ -249,9 +249,7 @@ impl Tab {
     ) -> Option<(Response, Rect)> {
         let (idle, asked) = (self.busy(shared).is_none(), self.asked(shared).is_some());
         let can_export = self.saving.is_none() && self.opening.is_none() && self.dialog.is_none();
-        // A merge made again takes over what is changed meanwhile, and comes unasked: its rows stay on.
-        let merges = (self.capture.as_ref()).is_some_and(|c| c.stage.merging().is_some());
-        let converting = !merges && (self.opening.as_ref()).is_some_and(|o| o.what.remakes());
+        let converting = (self.opening.as_ref()).is_some_and(|o| o.what.remakes());
         let opening = self.opening.is_some().then_some(OPENING);
         let joins_off = self.busy(shared).or(opening);
         let palette = shared.palettes[theme].clone();
@@ -289,12 +287,14 @@ impl Tab {
             if !asked && !converting {
                 capture.undo_by_key(ui.ctx());
             }
+            let asks = body.asked.is_some();
             pressed.extend(body.asked.map(|asked| match asked {
                 Asked::Remove(input) => Command::Open(Next::Remove(input)),
                 Asked::Add(adding) => Command::Derive(adding),
             }));
-            if self.opening.is_none() && !capture.saving() && capture.is_stale(ui.ctx()) {
-                pressed.push(Command::MergeAgain);
+            let rests = !asks && self.opening.is_none() && !capture.saving();
+            if rests && capture.is_stale(ui.ctx()) {
+                pressed.push(Command::MakeAgain);
             }
             pressed.extend(body.joins.map(|folder| Command::Open(Next::Add { folder })));
             match body.rework {

@@ -6,7 +6,7 @@ use eframe::egui::{Align2, Context, Id, Key, Label, Rect, Response, RichText, Te
 use escapement_tickwave_egui::sheet::{Sheet, Stands};
 use escapement_tickwave_egui::{Palette, Rooms};
 
-use super::{Row, Shaping, say_unreadable};
+use super::{Row, Shaping, in_unit, say_unreadable};
 use crate::capture_words::{channel_about, remove_label};
 use crate::keys::{self, VIEWS};
 use crate::lines::named;
@@ -160,11 +160,10 @@ impl Shaping {
     /// What `row`'s channel is: for one worked out here, from what, by the names typed.
     fn about(&self, row: &Row) -> String {
         if let Some(derived) = &row.derived {
-            let shown = |source: &str| {
-                let row = self.rows.iter().find(|r| r.source == source);
-                row.map_or(source, |r| self.shown(r)).to_owned()
-            };
-            return derived.renamed("", shown).about();
+            let of = |source: &str| self.rows.iter().find(|r| r.source == source);
+            let shown = |source: &str| of(source).map_or(source, |r| self.shown(r)).to_owned();
+            let unit = of(&derived.operands()[0]).map_or("", Row::saved_unit);
+            return in_unit(derived.renamed("", shown), unit).about();
         }
         match self.edges.get(row.channel) {
             Some(&Some(edges)) => channel_about(false, Some(edges)),
