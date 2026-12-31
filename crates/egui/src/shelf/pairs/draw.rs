@@ -1,10 +1,14 @@
 //! The list as it is drawn: the question as a sentence, how the times spread, the three that say
 //! most of them, the edges in no pair, and the rows.
 
+use std::sync::Arc;
+
 use egui::text::LayoutJob;
 use egui::{
-    Align, Button, Label, Layout, Popup, Rect, Response, RichText, Role, Ui, WidgetInfo, pos2, vec2,
+    Align, Button, Galley, Label, Layout, Popup, Rect, Response, RichText, Role, Ui, WidgetInfo,
+    pos2, vec2,
 };
+use escapement_tickwave_present::figures::order_names;
 use escapement_tickwave_present::pairs::{arrow, edges};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_view::pairs::{EdgeKind, Pair, PairEnd, Pairs as Counted};
@@ -19,21 +23,19 @@ use crate::modal::button_height;
 use crate::palette::{Palette, in_line};
 use crate::pick::{self, Choice, Pick};
 use crate::shelf::act::Act;
+use crate::shelf::figured::Figures;
 use crate::shelf::icons::{self, Mark};
-use crate::shelf::list::{Boxed, Columns, TRACED, View};
+use crate::shelf::list::{Beside, Boxed, Columns, TRACED, View};
 use crate::shelf::rows::Rows;
 use crate::shelf::trace::Traces;
+use crate::shelf::whole::{To, buttons, puts};
 use crate::shelf::{BOTH, Did, Export, LIST, List, SIDE, Scene, foot, placed, within};
 
 /// The room over and under the sentence.
 const PAD: f32 = 4.0;
-/// How tall a chip is, and the line it stands in.
+/// How tall a chip is, and the room between two.
 const CHIP: f32 = 24.0;
-const LINE: f32 = 28.0;
-/// The line of what the figures beside the traces are.
-const FIGURED: f32 = 18.0;
-/// How wide the bar is that says how much of the recording is read.
-const BAR: f32 = 100.0;
+const BETWEEN: f32 = 6.0;
 const KINDS: [EdgeKind; 3] = [EdgeKind::Rise, EdgeKind::Fall, EdgeKind::Edge];
 const ORDERS: [(Order, &str); 3] = [
     (Order::Time, "In order of time"),
@@ -48,12 +50,14 @@ const FILE: &str = "pairs.tsv";
 
 /// The most room that what stands over the rows has taken, so that nothing after it moves as the
 /// figures come.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(super) struct Room {
     figure: f32,
     tally: f32,
     chips: f32,
     meter: bool,
+    /// Whether what they come to in this channel has room beside how many they are.
+    beside: Option<(usize, bool)>,
 }
 
 /// What a frame of the list is drawn from.
@@ -73,18 +77,33 @@ impl Pairs {
         at: Option<Rect>,
         on: &On<'_>,
         (view, step): (&mut View, Option<bool>),
+        figures: &mut Figures,
         did: &mut Did,
     ) {
         let scene = on.scene;
-        self.list(on.from, scene.length);
         self.settle(scene);
+        let [first, second] = &self.traces;
+        let one = second.of().is_none();
+        figures.begin(first.of().filter(|_| one), scene.facts);
+        if self.order.most_first().is_some() && figures.total(scene.facts).is_none() {
+            self.order = Order::Time;
+        }
+        let shown = at.is_some_and(|at| at.width() >= TRACED);
+        if shown || self.order.most_first().is_some() {
+            self.adds(figures, scene.timebase);
+        }
+        let ranked = self.ranked.is_some();
+        self.list(on.from, scene.length, figures);
+        if self.ranked.is_some() != ranked {
+            view.again();
+        }
         if let Some(at) = at {
             let ui = &mut within(ui, at, "list");
             view.waits(ui);
-            let line = self.head(ui, on, did);
-            self.rows(Some((ui, line)), on, (view, step), did);
+            let line = self.head(ui, on, figures, did);
+            self.rows(Some((ui, line)), on, (view, step), figures, did);
         } else {
-            self.rows(None, on, (view, step), did);
+            self.rows(None, on, (view, step), figures, did);
             self.traces.iter_mut().for_each(Traces::let_go);
         }
         did.acts
@@ -127,12 +146,16 @@ impl Pairs {
         ui: Option<(&mut Ui, Rect)>,
         on: &On<'_>,
         (view, step): (&mut View, Option<bool>),
+        figures: &mut Figures,
         did: &mut Did,
     ) {
         let scene = on.scene;
         let empty = self.empty();
         let traced = self.traced();
         let Some(listing) = self.listing.take() else {
+            if let Some((ui, line)) = ui {
+                self.over(ui, (scene, line), figures, did);
+            }
             return;
         };
         let rows = Rows::Pairs(&listing);
@@ -156,9 +179,18 @@ impl Pairs {
             boxed.step(view, scene, (next, false), did);
         }
         if let Some((ui, line)) = ui {
-            columns.heads(ui, scene.p, line);
-            let traces = &mut self.traces[..traced];
-            boxed.show(ui, view, scene, traces, did);
+            let mut left = line;
+            if let [one] = &self.traces[..traced]
+                && columns.trace.is_some()
+            {
+                left.max.x = columns.heads(ui, (scene, line), (one, figures), did);
+            }
+            self.over(ui, (scene, left), figures, did);
+            let mut beside = Beside {
+                traces: &mut self.traces[..traced],
+                figures,
+            };
+            boxed.show(ui, view, scene, &mut beside, did);
             if let Some(says) = empty.filter(|_| listing.rows.is_empty()) {
                 ui.add_space(PAD);
                 ui.horizontal(|ui| {
@@ -183,21 +215,20 @@ impl Pairs {
     }
 
     /// What stands over the rows, and where the line is that is left for them right over them.
-    fn head(&mut self, ui: &mut Ui, on: &On<'_>, did: &mut Did) -> Rect {
+    fn head(&mut self, ui: &mut Ui, on: &On<'_>, figures: &Figures, did: &mut Did) -> Rect {
         // As it is with a card beside it, so that a row pressed stays where it was pressed.
         let wide = ui.available_width();
         let wide = match on.wide >= BOTH {
             true => wide.min(on.wide * LIST),
             false => wide,
         } - 2.0 * SIDE;
-        self.sentence(ui, (on, wide), did);
+        self.sentence(ui, (on, wide), figures, did);
         self.spreads(ui, (on, wide), did);
-        self.chips(ui, (on, wide), did);
-        self.meter(ui, on.scene.p);
-        let tall = if ui.available_width() >= TRACED {
-            FIGURED
-        } else {
-            0.0
+        self.chips(ui, (on, wide), figures, did);
+        let metered = self.metered(ui, figures);
+        let tall = match metered || ui.available_width() >= TRACED {
+            true => button_height(ui) + PAD,
+            false => 0.0,
         };
         let (_, line) = ui.allocate_space(vec2(ui.available_width(), tall));
         let hair = egui::Stroke::new(1.0, on.scene.p.hair);
@@ -209,7 +240,13 @@ impl Pairs {
 
     /// The question, and what there is to do with the list at its right: in two lines where all of
     /// it has no room in one of `wide`, whichever wires and edges it names.
-    fn sentence(&mut self, ui: &mut Ui, (on, wide): (&On<'_>, f32), did: &mut Did) {
+    fn sentence(
+        &mut self,
+        ui: &mut Ui,
+        (on, wide): (&On<'_>, f32),
+        figures: &Figures,
+        did: &mut Did,
+    ) {
         let Some(ends) = self.ends else { return };
         let (p, scene) = (on.scene.p, on.scene);
         let tall = button_height(ui);
@@ -255,7 +292,7 @@ impl Pairs {
         let at = row.with_min_x(row.right() - marks + gap);
         let layout = Layout::left_to_right(Align::Center);
         let lay = placed(ui, at, "what to do with it").layout(layout);
-        self.ends(&mut ui.new_child(lay), on, did);
+        self.ends(&mut ui.new_child(lay), on, figures, did);
         ui.add_space(PAD);
         if to != ends {
             self.changes(to);
@@ -306,36 +343,43 @@ impl Pairs {
     }
 
     /// What there is to do with the list.
-    fn ends(&mut self, ui: &mut Ui, on: &On<'_>, did: &mut Did) {
+    fn ends(&mut self, ui: &mut Ui, on: &On<'_>, figures: &Figures, did: &mut Did) {
         let (p, scene) = (on.scene.p, on.scene);
-        let now = ORDERS.iter().find(|(order, _)| *order == self.order);
+        let mut orders = ORDERS
+            .map(|(order, says)| (order, says.to_owned()))
+            .to_vec();
+        if let Some(unit) = figures.total(scene.facts) {
+            let names = order_names(unit).map(|name| capital(&name) + " first");
+            orders.extend([Order::Most, Order::Least].into_iter().zip(names));
+        }
+        let now = orders.iter().find(|(order, _)| *order == self.order);
         let says = now.map_or("", |(_, says)| says);
         let button = icons::pressed(ui, p, Mark::Order, says, self.order != Order::Time);
         icons::named(&button, &format!("Order: {says}"));
         Popup::menu(&button).show(|ui| {
-            for (order, says) in ORDERS {
-                if menu_item(ui, true, Button::selectable(order == self.order, says)) {
-                    self.order = order;
+            for (order, says) in &orders {
+                if menu_item(ui, true, Button::selectable(*order == self.order, says)) {
+                    self.order = *order;
                     did.acts.push(Act::Again);
                 }
             }
         });
         let listing = self.listing.as_ref().filter(|l| !l.rows.is_empty());
-        ui.add_enabled_ui(listing.is_some(), |ui| {
-            let written = || listing.map(|l| l.text(scene));
-            if icons::button(ui, p, Mark::Copy, "Copy what it shows").clicked()
-                && let Some(text) = written()
-            {
-                ui.ctx().copy_text(text);
+        let to = match scene.exports {
+            true => &[To::Copy, To::Save][..],
+            false => &[To::Copy],
+        };
+        let now = figures.writes().map(|(to, _)| to);
+        let pressed = ui.add_enabled_ui(listing.is_some(), |ui| buttons(ui, p, to, now));
+        match pressed.inner.zip(listing) {
+            Some((to, _)) if now == Some(to) => did.acts.push(Act::WriteNoMore),
+            Some((to, listing)) => {
+                let (filename, text) = (FILE.to_owned(), listing.text(scene));
+                let rows = figures.on().then(|| Rows::Pairs(listing).spans(scene));
+                puts(ui, (to, Export { filename, text }), rows, did);
             }
-            if scene.exports
-                && icons::button(ui, p, Mark::Save, "Save what it shows…").clicked()
-                && let Some(text) = written()
-            {
-                let filename = FILE.to_owned();
-                did.acts.push(Act::Export(Export { filename, text }));
-            }
-        });
+            None => {}
+        }
         if icons::button(ui, p, Mark::Shut, "Shut the list").clicked() {
             did.acts.push(Act::Toggle(List::Pairs));
         }
@@ -392,18 +436,18 @@ impl Pairs {
 
     /// The three figures, how many pairs there are and what the small traces are of; and on a line
     /// of their own the edges in no pair. They hold the room they once took.
-    fn chips(&mut self, ui: &mut Ui, (on, wide): (&On<'_>, f32), did: &mut Did) {
+    fn chips(&mut self, ui: &mut Ui, (on, wide): (&On<'_>, f32), figures: &Figures, did: &mut Did) {
         let from = ui.cursor().min;
         let room = Rect::from_min_size(from + vec2(SIDE, 3.0), vec2(wide, f32::INFINITY));
         let r = ui.scope_builder(placed(ui, room, "chips"), |ui| {
             ui.set_max_width(wide);
             ui.horizontal_wrapped(|ui| {
                 let spacing = ui.spacing_mut();
-                spacing.item_spacing = vec2(6.0, 5.0);
+                spacing.item_spacing = vec2(BETWEEN, 5.0);
                 (spacing.interact_size.y, spacing.button_padding.y) = (CHIP, 2.0);
                 let first = ui.cursor().top();
                 self.figures(ui, on, did);
-                self.tally(ui, on.scene.p);
+                self.tally(ui, (on.scene, first), figures);
                 self.traces_of(ui, on);
                 self.apart(ui, on, (first, did));
             });
@@ -443,41 +487,83 @@ impl Pairs {
     }
 
     /// How many pairs there are, or how many of them are listed: of the rows as they stand, not as
-    /// the reader has just asked for them.
-    fn tally(&mut self, ui: &mut Ui, p: &Palette) {
-        let Some((.., order, alone, _)) = self.listed else {
+    /// the reader has just asked for them. And what all of them come to together, where that leaves
+    /// all else in the `first` line that is there.
+    fn tally(&mut self, ui: &mut Ui, (scene, first): (&Scene<'_>, f32), figures: &Figures) {
+        let Some((.., (order, _), alone, _)) = self.listed else {
             return;
         };
+        let p = scene.p;
         let (_, _, all) = self.held;
         let read = self.now.as_ref().and_then(|now| now.pairs.as_ref());
         let done = read.is_some_and(|p| p.done);
-        let laid = |of, how| {
+        let laid = |of, how, tail: &str| {
             let says = tally(of, how);
             let mut job = LayoutJob::default();
             let quiet = in_line(&p.labels, p.ink_2);
             job.append(says.0, 0.0, quiet.clone());
             job.append(&says.1, 0.0, in_line(&p.figures, p.ink));
-            job.append(&says.2, 0.0, quiet);
+            job.append(&(says.2 + tail), 0.0, quiet);
             ui.painter().layout_job(job)
         };
-        let galley = laid(self.held, (alone, order, done));
+        let now = (alone, order, done);
         // As wide as what it says in another order, or of those over a limit alone.
         let orders = ORDERS.map(|(order, _)| {
             let held = most(order).min(all as usize);
-            laid((held, all, all), (None, order, true))
+            laid((held, all, all), (None, order, true), "")
         });
         let past = Some(Alone::Past(Side::default()));
-        let past = laid((0, all, all), (past, order, true));
-        for galley in orders.iter().chain([&past, &galley]) {
+        let past = laid((0, all, all), (past, order, true), "");
+        for galley in orders.iter().chain([&past, &laid(self.held, now, "")]) {
             self.room.tally = self.room.tally.max(galley.size().x.ceil());
         }
-        let size = vec2(self.room.tally + 8.0, CHIP);
+        let mut size = vec2(self.room.tally + 8.0, CHIP);
+        let of = self.traces[0].of();
+        let sum = figures.sum(scene).zip(of).and_then(|((sum, tip), of)| {
+            let (sum, more) = self.summed(ui, scene, &sum);
+            let decided = self.room.beside.filter(|(was, _)| *was == of);
+            let (_, beside) = decided.unwrap_or_else(|| {
+                let chooser = pick::width(ui, &[scene.channel(of).to_owned()]);
+                let to = ui.cursor().left() + size.x + more + BETWEEN + chooser;
+                (
+                    of,
+                    ui.cursor().top() <= first && to <= ui.max_rect().right(),
+                )
+            });
+            self.room.beside = Some((of, beside));
+            size.x += if beside { more } else { 0.0 };
+            beside.then_some((sum, tip))
+        });
+        let galley = laid(self.held, now, if sum.is_some() { ", " } else { "" });
         let left = Layout::left_to_right(Align::Center);
         ui.allocate_ui_with_layout(size, left, |ui| {
             ui.set_min_size(size);
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(4.0);
             ui.add(Label::new(galley).extend());
+            if let Some((sum, tip)) = sum {
+                ui.add(Label::new(sum).extend()).on_hover_text(tip);
+            }
         });
+    }
+
+    /// `sum` as it reads, which is of more pairs than are listed where those aren't all; and the room
+    /// it keeps, for the widest there is.
+    fn summed(&self, ui: &Ui, scene: &Scene<'_>, sum: &str) -> (Arc<Galley>, f32) {
+        let (p, (held, count, _)) = (scene.p, self.held);
+        let laid = |says: &str| {
+            let mut job = LayoutJob::default();
+            job.append(says, 0.0, in_line(&p.figures, p.ink));
+            if held > 0 && (held as u64) < count {
+                job.append(" in all", 0.0, in_line(&p.labels, p.ink_2));
+            }
+            ui.painter().layout_job(job)
+        };
+        let sum = laid(sum);
+        let widest = self.traces[0].widest_total(scene);
+        let widest = widest.map_or(0.0, |widest| laid(&widest).size().x);
+        let room = widest.max(sum.size().x).ceil() + ui.spacing().item_spacing.x;
+        (sum, room)
     }
 
     /// The edges in no pair, and the pairs there would be with both edges of a wire.
@@ -583,39 +669,50 @@ impl Pairs {
         }
     }
 
-    /// How much of the recording is read, with what stops it, once that takes a while: from then on
-    /// it has a line of its own, so that the rows stay when it is done. Where it failed, why.
-    fn meter(&mut self, ui: &mut Ui, p: &Palette) {
-        let reading = self.reading();
+    /// Whether the line over the rows says how much of the recording is read, or why it can't be: from
+    /// when that first takes a while or fails.
+    fn metered(&mut self, ui: &Ui, figures: &Figures) -> bool {
         let time = ui.input(|i| i.time);
         let slow = self.now.as_ref().is_some_and(|now| time - now.since > SLOW);
-        let failed = self.failed().map(str::to_owned);
-        self.room.meter |= reading.is_some() && slow || failed.is_some();
-        if self.room.meter {
-            line(ui, LINE, "meter", |ui| {
-                if let Some(why) = failed {
-                    let why = RichText::new(why).color(p.fault_ink);
-                    ui.add(Label::new(why).truncate());
-                    return;
-                }
-                let Some(share) = reading else { return };
-                let (_, at) = ui.allocate_space(vec2(BAR, 6.0));
-                foot::growing(ui.painter(), at, share, p, p.ink);
-                let says = RichText::new(format!("{:.0} %", (share * 100.0).floor()));
-                let says = says.font(p.figures.clone()).color(p.ink_2);
-                ui.allocate_ui(vec2(40.0, CHIP), |ui| {
-                    ui.set_min_width(40.0);
-                    ui.add(Label::new(says).extend());
-                });
-                let words = ["Read on", "Stop"];
-                let wide = words.map(|w| crate::modal::button_width(ui, w));
-                let button = Button::new(words[usize::from(!self.stopped)]);
-                let size = vec2(wide[0].max(wide[1]), 0.0);
-                if ui.add(button.min_size(size)).clicked() {
-                    self.stopped = !self.stopped;
-                    ui.ctx().request_repaint();
-                }
-            });
+        self.room.meter |= self.reading().is_some() && slow || self.failed().is_some();
+        self.room.meter || figures.part().is_some()
+    }
+
+    /// The `line` right over the rows: how much is read with what stops that, or where it failed, why;
+    /// and at its end what the pairs come to together, where that has no room beside how many they are.
+    fn over(
+        &mut self,
+        ui: &mut Ui,
+        (scene, line): (&Scene<'_>, Rect),
+        figures: &Figures,
+        did: &mut Did,
+    ) {
+        let mut at = line.shrink2(vec2(SIDE, 0.0));
+        let apart = matches!(self.room.beside, Some((_, false)));
+        if let Some((sum, tip)) = figures.sum(scene).filter(|_| apart) {
+            let layout = Layout::right_to_left(Align::Center);
+            let ui = &mut ui.new_child(placed(ui, at, "what they come to").layout(layout));
+            let (sum, _) = self.summed(ui, scene, &sum);
+            let sum = ui.add(Label::new(sum).extend()).on_hover_text(tip);
+            at.max.x = sum.rect.left() - SIDE;
+        }
+        let layout = Layout::left_to_right(Align::Center);
+        let ui = &mut ui.new_child(placed(ui, at, "over the rows").layout(layout));
+        if let Some(why) = self.failed() {
+            ui.add(Label::new(RichText::new(why).color(scene.p.fault_ink)).truncate());
+            return;
+        }
+        let own = self.reading().filter(|_| self.room.meter);
+        let sum = figures.part().map(|share| (share, figures.stopped()));
+        let Some(is) = own.map(|share| (share, self.stopped)).or(sum) else {
+            return;
+        };
+        if foot::meter(ui, scene.p, is) {
+            match own {
+                Some(_) => self.stopped = !self.stopped,
+                None => did.acts.push(Act::Turn),
+            }
+            ui.ctx().request_repaint();
         }
     }
 
@@ -655,13 +752,11 @@ fn kinded(ui: &Ui, kind: EdgeKind) -> String {
     }
 }
 
-/// A line of what `ui` has left, `tall`, between the list's sides; where it is.
-fn line(ui: &mut Ui, tall: f32, salt: &str, add: impl FnOnce(&mut Ui)) -> Rect {
-    let (_, row) = ui.allocate_space(vec2(ui.available_width(), tall));
-    let at = row.shrink2(vec2(SIDE, 0.0));
-    let layout = Layout::left_to_right(Align::Center);
-    ui.scope_builder(placed(ui, at, salt).layout(layout), add);
-    row
+/// `name` as it starts a sentence.
+fn capital(name: &str) -> String {
+    let mut chars = name.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
 }
 
 /// A chip that says both of `says`, `figure` the place of the one that is a figure: inked where it

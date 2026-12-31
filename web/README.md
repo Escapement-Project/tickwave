@@ -1672,8 +1672,10 @@ chosen for an end, how many pairs there are with both, where that's more. Each i
 another press undoes it.
 
 **A row** has when its pair starts, how long it lasts and a small trace with both wires, over a
-stretch that's the same for all the rows. The pairs are in order of time, or by length. The list
-holds the first 10,000, or the 1,000 longest or shortest, and its head says so. A pair pressed is
+stretch that's the same for all the rows. The pairs are in order of time or by length, or by the
+charge or other total over each where that stands beside them (A list, below). The list holds the first
+10,000, the 1,000 longest or shortest, or the 10,000 with the most or the least, and its head says so.
+What stands there of all together is of every pair, listed or not. A pair pressed is
 selected as an item is, with a card that has its first edge, how long it lasts and its second edge.
 Copy and Download (`pairs.tsv`) take the pairs listed, tab-separated, with the units in the heads.
 
@@ -1769,6 +1771,16 @@ channel did around it. Every row's trace has the same length and the same scale,
 time is in the same place in each, washed. Before it stands the channel's value as the row's item
 starts, under "as it starts". The channel is the first analog one, or else the first the decoder
 reads, and a dropdown in the list's head takes another. Only the rows in sight are read.
+
+Beside an analog channel "as it starts" is a dropdown too, with the least, the most and the mean over
+each row's own time, and the total: the charge of a channel in A, the energy of one in W, and the
+integral of any other. Each is what the list A to B says of the same stretch, and a dash where no sample
+counts or where it takes more than 4,000,000. The total has its sum beside the count, and in a view under
+640 px wide at the start of the dropdown's line. It's of the rows a group, a limit or the window leaves,
+and rows that overlap each count in full. The worker adds it up a turn at a time, after the rows in
+sight, and it reads "…" until all are in. What takes over a second has a meter and Stop, as the pairs
+do. A list decoded only around the rows in sight has no sum. The figure chosen stays from list to list,
+and Copy and Download have it as the last column.
 
 "This window" in the head keeps to the rows that meet the window, follows it as it moves, and says
 how many of all those are, as "12 of 239". The strip marks where the open list's rows are along its

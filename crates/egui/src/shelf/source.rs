@@ -446,7 +446,7 @@ fn items<'s>(
             });
             let of = lines.len();
             let lines = &lines[part];
-            (Rows::Lines { lane, lines }, of)
+            (Rows::Lines { lane, lines, store }, of)
         }
         None => {
             let shown = index.shown(&narrow.hidden, narrow.marked);
@@ -571,7 +571,7 @@ fn part<'s>(
         Some(kind) => {
             let lines = a.index.lines(kind);
             let lines = &lines[part.start.min(lines.len())..part.end.min(lines.len())];
-            Rows::Lines { lane, lines }
+            Rows::Lines { lane, lines, store }
         }
         None => {
             let shown = a.index.shown(hidden, narrow.marked).part(part);

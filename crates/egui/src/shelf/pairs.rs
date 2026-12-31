@@ -19,20 +19,24 @@ use egui::Ui;
 use escapement_tickwave_present::pairs::Limit;
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_view::format::model::Ratio;
-use escapement_tickwave_view::pairs::{EdgeKind, Pair, PairEnd, PairUnit, Pairs as Answer};
+use escapement_tickwave_view::pairs::{
+    EdgeKind, Limit as Cut, Pair, PairEnd, PairUnit, Pairs as Answer,
+};
 use escapement_tickwave_view::shape::ChannelShape;
 
 pub(super) use self::draw::On;
 pub(super) use self::go::Does;
 use self::go::Going;
-use self::read::{Ask, Part, Run, Walk};
+use self::read::Part;
+pub(super) use self::read::{Ask, EVERY, Walk};
 pub(super) use self::rows::{Alone, Listing, One};
 use self::rows::{Order, Side};
+use super::figured::{Figures, Of};
 use super::rows::Key;
 use super::table::is_wire;
 use super::trace::Traces;
 use crate::graph::Shown;
-use crate::viewer::{Alone as Thread, Facts, Viewer};
+use crate::viewer::{Alone as Thread, Facts, Stage, Viewer};
 
 /// Of a recording still written, the pairs are read again after this many seconds, or this many
 /// times as long as the last reading took.
@@ -85,20 +89,13 @@ impl Source<'_> {
     }
 }
 
-/// Where a reading is.
-enum Stage {
-    Runs(Run),
-    /// Stopped, to go on from there.
-    Stands(Box<Walk>),
-    Ended,
-}
-
 /// A reading of the pairs, as far as it has come.
 struct Reading {
     ask: Ask,
     grown: (u64, i64),
     since: f64,
-    stage: Stage,
+    /// Where it stands has no walk before the first one is made.
+    stage: Stage<Part, Option<Box<Walk>>>,
     pairs: Option<Box<Answer>>,
     /// The first of them in time.
     first: Vec<Pair>,
@@ -113,7 +110,7 @@ impl Reading {
         Self {
             grown: from.grown(),
             since,
-            stage: Stage::Runs(Run::start(from.viewer, ask.clone(), None)),
+            stage: Stage::Stands(None),
             ask,
             pairs: None,
             first: Vec::new(),
@@ -127,26 +124,43 @@ impl Reading {
         self.failed.is_some() || self.pairs.as_ref().is_some_and(|p| p.done)
     }
 
+    /// Its pairs that `past` is of, once they are read: they are `held` from then on.
+    fn within(
+        &self,
+        viewer: &Viewer,
+        past: Past,
+        held: &mut Option<Held<Past, Vec<Pair>>>,
+    ) -> Option<Vec<Pair>> {
+        let ((_, ticks, order), ask) = (past.clone(), self.ask.clone());
+        let start = || {
+            viewer.alone(move |recording, cancel, give| {
+                let by = (order, rows::most(order));
+                give(ask.within(&ticks, by, recording, cancel).ok());
+            })
+        };
+        Held::of(held, past, start).cloned()
+    }
+
+    /// The first of them in time that last as many `ticks`, in `order`.
+    fn so_far(&self, ticks: Option<&Range<i64>>, order: Order) -> Vec<Pair> {
+        let there = |p: &&Pair| ticks.is_none_or(|t| t.contains(&p.ticks));
+        let mut of: Vec<Pair> = self.first.iter().filter(there).copied().collect();
+        order.sort(&mut of);
+        of
+    }
+
     /// Goes on, or stops where it is.
     fn goes(&mut self, viewer: &Viewer, on: bool) {
-        match std::mem::replace(&mut self.stage, Stage::Ended) {
-            Stage::Runs(run) => {
-                run.stops(!on);
-                self.stage = Stage::Runs(run);
-            }
-            Stage::Stands(walk) if on => {
-                self.stage = Stage::Runs(Run::start(viewer, self.ask.clone(), Some(walk)));
-            }
-            stage => self.stage = stage,
-        }
+        let ask = self.ask.clone();
+        self.stage
+            .goes(viewer, on, move |walk, recording, until, give| {
+                ask.read(walk, recording, until, give);
+            });
     }
 
     /// Takes in what was read since the last frame; whether that was something.
     fn take(&mut self) -> bool {
-        let Stage::Runs(run) = &self.stage else {
-            return false;
-        };
-        let (parts, ended) = run.parts.take();
+        let (parts, ended) = self.stage.take();
         let mut read = false;
         let mut stands = None;
         for part in parts {
@@ -162,7 +176,7 @@ impl Reading {
             }
         }
         match stands {
-            Some(walk) => self.stage = Stage::Stands(walk),
+            Some(walk) => self.stage = Stage::Stands(Some(walk)),
             None if ended => {
                 self.stage = Stage::Ended;
                 if !self.done() {
@@ -217,8 +231,9 @@ impl<K: PartialEq, T: Send + 'static> Held<K, T> {
 type Finds = Thread<Option<[PairEnd; 2]>>;
 
 /// What a listing is of: the answer's number, the ticks its pairs last where it has only those on one side
-/// of the limit, their order, what it is narrowed to, and whether the limit is being dragged.
-type Listed = (u64, Option<Range<i64>>, Order, Option<Alone>, bool);
+/// of the limit, their order with the number of the totals it goes by, what it is narrowed to, and
+/// whether the limit is being dragged.
+type Listed = (u64, Option<Range<i64>>, (Order, u64), Option<Alone>, bool);
 
 /// Which pairs are read that the answer doesn't hold: the answer's number, the ticks they last and their
 /// order.
@@ -264,6 +279,8 @@ pub(super) struct Pairs {
     sides: Option<Held<u64, Vec<usize>>>,
     listing: Option<Listing>,
     listed: Option<Listed>,
+    /// Which pairs lie in order of their totals, where those listed do.
+    ranked: Option<(Ask, Option<Range<i64>>)>,
     /// How many rows it has, of how many there are, and of how many pairs in all.
     held: (usize, u64, u64),
     marks: Vec<i64>,
@@ -585,6 +602,9 @@ impl Pairs {
             if none(coming) && !self.next.is_empty() {
                 self.on_to_next();
                 self.refresh(ui, from);
+                if let Some(coming) = &mut self.coming {
+                    coming.goes(from.viewer, goes);
+                }
                 return;
             }
             // Of a recording that grew all is read before it takes the place of what was.
@@ -638,23 +658,67 @@ impl Pairs {
         reads
     }
 
+    /// The side of the limit that the list is narrowed to, and the ticks a pair on it lasts.
+    fn past_limit(&self, pairs: &Answer, timebase: Ratio) -> Option<(Side, Cut)> {
+        let limit = self.limit.as_ref()?;
+        match self.alone {
+            Some(Alone::Past(side)) => Some((side, pairs.unit.limit(&limit.time, timebase))),
+            _ => None,
+        }
+    }
+
+    /// Has `figures` add up the pairs that the list counts, those it has no row for too, once they are
+    /// all read.
+    fn adds(&self, figures: &mut Figures, timebase: Ratio) {
+        let Some((now, pairs)) = (self.now.as_ref()).and_then(|r| Some((r, r.pairs.as_ref()?)))
+        else {
+            return;
+        };
+        let edges = matches!(self.alone, Some(Alone::End(_) | Alone::Unsure));
+        if edges || pairs.count == 0 {
+            return;
+        }
+        let ticks = self.past_limit(pairs, timebase);
+        let ticks = ticks.map(|(side, cut)| side.ticks(cut));
+        let all = pairs.done && !(self.dragged && ticks.is_some());
+        let of = all.then(|| Of::Pairs {
+            ask: now.ask.clone(),
+            ticks,
+            count: self.counted(timebase).0,
+        });
+        figures.adds(of, Vec::new);
+    }
+
     /// Lists what the answer holds, or has read what it doesn't, where that is of something else
-    /// than what is listed.
-    fn list(&mut self, from: &Source<'_>, length: i64) {
+    /// than what is listed: in the order of their totals once `figures` has them.
+    fn list(&mut self, from: &Source<'_>, length: i64, figures: &mut Figures) {
         let timebase = from.facts.timebase;
         let Some((now, pairs)) = (self.now.as_ref()).and_then(|r| Some((r, r.pairs.as_ref()?)))
         else {
-            (self.listing, self.listed) = (None, None);
+            (self.listing, self.listed, self.ranked) = (None, None, None);
             return;
         };
-        let cut = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, timebase));
-        let past = match self.alone {
-            Some(Alone::Past(side)) => cut.map(|cut| (side, cut)),
-            _ => None,
-        };
+        let past = self.past_limit(pairs, timebase);
         let ticks = past.map(|(side, cut)| side.ticks(cut));
         let dragged = self.dragged && past.is_some();
-        let of = (self.stamp, ticks.clone(), self.order, self.alone, dragged);
+        let edges = matches!(self.alone, Some(Alone::End(_) | Alone::Unsure));
+        let most = self.order.most_first().filter(|_| !edges);
+        let mut totals = most.and_then(|most| Some((most, figures.totals()?)));
+        // Of a recording that grew, those listed stand until the totals are read again.
+        let stands = |of: &(Ask, Option<Range<i64>>)| of.0 == now.ask && of.1 == ticks;
+        if most.is_some() && totals.is_none() && self.ranked.as_ref().is_some_and(stands) {
+            return;
+        }
+        let by = totals.as_ref().map_or(0, |(_, (_, stamp))| *stamp);
+        let of = (
+            self.stamp,
+            ticks.clone(),
+            (self.order, by),
+            self.alone,
+            dragged,
+        );
+        // Till they are there, in order of time.
+        let order = most.map_or(self.order, |_| Order::Time);
         if self.listed.as_ref() == Some(&of) {
             // Which of them are past the limit is asked as they are drawn.
             if let Some(listing) = &mut self.listing {
@@ -678,28 +742,18 @@ impl Pairs {
                 let side = |k: usize| sides.and_then(|s| s.get(k)).copied().unwrap_or(0);
                 rows::edges(&pairs.unsure.first, side, false)
             }
+            _ if let Some((most, (totals, _))) = &mut totals => {
+                totals.listed(*most).map(One::Pair).collect()
+            }
             None | Some(Alone::Past(_)) => {
-                let held = rows::listed((pairs, &now.first), self.order, past);
+                let held = rows::listed((pairs, &now.first), order, past);
                 let found = held.or_else(|| {
                     let ticks = ticks.clone().filter(|_| pairs.done && !self.dragged)?;
-                    let (ask, order) = (now.ask.clone(), self.order);
-                    let key = (self.stamp, ticks.clone(), order);
-                    let start = || {
-                        from.viewer.alone(move |recording, cancel, give| {
-                            let by = (order, rows::most(order));
-                            give(ask.within(&ticks, by, recording, cancel).ok());
-                        })
-                    };
-                    Held::of(&mut self.past, key, start).cloned()
+                    let key = (self.stamp, ticks, order);
+                    now.within(from.viewer, key, &mut self.past)
                 });
-                let first = || {
-                    let there = |p: &&Pair| ticks.as_ref().is_none_or(|t| t.contains(&p.ticks));
-                    let mut of: Vec<Pair> = now.first.iter().filter(there).copied().collect();
-                    self.order.sort(&mut of);
-                    of
-                };
                 let read = found.is_some();
-                let found = found.unwrap_or_else(first);
+                let found = found.unwrap_or_else(|| now.so_far(ticks.as_ref(), order));
                 // Those listed before stand till then.
                 if found.is_empty() && !read && self.listing.is_some() {
                     return;
@@ -707,19 +761,19 @@ impl Pairs {
                 found.into_iter().map(One::Pair).collect()
             }
         };
-        let edges = matches!(self.alone, Some(Alone::End(_) | Alone::Unsure));
+        let ranked = totals.is_some().then(|| (now.ask.clone(), ticks));
         let (count, all) = self.counted(timebase);
         self.held = (rows.len(), count, all);
         self.marks = marks(&rows, length);
         self.listing = Some(Listing {
             rows,
-            in_time: self.order == Order::Time || edges,
+            in_time: edges || order == Order::Time && ranked.is_none(),
             ends: now.ask.ends,
             unit: pairs.unit,
             limit: self.limit.clone(),
             side: self.side,
         });
-        self.listed = Some(of);
+        (self.listed, self.ranked) = (Some(of), ranked);
     }
 
     /// How many there are of what the list is narrowed to, and of all.

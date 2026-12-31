@@ -15,6 +15,7 @@ use escapement_tickwave_view::{ChannelInfo, ChannelKind, Resolution};
 
 use super::Scene;
 use super::rows::Rows;
+use super::table::{is_wire, widest_total};
 use crate::small::{Look, Read};
 use crate::viewer::{Pending, SmallAsk, Smalls, Value, Viewer, valued};
 
@@ -156,13 +157,24 @@ impl Traces {
         }
     }
 
-    /// The widest a value gets, so that none of them moves what is beside it.
+    /// The widest a figure beside them gets, whichever the reader chooses, so that none of them moves
+    /// what is beside it.
     pub fn widest(&self, scene: &Scene<'_>) -> Vec<String> {
         let ends = (self.whole.flatten()).map(|(lo, hi)| [Value::Of(lo), Value::Of(hi)]);
         let ends = ends.unwrap_or([Value::Level(true), Value::Level(false)]);
         (ends.into_iter())
             .filter_map(|v| self.says(v, scene))
+            .chain(self.widest_total(scene))
             .collect()
+    }
+
+    /// The widest that gets which an analog channel comes to over time.
+    pub fn widest_total(&self, scene: &Scene<'_>) -> Option<String> {
+        let channel = scene.facts.channels.get(self.channel?);
+        let below = self.scale.is_none_or(|scale| scale.lo < 0.0);
+        channel
+            .filter(|c| !is_wire(c))
+            .map(|c| widest_total(c, below))
     }
 
     /// Takes in what `viewer` read, and asks it for the rows in sight that have none. Whether it

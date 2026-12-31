@@ -1,6 +1,6 @@
 // The messages between the page and the decoder's worker.
 
-import type { PairsAsk } from "../pairs.ts";
+import type { PairsAsk, TotalsAsk } from "../pairs.ts";
 import type { CyclesAsk } from "../readouts.ts";
 import type { DotsAsk, PulseAsk } from "../render/lengths.ts";
 
@@ -27,6 +27,12 @@ export type Request =
   | { id: number; op: "lengthDots"; key: string; channel: number; ask: DotsAsk }
   | { id: number; op: "pulseNear"; key: string; channel: number; ask: PulseAsk }
   | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
+  | { id: number; op: "figures"; key: string; channel: number; figure: string; spans: Float64Array; atMost: number }
+  /** Starts on what a channel comes to, and gives the number the next two take; goes on and gives a
+   * `TotalsRead`; lets it go. */
+  | { id: number; op: "totals"; key: string; ask: TotalsAsk }
+  | { id: number; op: "totalsOn"; key: string; totals: number }
+  | { id: number; op: "totalsClose"; key: string; totals: number }
   | { id: number; op: "swings"; key: string; channel: number; levels: readonly [string, string]; start: number; end: number; atMost: number }
   /** How a level typed for a channel reads, or null where it is none. */
   | { id: number; op: "level"; key: string; channel: number; text: string; shown: string }

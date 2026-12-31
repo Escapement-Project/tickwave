@@ -5,8 +5,9 @@
 // channel whose clock runs apart from a merge's others can be stretched as well, as the merge would.
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
+import type { TotalsAsk, TotalsReading } from "./pairs.ts";
 import type { Pulse, PulseAsk } from "./render/lengths.ts";
-import { cyclesIn, listedOnAxis, mapOf, placed, product, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
+import { cyclesIn, listedOnAxis, mapOf, placed, product, spansBy, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
 import { ALIKE, placeOf, tickAt, type Lie } from "./two-clocks.ts";
 
 export class ShapedSource implements Source {
@@ -121,6 +122,20 @@ export class ShapedSource implements Source {
   statistics(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics> {
     const [s, e] = this.#span(channel, start, end);
     return this.#inner.statistics!(channel, s, e, atMost, signal);
+  }
+
+  figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+    return this.#inner.figures!(channel, figure, this.#spans(channel, spans), atMost, signal);
+  }
+
+  /** Pairs are asked for with their moves, as `pairs` has it. */
+  totals(ask: TotalsAsk): Promise<TotalsReading> {
+    const { channel, over } = ask;
+    return this.#inner.totals!(over instanceof Float64Array ? { ...ask, over: this.#spans(channel, over) } : ask);
+  }
+
+  #spans(channel: number, spans: Float64Array): Float64Array {
+    return spansBy(spans, (start, end) => this.#span(channel, start, end));
   }
 
   async swings(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings> {

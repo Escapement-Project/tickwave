@@ -22,13 +22,26 @@ pub(super) enum Order {
     Time,
     Longest,
     Shortest,
+    /// By what the channel beside them comes to over each: `figures::Totals` has them so, and where
+    /// it hasn't, they lie in order of time.
+    Most,
+    Least,
 }
 
 impl Order {
+    /// Those by the total: whether the most of it comes first.
+    pub fn most_first(self) -> Option<bool> {
+        match self {
+            Self::Most => Some(true),
+            Self::Least => Some(false),
+            _ => None,
+        }
+    }
+
     /// Of pairs that last as long, the earliest is first.
     pub fn sort(self, of: &mut [Pair]) {
         match self {
-            Self::Time => of.sort_unstable_by_key(|p| p.from),
+            Self::Time | Self::Most | Self::Least => of.sort_unstable_by_key(|p| p.from),
             Self::Longest => of.sort_unstable_by_key(|p| (std::cmp::Reverse(p.ticks), p.from)),
             Self::Shortest => of.sort_unstable_by_key(|p| (p.ticks, p.from)),
         }
@@ -285,7 +298,8 @@ pub(super) fn tally(
         let lead = match order {
             _ if in_time => "the first ",
             Order::Longest => "the longest ",
-            _ => "the shortest ",
+            Order::Shortest => "the shortest ",
+            _ => "the first ",
         };
         return (lead, figure(held as u64), format!(" of {}", figure(count)));
     }
@@ -318,7 +332,7 @@ pub(super) fn listed(
     }
     let Some((side, _)) = past else {
         return Some(match order {
-            Order::Time => first.to_vec(),
+            Order::Time | Order::Most | Order::Least => first.to_vec(),
             Order::Longest => pairs.longest.clone(),
             Order::Shortest => pairs.shortest.clone(),
         });

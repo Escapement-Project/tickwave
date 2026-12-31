@@ -4,7 +4,7 @@
 // of them in time and the shortest and the longest.
 
 import { isMergePreview } from "../merge-preview.ts";
-import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairOrder, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side } from "../pairs.ts";
+import { EDGE_KINDS, formatPair, pairLimit, ticksPast, type ChannelShape, type EdgeKind, type PairEnd, type PairOrder, type PairsAsk, type PairsPast, type PairsRead, type PairsReading, type Side, type TotalsRead } from "../pairs.ts";
 import { formatCount, plainFigure, TIME_UNITS } from "../readouts.ts";
 import type { Name } from "../render/names.ts";
 import { stretchOf } from "../render/small.ts";
@@ -14,6 +14,7 @@ import { parseTime, typedTime, type TimeSpec } from "../time.ts";
 import type { Loaded } from "./base.ts";
 import type { CellShown } from "./cells.ts";
 import { cutChosen, el, named, optionOf, titleChosen } from "./dom.ts";
+import type { Figured } from "./figured.ts";
 import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { Lists, type ListsHost } from "./lists.ts";
 import type { NoteSpan } from "./note-moment.ts";
@@ -100,6 +101,9 @@ export interface PairsShelf {
   headed(): void;
   /** The pair selected is said otherwise. */
   said(p: PairShown): void;
+  /** What the channel beside the rows comes to over `summed`, once all is read; null where that
+   * can't be, or is of no use any more. */
+  total(): Promise<TotalsRead | null>;
   /** Brings the row of the pair selected into sight: the way back to where the list stood. */
   toSelected(): () => void;
   /** Does what takes the card, once a note being written on it is let go. */
@@ -110,6 +114,11 @@ export interface PairsShelf {
  * end, or whose partner may lie where nothing was recorded. */
 type Lone = 0 | 1 | "unsure";
 type Alone = Side | Lone;
+
+/** The orders the rows can be in: those the pairs are read in, and by what the channel beside them
+ * comes to over each. */
+type Order = PairOrder | "most" | "least";
+const byTotal = (order: Order): order is "most" | "least" => order === "most" || order === "least";
 
 interface Limit {
   readonly time: TimeSpec;
@@ -167,7 +176,9 @@ export class PairsList extends Lists {
   #held = false;
   #counting: Promise<void> | null = null;
   #countAgain = false;
-  #order: PairOrder = "time";
+  #order: Order = "time";
+  /** The channel beside the rows, where the figure there is its total. */
+  #total: Figured | null = null;
   #alone: Alone | null = null;
   /** The end that takes both edges since its chip was pressed, and which it took before. */
   #widened: { readonly end: 0 | 1; readonly from: EdgeKind } | null = null;
@@ -596,15 +607,33 @@ export class PairsList extends Lists {
   }
 
   override get order(): ListSource["order"] {
+    const [most, least] = (this.#total?.orders ?? []).map((of) => `${of[0].toUpperCase()}${of.slice(1)} first`);
     return {
-      options: [["time", "In order of time"], ["longest", "Longest first"], ["shortest", "Shortest first"]],
+      options: [["time", "In order of time"], ["longest", "Longest first"], ["shortest", "Shortest first"], ...(this.#total ? [["most", most], ["least", least]] as const : [])],
       value: this.#order,
       usual: "time",
       take: (v) => {
-        this.#order = v as PairOrder;
+        this.#order = v as Order;
         this.#shelf.restart();
       },
     };
+  }
+
+  /** Every pair it counts, those it has no row for too. */
+  override summed(): ReturnType<ListSource["summed"]> {
+    const [r, a, cut] = [this.#read, this.#alone, this.#cut];
+    if (lone(a) || r?.count === 0) return null;
+    if (!r?.done) return undefined;
+    const ask = JSON.parse(this.#asked) as PairsAsk;
+    return a === null || !cut ? ask : { ...ask, lasting: ticksPast(a, cut) };
+  }
+
+  /** Pairs in order of a total that is no longer there go back to that of time. */
+  override totalled(of: Figured | null): void {
+    this.#total = of;
+    if (!byTotal(this.#order)) return;
+    if (!of) this.#order = "time";
+    this.#shelf.restart();
   }
 
   /** Whether every pair is among the first held. */
@@ -620,7 +649,8 @@ export class PairsList extends Lists {
     const a = this.#alone;
     const count = a === null ? r.count : a === "unsure" ? r.unsure.count : lone(a) ? r.alone[a].count : (this.#past?.[a] ?? held);
     const narrowed = a === null ? null : () => this.#narrow(a);
-    if (held > 0 && held < count && r.done) return { lead: this.inTime ? "the first " : `the ${this.#order} `, n: held, tail: ` of ${formatCount(count)}`, narrowed };
+    const lead = this.inTime || byTotal(this.#order) ? "the first " : `the ${this.#order} `;
+    if (held > 0 && held < count && r.done) return { lead, n: held, tail: ` of ${formatCount(count)}`, narrowed, partly: true };
     if (a !== null && !lone(a)) return { lead: "", n: count, tail: ` of ${formatCount(r.count)}`, narrowed };
     return { lead: a === null && r.done ? "all " : "", n: count, tail: r.done ? "" : " so far", narrowed };
   }
@@ -662,7 +692,7 @@ export class PairsList extends Lists {
     if (!this.#pairs.loaded()?.source.pairs) return NONE;
     this.#go();
     if (!this.#read) return null;
-    let rows = this.#listed(this.#read);
+    let rows = (await this.#ranked()) ?? this.#listed(this.#read);
     while (rows === null) {
       const sought = this.#sought!;
       const all = await sought.rows;
@@ -674,27 +704,36 @@ export class PairsList extends Lists {
     return Float64Array.from({ length: 2 * n }, (_, i) => rows[3 * (i % n) + (i < n ? 0 : 1)]);
   }
 
+  /** The rows by what the channel beside them comes to; null where they are in another order, or that
+   * can't be told. */
+  async #ranked(): Promise<Float64Array | null> {
+    const { summed, order } = { summed: this.summed(), order: this.#order };
+    if (!byTotal(order) || !summed) return null;
+    return (await this.#shelf.total())?.[order] ?? null;
+  }
+
   /** The rows as they are to be listed; null where `#sought` has them. */
   #listed(r: PairsRead): Float64Array | null {
     const a = this.#alone;
+    const by = byTotal(this.#order) ? "time" : this.#order;
     if (lone(a)) {
       const { first } = a === "unsure" ? r.unsure : r.alone[a];
       return Float64Array.from({ length: 3 * first.length }, (_, i) => (i % 3 === 2 ? NaN : first[Math.floor(i / 3)]));
     }
     const cut = this.#cut;
-    if (a === null || !cut) return this.#whole ? ordered(r.first, this.#order) : this.#order === "time" ? r.first : r[this.#order];
+    if (a === null || !cut) return this.#whole ? ordered(r.first, by) : by === "time" ? r.first : r[by];
     const [least, end] = ticksPast(a, cut);
     const past = (of: Float64Array) => kept(of, (t) => t >= least && t < end);
-    if (this.#whole) return ordered(past(r.first), this.#order);
+    if (this.#whole) return ordered(past(r.first), by);
     const furthest = a === "under" ? "shortest" : "longest";
     const held = past(r[furthest]);
     // Fewer than are listed: those are all there are.
-    if (held.length < r[furthest].length) return ordered(held, this.#order);
-    if (this.#order === furthest) return held;
-    const of = `${least} ${end} ${this.#order}`;
+    if (held.length < r[furthest].length) return ordered(held, by);
+    if (by === furthest) return held;
+    const of = `${least} ${end} ${by}`;
     if (this.#sought?.of !== of) {
-      if (this.#held || !r.done) return past(this.#order === "time" ? r.first : r[this.#order]);
-      this.#sought = { of, rows: this.#within([least, end], Infinity, this.#order) };
+      if (this.#held || !r.done) return past(by === "time" ? r.first : r[by]);
+      this.#sought = { of, rows: this.#within([least, end], Infinity, by) };
     }
     return null;
   }

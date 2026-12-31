@@ -6,6 +6,7 @@ mod lengths;
 mod pairs;
 mod reads;
 mod swings;
+mod totals;
 
 #[cfg(feature = "annotations")]
 use std::borrow::Cow;

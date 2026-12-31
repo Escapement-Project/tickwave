@@ -12,6 +12,10 @@
   point at it, and in the channel's sheet. It's what you copy, and what a recording keeps. You can find a
   wire by either.
 - A long path chosen in a form is cut at its start, so you can tell which wire it is.
+- **What each row took of a current.** Over the figures beside a list, choose the least, the most or the
+  mean over each row's own time, or its charge. For a power that's its energy, and for anything else its
+  integral. A charge, an energy or an integral also has its sum over all the rows, and the time between two
+  wires can be sorted by it. What you copy or save has the figure as a column.
 
 ### On the web
 

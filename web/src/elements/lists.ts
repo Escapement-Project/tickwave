@@ -11,6 +11,7 @@ import { stretchOf } from "../render/small.ts";
 import { lowerBound } from "../search.ts";
 import { el, named } from "./dom.ts";
 import { decoderIcon, type IconName } from "./icons.ts";
+import type { Figured } from "./figured.ts";
 import type { ItemOf } from "./item-menu.ts";
 import type { Chip, ListSource, Row, Tally } from "./list.ts";
 import { COLUMNS, Long } from "./long.ts";
@@ -142,6 +143,12 @@ export abstract class Lists implements ListSource {
     const all = this.host.decode()?.analyses?.analyses ?? [];
     return firstWire(all, all.find((a) => a.inputs.length > 0));
   }
+  summed(rows: () => Float64Array | null): ReturnType<ListSource["summed"]> {
+    if (this.long) return null;
+    const over = this.done === null ? rows() : null;
+    return over === null ? undefined : over.length > 0 ? over : null;
+  }
+  totalled(_of: Figured | null): void {}
   get stand(): HTMLElement | null {
     return null;
   }
@@ -528,7 +535,7 @@ export class FindList extends Search {
       ...(got.time === null ? [] : [this.#row("clock", host.time(got.time), named("go to this time"), got.time, () => host.goToTime(got.time!))]),
       ...got.matched.filter((k) => k >= notes.length).map((k) => this.#row("wave", "", channels[k - notes.length], 0, () => host.goToChannel(k - notes.length))),
     ];
-    await d?.find(text, this.#notes.map((n) => n.start));
+    await d?.find(text, this.#notes.flatMap((n) => [n.start, n.end ?? n.start]));
   }
 
   #row(mark: IconName, time: string, { shown, whole }: Name, start: number, pick: () => void): Row {

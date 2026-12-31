@@ -9,11 +9,13 @@
 // A row is known by a number: its place among all rows where the list has them all, else the one the
 // reel gives it, which it keeps from part to part.
 
-import type { ListNear, TraceStretch } from "../decode/protocol.ts";
+import type { ListNear, RowsRead, TraceStretch } from "../decode/protocol.ts";
+import type { PairsAsk, TotalsRead } from "../pairs.ts";
 import { lowerBound } from "../search.ts";
 import { isAbort } from "../source.ts";
-import { BESIDE_CSS, BesideRows, type Beside, type BesideRow } from "./beside.ts";
+import { BESIDE_CSS, BesideRows, FIGURED, type Beside, type BesideRow } from "./beside.ts";
 import { download, el, held } from "./dom.ts";
+import { Column, Totals, type Figured } from "./figured.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon, iconButton, type IconName } from "./icons.ts";
 import type { Long } from "./long.ts";
@@ -102,6 +104,8 @@ export interface Tally {
   readonly n: number;
   readonly tail: string;
   readonly narrowed: (() => void) | null;
+  /** The rows listed are only the first of those it counts, and what they come to is of them all. */
+  readonly partly?: boolean;
 }
 
 /** What a list lists. Its answers may come late: the list drops those of another source. */
@@ -149,6 +153,12 @@ export interface ListSource {
   readonly wire: string | null;
   /** The channels its rows are of, by index, where a trace of them all stands beside each. */
   readonly wires: readonly number[];
+  /** What a channel's total over its rows is over: `rows` gives them, two ticks each, or null while they
+   * are still to come; or what it lists only some of. Undefined while that isn't known yet, and null
+   * where they add up to nothing. */
+  summed(rows: () => Float64Array | null): Float64Array | PairsAsk | null | undefined;
+  /** The channel beside its rows is `of`, and the figure there its total; null for any other. */
+  totalled(of: Figured | null): void;
   /** What stands in place of the rows, or where it lists none. */
   readonly stand: HTMLElement | null;
   readonly empty: string;
@@ -248,8 +258,8 @@ export const LIST_CSS = `
 .list span.chip.quiet { background: none; border-color: var(--hair, GrayText); color: var(--ink-2, GrayText); }
 .list span.chip.quiet .says { display: inline-flex; align-items: center; gap: 6px; padding: 0 5px 0 9px; }
 .list .count { display: flex; align-items: baseline; gap: 6px; color: var(--ink-2, GrayText); white-space: nowrap; }
-.list .count b, .list .chip b { font: 500 12.5px var(--font-figures, inherit); font-variant-numeric: tabular-nums; }
-.list .count b { color: var(--ink, CanvasText); }
+.list :is(.count, .chip, .sum) b { font: 500 12.5px var(--font-figures, inherit); font-variant-numeric: tabular-nums; }
+.list :is(.count, .sum) b { color: var(--ink, CanvasText); }
 .list .tallied { display: contents; }
 .shelf .link { border: 0; padding: 0; min-height: 0; background: none; text-decoration: underline; text-underline-offset: .2em; color: var(--ink, CanvasText); }
 .list .meter { position: relative; display: inline-block; width: 72px; height: 5px; align-self: center; }
@@ -264,7 +274,7 @@ export const LIST_CSS = `
 .list.traced .row { grid-template-columns: ${MARK}px var(--time-width, auto) var(--words) var(--value) minmax(0, 1fr); padding-right: 0; }
 .list.traced .l2 { grid-template-columns: minmax(var(--beside), auto) minmax(min-content, 1fr); gap: 0; }
 /* Its right edge is that of the figures under it. */
-.list .figured { flex: none; margin: 0 ${GAP}px 0 auto; color: var(--ink-2, GrayText); font-size: 12.5px; line-height: 18px; text-align: right; white-space: nowrap; }
+.list .figured { flex: none; margin: 0 ${GAP}px 0 auto; color: var(--ink-2, GrayText); font-size: 12.5px; line-height: ${FIGURED}px; text-align: right; white-space: nowrap; }
 .list > .figured { width: calc(var(--beside) + ${LEFT - GAP}px); margin: 0; }
 .list:not(.traced) .figured { display: none; }
 @media (pointer: coarse) { .list .row { height: ${FINGER_PX}px; } .list .astext .row { height: ${ROW}px; } }
@@ -328,7 +338,8 @@ export const LIST_CSS = `
 .narrow .list .row > .words { grid-area: words; font-size: 14px; }
 .narrow .list.traced .row { grid-template-columns: ${MARK}px minmax(0, 1fr) ${TALL_TRACE}px; padding-right: 10px; }
 .narrow .list .row > .value { grid-area: value; }
-.narrow .list > .figured { width: auto; margin-right: 10px; }
+.narrow .list > .figured { width: auto; margin: 0 10px 0 14px; }
+.list .figured .sum { float: left; }
 .list .row > canvas { display: block; width: 100%; height: ${TRACE}px; }
 .narrow .list .row > canvas { grid-area: trace; height: ${TALL_ROW_TRACE}px; }
 ${BESIDE_CSS}`;
@@ -377,8 +388,6 @@ export class List {
   readonly #more = el("button", "link", "Show all");
   readonly #halt = el("button", "link");
   readonly #said = el("span", "said");
-  /** What the figure beside a row's trace is. */
-  readonly #figured = el("span", "figured", "as it starts");
   readonly #scroll = el("div", "rows");
   readonly #spacer = el("div", "spacer");
   readonly #instead = el("div", "stand");
@@ -400,8 +409,8 @@ export class List {
   /** A part of its rows came, and it has yet to go to where it is to stand among them. */
   #unplaced = false;
   #resting = 0;
-  /** All rows of a long list being read for a file. */
-  #whole: { readonly to: "copy" | "save"; readonly stop: AbortController; share: number } | null = null;
+  /** All rows being read for a file, and how far, where that takes long. */
+  #whole: { readonly to: "copy" | "save"; readonly stop: AbortController; share: number | null } | null = null;
   /** The rows read, by their numbers, and the pages asked for. */
   #rows = new Map<number, Row>();
   /** Those of them that were read of the list before: they stand until the list's own come. */
@@ -429,6 +438,12 @@ export class List {
   #timer = 0;
   #sayTimer = 0;
   readonly #beside: BesideRows;
+  /** The figure over each row, undefined until the source is told of it; and what it comes to over
+   * them all. */
+  #figured: Figured | null | undefined = undefined;
+  readonly #totals: Totals;
+  /** The rows listed, two ticks each, and what they were made of. */
+  #listed: { readonly of: Float64Array; readonly from: number; readonly to: number; readonly spans: Float64Array } | null = null;
   #stretch: TraceStretch | null = null;
   #frame = 0;
   /** The traces' width, CSS pixels. */
@@ -476,9 +491,10 @@ export class List {
     this.#more.addEventListener("click", () => this.#showAll());
     this.#halt.type = "button";
     this.#halt.dataset.key = "halt";
-    this.#halt.addEventListener("click", () => this.#source?.halt?.press());
+    this.#halt.addEventListener("click", () => this.#halting?.press());
     left.append(this.#chips, this.#count, this.#said);
-    this.#beside = new BesideRows(() => this.#later(), (e) => host.fail(e));
+    this.#beside = new BesideRows(() => this.#later(), () => this.#besides(), (e) => host.fail(e));
+    this.#totals = new Totals(() => this.#source && this.#renderCount(this.#source), (e) => host.fail(e));
     this.#l2.append(left, this.#beside.el);
     this.#scroll.tabIndex = 0;
     this.#scroll.setAttribute("role", "listbox");
@@ -488,7 +504,7 @@ export class List {
     asksForMenu(this.#scroll, (at, e) => this.#menuOf(at, e));
     for (const from of [this.#scroll, this.#field]) from.addEventListener("keydown", (e) => this.#key(e));
     this.#none.setAttribute("role", "status");
-    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#figured, this.#none, this.#scroll, this.#instead);
+    this.el.append(this.#l1, this.#over, this.#l2, this.#below, this.#beside.figured, this.#none, this.#scroll, this.#instead);
     this.el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
@@ -515,9 +531,14 @@ export class List {
   /** They in order of time, where the rows are in another, once that is asked for. */
   #sorted: Float64Array | null = null;
 
-  /** Stops what its source reads, if it does: whether that was reading. */
+  /** What stops what is being read for it, or has that go on. */
+  get #halting(): ListSource["halt"] {
+    return this.#source?.halt ?? this.#totals.halt;
+  }
+
+  /** Stops what is being read for it, if anything is: whether that was so. */
   halt(): boolean {
-    const halt = this.#source?.halt;
+    const halt = this.#halting;
     if (!halt || halt.stopped) return false;
     halt.press();
     return true;
@@ -542,6 +563,8 @@ export class List {
     this.#active = this.#selected = null;
     this.#stretch = null;
     this.#beside.clear();
+    this.#figured = undefined;
+    this.#totals.letGo();
     this.#said.textContent = "";
     this.#hold(NONE, null);
     this.#host.marked();
@@ -595,7 +618,8 @@ export class List {
   /** What it takes to show what stands over its rows and a few of them, CSS pixels. */
   get least(): number {
     if (this.el.hidden || this.#scroll.hidden) return 0;
-    const own = this.#figured.parentElement === this.el ? [this.#figured] : [];
+    const { figured } = this.#beside;
+    const own = figured.parentElement === this.el ? [figured] : [];
     const over = [this.#l1, this.#over, this.#l2, this.#below, ...own].reduce((h, e) => h + e.offsetHeight, 0);
     return over + (this.#narrow ? 2 : 3) * this.#height;
   }
@@ -1009,7 +1033,11 @@ export class List {
     this.#order.hidden = s.order === null;
     if (s.order) {
       const { options, value, usual } = s.order;
-      if (this.#orders.options.length !== options.length) this.#orders.replaceChildren(...options.map(([v, words]) => new Option(words, v)));
+      const says = JSON.stringify(options);
+      if (this.#orders.dataset.says !== says) {
+        this.#orders.dataset.says = says;
+        this.#orders.replaceChildren(...options.map(([v, words]) => new Option(words, v)));
+      }
       this.#orders.value = value;
       this.#order.classList.toggle("on", value !== usual);
       this.#order.title = options.find(([v]) => v === value)![1];
@@ -1077,7 +1105,8 @@ export class List {
     // Chips take the room beside the chooser, as a phone's buttons do, and none that comes late moves
     // the rows.
     const own = this.#narrow || s.grouped || chips.length > 0;
-    if ((this.#figured.parentElement === this.el) !== own) own ? this.#none.before(this.#figured) : this.#left.append(this.#figured);
+    const { figured } = this.#beside;
+    if ((figured.parentElement === this.el) !== own) own ? this.#none.before(figured) : this.#left.append(figured);
     this.#chosenInSight(chips);
     this.#renderCount(s);
   }
@@ -1133,19 +1162,25 @@ export class List {
     const n = (v: number) => v.toLocaleString("en-US");
     const long = this.#long;
     const all = Math.max(s.count ?? 0, long ? 0 : this.#starts.length);
-    const { tally, halt } = s;
+    const { tally } = s;
+    const sum = this.#sum(s);
+    const inLine = sum !== null && !this.#narrow;
+    const halt = this.#halting;
     const narrowed = tally ? tally.narrowed !== null : s.chips.some((c) => c.on && c.figure === undefined);
     const shown = long ? this.#reel.total : this.#to - this.#from;
-    const done = this.#whole?.share ?? s.done;
-    const says = JSON.stringify([this.#windowed, narrowed, all, shown, long?.counts, done, s.done, s.says, s.stand === null, s.fixed.length > 0, this.#answered, tally, halt?.stopped]);
+    const done = this.#whole?.share ?? s.done ?? this.#totals.part;
+    const says = JSON.stringify([this.#windowed, narrowed, all, shown, long?.counts, done, s.done, s.says, s.stand === null, s.fixed.length > 0, this.#answered, tally, halt?.stopped, sum, inLine]);
     if (this.#count.dataset.says === says) return;
     this.#count.dataset.says = says;
     const words: (Node | string)[] = [];
     const parts: (Node | string)[] = [];
-    const inWindow = () => el("span", null, " in this window ");
+    // A comma has no room before it.
+    const room = inLine ? "" : " ";
+    const inWindow = () => el("span", null, ` in this window${room}`);
     if (tally) {
       const { lead, n: count, tail } = tally;
-      words.push(lead, el("b", null, n(count)), el("span", s.done === null ? null : "so-far", `${tail} `));
+      words.push(lead, el("b", null, n(count)));
+      if (tail) words.push(el("span", s.done === null ? null : "so-far", tail + room));
       if (narrowed) parts.push(this.#more);
     } else if (long) {
       // Of rows counted with others, or of a window's of them all, it says what is known.
@@ -1160,12 +1195,21 @@ export class List {
         const b = el("b", null);
         b.append(held(n(shown), [n(all)]));
         words.push(b, ` of ${n(all)}`, inWindow());
-      } else if (narrowed) words.push(el("b", null, n(shown)), ` of ${n(all)} `);
+      } else if (narrowed) words.push(el("b", null, n(shown)), ` of ${n(all)}${room}`);
       else if (s.done !== null) words.push(el("b", null, n(all)), el("span", "so-far", " so far "));
       else words.push("all ", el("b", null, n(all)));
       if (this.#windowed || narrowed) parts.push(this.#more);
     }
+    // A phone's count has no room for the sum, which has the line of the figure's name there.
+    const { figured } = this.#beside;
+    figured.querySelector(".sum")?.remove();
+    if (sum && !inLine) figured.prepend(this.#sumSaid(sum));
     if (words.length > 0) {
+      if (inLine) {
+        const before = el("span", null);
+        before.append(words.pop()!, ", ");
+        words.push(before, this.#sumSaid(sum));
+      }
       const said = el("span", "tallied");
       said.append(...words);
       parts.unshift(said);
@@ -1192,6 +1236,51 @@ export class List {
       stays.before(...parts.slice(0, at));
       stays.after(...parts.slice(at + 1));
     } else this.#count.replaceChildren(...parts);
+  }
+
+  /** The rows listed, two ticks each; null until they are read. */
+  #spansListed(): Float64Array | null {
+    if (!this.#answered) return null;
+    const [of, from, to, n] = [this.#spans, this.#from, this.#to, this.#starts.length];
+    const was = this.#listed;
+    if (was?.of === of && was.from === from && was.to === to) return was.spans;
+    const spans = Float64Array.from({ length: 2 * (to - from) }, (_, i) => of[from + (i >> 1) + (i & 1) * n]);
+    this.#listed = { of, from, to, spans };
+    return spans;
+  }
+
+  /** Has the channel beside the rows added up over them, where the figure there is its total. Whether
+   * it is. */
+  #addUp(): boolean {
+    const [s, f] = [this.#source, this.#figured];
+    const over = s && f?.orders && !s.asText?.on ? s.summed(() => this.#spansListed()) : null;
+    if (over) this.#totals.take(f!, over);
+    else this.#totals.letGo();
+    return over !== null;
+  }
+
+  /** What the rows come to together, once all of it is read: null where that can't be, or they add up
+   * to nothing. */
+  total(): Promise<TotalsRead | null> {
+    this.#addUp();
+    return this.#totals.whole();
+  }
+
+  /** The same as it is said: how it reads, and what it is of. */
+  #sum(s: ListSource): { readonly says: string; readonly title: string; readonly all: boolean } | null {
+    if (!this.#addUp()) return null;
+    const { says, why } = this.#totals.sum ?? { says: "\u2026", why: null };
+    const of = `${this.#figured!.word} of ${this.#figured!.name}`;
+    return { says, title: why ?? `The ${of} over each, added up`, all: s.tally?.partly === true };
+  }
+
+  #sumSaid({ says, title, all }: { readonly says: string; readonly title: string; readonly all: boolean }): HTMLElement {
+    const sum = el("span", "sum");
+    const b = el("b", null);
+    b.append(held(says, [this.#beside.widestTotal]));
+    b.title = title;
+    sum.append(b, all ? " in all " : " ");
+    return sum;
   }
 
   #showAll(): void {
@@ -1312,8 +1401,19 @@ export class List {
     this.#palette = of?.palette ?? null;
     this.#beside.el.hidden = !on;
     if (this.el.classList.toggle("traced", on)) this.#widths();
-    this.#figured.style.visibility = this.#beside.widest.length > 0 ? "" : "hidden";
+    this.#beside.figured.style.visibility = this.#beside.widest.length > 0 ? "" : "hidden";
+    if (s && (on || !of)) this.#figures(s, on ? this.#beside.over : null);
     return on;
+  }
+
+  /** The figure over each row is `over` from here on: what stands over the rows says so, and their
+   * order may be by it. */
+  #figures(s: ListSource, over: Figured | null): void {
+    if (over === this.#figured) return;
+    this.#figured = over;
+    s.totalled(over?.orders ? over : null);
+    this.#renderHead(s);
+    this.#later();
   }
 
   #drawBeside(): void {
@@ -1638,8 +1738,8 @@ export class List {
     this.#sayTimer = window.setTimeout(() => (this.#said.textContent = ""), COPIED_MS);
   }
 
-  /** Copies the rows or downloads them. Of a long list it reads them all first, and stops that when
-   * asked again. */
+  /** Copies the rows or downloads them, the figure over each with them. Of a long list it reads them
+   * all first, and stops that when asked again. */
   async #output(to: "copy" | "save"): Promise<void> {
     const source = this.#source;
     const reading = this.#whole;
@@ -1650,7 +1750,8 @@ export class List {
       download(this.el, name!, new Blob(text, { type: "text/plain" }));
       this.#say(`Saved ${name}`);
     };
-    if (!this.#long) {
+    const column = this.#figured && name?.endsWith(".tsv") ? new Column(this.#figured) : null;
+    if (!this.#long && !column) {
       const got = await source.copied(this.#from, this.#to);
       if (!got) return;
       if (to === "save") return save([got.text]);
@@ -1658,34 +1759,48 @@ export class List {
       this.#say(got.says);
       return;
     }
-    const all = this.#readAll(this.#long, to);
+    const all = this.#readAll(source, to, column);
     // Only while the press is fresh may a page write to the clipboard: it is promised the rest.
     if (to === "copy") this.#host.copy(all.then(({ text }) => text.join("")));
     try {
       const { text, rows } = await all;
       if (to === "save") save(text);
-      else this.#say(`Copied ${rows.toLocaleString("en-US")} ${this.#long?.counts === "bytes" ? "lines" : "rows"}`);
+      else this.#say(`Copied ${rows.toLocaleString("en-US")} ${this.#long?.counts === "bytes" ? "lines" : rows === 1 ? "row" : "rows"}`);
     } catch (e) {
       if (!isAbort(e)) this.#say(e instanceof Error ? e.message : String(e));
     }
   }
 
-  /** Reads all rows of a long list, saying how far that is. */
-  async #readAll(long: Long, to: "copy" | "save"): Promise<{ readonly text: string[]; readonly rows: number }> {
-    const whole = (this.#whole = { to, stop: new AbortController(), share: 0 });
+  /** The rows of a list that has them all, as `Long.all` gives a long one's. */
+  async *#all(source: ListSource): AsyncGenerator<RowsRead> {
+    const [from, to, spans] = [this.#from, this.#to, this.#spansListed()];
+    const got = await source.copied(from, to);
+    if (got && spans) yield { text: got.text, rows: to - from, spans, share: 1 };
+  }
+
+  /** Reads all rows, saying how far that is, with the figure over each where there is a `column`. */
+  async #readAll(source: ListSource, to: "copy" | "save", column: Column | null): Promise<{ readonly text: string[]; readonly rows: number }> {
+    const long = this.#long;
+    const whole = (this.#whole = { to, stop: new AbortController(), share: long && 0 });
+    const { signal } = whole.stop;
+    const share = (now: number) => {
+      whole.share = now;
+      this.render();
+    };
     const text: string[] = [];
     let [rows, held] = [0, 0];
     try {
-      this.render();
-      for await (const some of long.all(whole.stop.signal)) {
-        text.push(some.text);
+      if (long) this.render();
+      for await (const some of long ? long.all(signal) : this.#all(source)) {
+        const lines = column ? await column.onto(some.text, some.spans, signal, (part) => long || share(part)) : some.text;
+        text.push(lines);
         rows += some.rows;
-        held += some.text.length;
+        held += lines.length;
         if (to === "copy" && held > COPIED_AT_MOST) throw new Error("That is too much to copy. Download it instead.");
-        whole.share = some.share;
-        this.render();
+        if (long) share(some.share);
       }
-      whole.stop.signal.throwIfAborted();
+      signal.throwIfAborted();
+      if (column && text.length > 0) text[0] = column.headed(text[0]);
       return { text, rows };
     } finally {
       if (this.#whole === whole) this.#whole = null;

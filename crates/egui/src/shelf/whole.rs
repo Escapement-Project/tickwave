@@ -1,18 +1,54 @@
 //! All the rows of a list that has only some of them (`long`) as text, to copy or to save: read
 //! through a piece at a time on the decode's worker, and written here as they come.
 
+use std::ops::Range;
+
+use egui::Ui;
 use escapement_tickwave_decode::{KindId, Store};
 use escapement_tickwave_present::decoding::Running;
 use escapement_tickwave_present::{Index, Lines};
 
+use super::act::Act;
 use super::long::Long;
 use super::rows::Rows;
-use super::{Export, Narrow, Scene, ShelfState, list, text};
+use super::{Did, Export, Narrow, Scene, ShelfState, icons, list, text};
+use crate::palette::Palette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum To {
     Copy,
     Save,
+}
+
+/// The buttons that copy a list's rows and that save them, in `order`: the one of them pressed in whose
+/// rows are being read `now`, which stops that. The one the reader pressed.
+pub(super) fn buttons(ui: &mut Ui, p: &Palette, order: &[To], now: Option<To>) -> Option<To> {
+    let mut pressed = None;
+    for &to in order {
+        let (mark, names) = match to {
+            To::Copy => (icons::Mark::Copy, ["Copy what it shows", "Stop copying"]),
+            To::Save => (icons::Mark::Save, ["Save what it shows…", "Stop saving"]),
+        };
+        let on = now == Some(to);
+        if icons::pressed(ui, p, mark, names[usize::from(on)], on).clicked() {
+            pressed = Some(to);
+        }
+    }
+    pressed
+}
+
+/// Copies `file`, or has the host save it, at once or with the figure of each of its `rows`.
+pub(super) fn puts(
+    ui: &Ui,
+    (to, file): (To, Export),
+    rows: Option<Vec<Range<i64>>>,
+    did: &mut Did,
+) {
+    match (rows, to) {
+        (Some(rows), _) => did.acts.push(Act::Figured(to, file, rows)),
+        (None, To::Copy) => ui.ctx().copy_text(file.text),
+        (None, To::Save) => did.acts.push(Act::Export(file)),
+    }
 }
 
 pub(super) struct Whole {
@@ -24,19 +60,23 @@ pub(super) struct Whole {
     /// The lines under way, where it is of text.
     lines: Option<Lines<'static>>,
     written: Export,
+    /// Where they lie, where each is to have its figure beside it.
+    spans: Option<Vec<Range<i64>>>,
     pub share: f32,
     came: Option<Store>,
 }
 
 impl Whole {
-    /// Of the list `of`, narrowed as `narrow` says, which gives a file the name `filename`.
+    /// Of the list `of`, narrowed as `narrow` says, which gives a file the name `filename`, and its
+    /// items their figure where it has it `figured`.
     pub fn new(
         to: To,
         (of, narrow, kinds): (&Long, &Narrow, bool),
-        filename: String,
+        (filename, figured): (String, bool),
         scene: &Scene<'_>,
     ) -> Self {
         let schema = scene.analyses[of.rows.lane].schema;
+        let spans = (figured && narrow.lines.is_none()).then(Vec::new);
         Self {
             to,
             of: of.clone(),
@@ -47,6 +87,7 @@ impl Whole {
                 filename,
                 text: String::new(),
             },
+            spans,
             share: 0.0,
             came: None,
         }
@@ -79,6 +120,7 @@ impl Whole {
             let rows = Rows::Lines {
                 lane,
                 lines: &ended,
+                store: &store,
             };
             *out += &text::written(&rows, scene, lane);
         } else {
@@ -91,6 +133,9 @@ impl Whole {
                 shown,
                 store: &store,
             };
+            if let Some(spans) = &mut self.spans {
+                spans.extend(rows.spans(scene));
+            }
             let first = out.is_empty();
             *out += &list::text(&rows, 0..rows.len(), scene, (self.kinds, first));
         }
@@ -117,15 +162,26 @@ impl ShelfState {
         let Some(mut whole) = self.whole.take() else {
             return;
         };
-        match (whole.writes(scene), whole.to) {
-            (None, _) => self.whole = Some(whole),
-            (Some(all), To::Copy) => ctx.copy_text(all.text),
-            (Some(all), To::Save) => self.export = Some(all),
+        match (whole.writes(scene), whole.spans.take()) {
+            (None, spans) => self.whole = Some(Whole { spans, ..whole }),
+            (Some(all), Some(spans)) => self.figures.write(whole.to, all, spans),
+            (Some(all), None) => self.puts(ctx, (whole.to, all)),
         }
     }
 
-    /// Reads all the rows of the open list through for `whole`, or no further.
-    pub(super) fn reads_whole(&mut self, r: &mut Running, whole: Option<Whole>) {
+    /// Copies `file`, or has the host save it.
+    pub(super) fn puts(&mut self, ctx: &egui::Context, (to, file): (To, Export)) {
+        match to {
+            To::Copy => ctx.copy_text(file.text),
+            To::Save => self.export = Some(file),
+        }
+    }
+
+    /// Reads all the rows of the open list through for `whole`, or no further. What a file before it
+    /// waited for is read no more.
+    pub(super) fn reads_whole(&mut self, r: Option<&mut Running>, whole: Option<Whole>) {
+        self.figures.writes_no_more();
+        let Some(r) = r else { return };
         match &whole {
             Some(whole) => r.read_rows(&whole.of.rows, whole.of.of.clone()),
             None => r.drop_rows(),

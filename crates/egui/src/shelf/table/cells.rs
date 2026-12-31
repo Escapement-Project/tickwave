@@ -9,7 +9,9 @@ use escapement_tickwave_view::readouts::{
     format_source_interval, format_value,
 };
 use escapement_tickwave_view::scale::ValueRange;
-use escapement_tickwave_view::{ChannelInfo, ChannelKind, ChannelStatistics, total_name};
+use escapement_tickwave_view::{
+    ChannelInfo, ChannelKind, ChannelStatistics, statistics_names, total_name,
+};
 
 use super::cycles::Between;
 use super::slopes::Which;
@@ -66,8 +68,8 @@ pub(super) struct Cell {
 pub(super) const COLUMNS: usize = 6;
 
 /// A figure still to come, and one there is none of.
-pub(super) const WAITS: &str = "\u{2026}";
-pub(super) const NONE: &str = "\u{2013}";
+pub(in crate::shelf) const WAITS: &str = "\u{2026}";
+pub(in crate::shelf) const NONE: &str = "\u{2013}";
 
 pub(super) const PULSE_HEADS: [&str; COLUMNS] =
     ["level", "width", "1/width", "period", "frequency", "duty"];
@@ -173,6 +175,24 @@ pub(super) fn cells(
     }
 }
 
+/// `v`, a value of analog channel `c`.
+pub(in crate::shelf) fn shown(c: &ChannelInfo, v: Option<f64>) -> String {
+    says(c, v, step(c), &c.unit)
+}
+
+/// `v`, what analog channel `c` comes to over time. A code step is no resolution of that: it has the
+/// channel's significant figures alone.
+pub(in crate::shelf) fn shown_total(c: &ChannelInfo, v: Option<f64>) -> String {
+    says(c, v, None, &statistics_names(&c.unit).1)
+}
+
+fn says(c: &ChannelInfo, v: Option<f64>, step: Option<f64>, unit: &str) -> String {
+    // A recording stores NaN samples as the source had them; no figure says that better than "–".
+    let says = v.and_then(|v| format_value(v, step, unit, c.significant.map(u32::from)));
+    // Without a unit nothing stands after the figure, a space least of all: it ends its column.
+    says.as_deref().map_or(NONE, str::trim_end).to_owned()
+}
+
 fn analog_cells(
     c: &ChannelInfo,
     at: Option<&Vec<Option<f64>>>,
@@ -180,13 +200,7 @@ fn analog_cells(
     both: bool,
 ) -> Vec<Cell> {
     let digits = c.significant.map(u32::from);
-    // A recording stores NaN samples as the source had them; no figure says that better than "–".
-    // Without a unit nothing stands after the figure, a space least of all: it ends its column.
-    let says = |v: Option<f64>, step: Option<f64>, unit: &str| {
-        let says = v.and_then(|v| format_value(v, step, unit, digits));
-        cell(says.as_deref().map_or(NONE, str::trim_end))
-    };
-    let value = |v: Option<f64>| says(v, step(c), &c.unit);
+    let value = |v: Option<f64>| cell(shown(c, v));
     let ends = if both { 2 } else { 1 };
     let mut cells: Vec<Cell> = match at {
         Some(at) => at.iter().map(|v| value(*v)).collect(),
@@ -222,9 +236,10 @@ fn analog_cells(
                 title: Some(of),
                 ..value(s.mean)
             });
-            // A code step is no total's resolution: its significant figures alone.
-            cells
-                .push(totalled.map_or_else(|| cell(""), |(_, unit)| says(s.integral, None, &unit)));
+            cells.push(cell(match totalled {
+                Some(_) => shown_total(c, s.integral),
+                None => String::new(),
+            }));
         }
     }
     cells
@@ -381,6 +396,16 @@ fn widest_value(
         _ => MINUS.into(),
     };
     format!("{sign}{}", widest(digits, &format!("m{unit}")))
+}
+
+/// The widest that what analog channel `c` comes to over time gets, of values that are never below 0
+/// or may be.
+pub(in crate::shelf) fn widest_total(c: &ChannelInfo, below: bool) -> String {
+    let widest = widest_value(c, None, None, &statistics_names(&c.unit).1);
+    match widest.strip_prefix(MINUS) {
+        Some(widest) if !below => widest.to_owned(),
+        _ => widest,
+    }
 }
 
 /// The widest each column of an analog channel gets, from A to B or at A alone.

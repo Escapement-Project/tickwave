@@ -15,10 +15,10 @@ use escapement_tickwave_present::spread::Spread;
 use super::*;
 use crate::testing::Recorder;
 
-const SIZE: egui::Vec2 = egui::vec2(1440.0, 1000.0);
+pub(super) const SIZE: egui::Vec2 = egui::vec2(1440.0, 1000.0);
 /// What opens them on the edges at the cursors, and what does wherever those are.
 const EVERY: &str = "Every pair of edges like these two";
-const FOOT_ENTRY: &str = "time between two wires";
+pub(super) const FOOT_ENTRY: &str = "time between two wires";
 
 /// µs from a request's rise to its answer's, 10 but for these; None for none.
 fn delay(request: i64) -> Option<i64> {
@@ -113,7 +113,7 @@ fn of_two_clocks(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 /// The capture with a shelf as tall as this list wants.
-fn opened(path: PathBuf) -> Scene {
+pub(super) fn opened(path: PathBuf) -> Scene {
     let mut scene = Scene::open(path, None, SIZE);
     scene.tall = Some(420.0);
     scene.until("the view", |s| s.viewer_answered() && !s.viewer_busy());
@@ -133,15 +133,15 @@ const FIRST: [(i64, Option<usize>); 2] = [(1000, Some(0)), (1010, Some(1))];
 
 /// What the list says as it stands.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Says {
+pub(super) struct Says {
     /// Its sentence: a wire and which of its edges, and those of the next.
     asked: [String; 4],
     limit: String,
     /// Its chips, with an asterisk before those that are on.
     chips: Vec<String>,
-    tally: String,
+    pub tally: String,
     /// The rows in sight, with an asterisk before the one selected.
-    rows: Vec<String>,
+    pub rows: Vec<String>,
 }
 
 const ASKED: [&str; 4] = [
@@ -152,7 +152,7 @@ const ASKED: [&str; 4] = [
 ];
 const LIMIT: &str = "Limit";
 
-fn says(scene: &mut Scene) -> Says {
+pub(super) fn says(scene: &mut Scene) -> Says {
     let nodes = scene.seen().0;
     let asked = ASKED.map(|name| {
         let found = nodes.iter().find_map(|n| n.label.strip_prefix(name));
@@ -174,7 +174,12 @@ fn says(scene: &mut Scene) -> Says {
     };
     let marked = |n: &Node| format!("{}{}", if n.on { "*" } else { "" }, n.label);
     let field = limit_field(&nodes);
-    let chip = |n: &&Node| n.role == Role::Button && !n.label.starts_with("Channel: ");
+    let choice = |n: &Node| {
+        ["Channel: ", "Figure: "]
+            .iter()
+            .any(|of| n.label.starts_with(of))
+    };
+    let chip = |n: &&Node| n.role == Role::Button && !choice(n);
     let tally = |n: &&Node| n.role == Role::Label && n.rect.top() > spread.rect.bottom();
     let rows = scene.rows_in_sight();
     Says {
@@ -189,13 +194,13 @@ fn says(scene: &mut Scene) -> Says {
 
 /// Frames until the list says that it has `tally`, all that it was asked for read; what it says.
 #[track_caller]
-fn until(scene: &mut Scene, tally: &str) -> Says {
+pub(super) fn until(scene: &mut Scene, tally: &str) -> Says {
     waits(scene, tally, |says| says.tally == tally)
 }
 
 /// Frames until what the list says is what is waited for.
 #[track_caller]
-fn waits(scene: &mut Scene, what: &str, done: impl Fn(&Says) -> bool) -> Says {
+pub(super) fn waits(scene: &mut Scene, what: &str, done: impl Fn(&Says) -> bool) -> Says {
     let t = Instant::now();
     loop {
         let says = says(scene);
@@ -222,7 +227,7 @@ fn listed(path: PathBuf) -> Scene {
 }
 
 /// Has the dropdown `now` say `then`. Its list opens on what it says: Enter alone changes nothing.
-fn takes(scene: &mut Scene, now: &str, then: &str) {
+pub(super) fn takes(scene: &mut Scene, now: &str, then: &str) {
     scene.press(now);
     scene.whole(vec![]);
     scene.whole(vec![pressed(Key::Enter)]);
@@ -255,7 +260,7 @@ fn limit_field(nodes: &[Node]) -> &Node {
 }
 
 /// Types `text` as the limit and takes it.
-fn limits(scene: &mut Scene, text: &str) -> Says {
+pub(super) fn limits(scene: &mut Scene, text: &str) -> Says {
     writes(scene, text);
     scene.whole(vec![pressed(Key::Enter)]);
     says_of(scene)
@@ -1095,8 +1100,8 @@ fn what_the_figures_beside_the_traces_are_stands_over_them() {
         assert!((at.right() - head.right()).abs() < 1.0, "{at:?}, {head:?}");
     }
     assert!(lasts.iter().all(|at| at.right() < head.left()), "{head:?}");
-    let over = rows.top() - head.bottom();
-    assert!((0.0..10.0).contains(&over), "{head:?}, {rows:?}");
+    let (over, row) = (rows.top() - head.bottom(), lasts[1].top() - lasts[0].top());
+    assert!((0.0..row).contains(&over), "{head:?}, {rows:?}");
 }
 
 /// Another wire in the sentence, or other edges of it, moves nothing: not on, and not to a second line.
@@ -1174,7 +1179,7 @@ fn tab_goes_through_the_list_as_it_reads() {
 }
 
 /// A recording of CLK still being written, `edges` of it so far, and followed.
-fn still_written(dir: &tempfile::TempDir, edges: i64) -> (Recorder, Scene) {
+pub(super) fn still_written(dir: &tempfile::TempDir, edges: i64) -> (Recorder, Scene) {
     let mut recorder = Recorder::new(dir.path().join("growing.tickwave"));
     recorder.write(edges);
     let ctx = context();

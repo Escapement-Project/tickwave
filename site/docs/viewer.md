@@ -254,6 +254,10 @@ thousands, so the odd one out is easy to spot.
   which must not be too short, press "3 under". Press it again to list them all. To take the limit
   away, drag it off the right end, or empty it.
 - **Put the longest first.** The list is in order of time. The mark beside Copy sorts it by length.
+- **Add up what each took.** To see what a chip draws each time it wakes, choose the current as the
+  channel beside the pairs, and charge where it says "as it starts". Each pair has its charge, and
+  beside their number stands what they come to together. With a limit pressed, that's of those pairs
+  alone. The mark beside Copy then also puts the most or the least charge first.
 - **Take them with you.** Copy and Download give the pairs listed as a table, with the units in its
   heads.
 
@@ -262,8 +266,9 @@ between. A request that nobody answers before the next request is in no pair, an
 second answer. A line under the figures counts those, and the edges whose partner may be lost in a
 gap. Press one of them, and the list has only those edges.
 
-In a long capture, the list has the first 10,000 pairs, or the 1,000 longest or shortest, and says so.
-The bars, the figures and the limit count all of them.
+In a long capture, the list has the first 10,000 pairs, the 1,000 longest or shortest, or the 10,000
+with the most or the least charge, and says so. The bars, the figures, the limit and the charge beside
+the count are of every pair.
 
 Press Every pair again to close the list. If you're merging captures, save the merge first.
 
@@ -388,6 +393,15 @@ an entry, and its list opens at the time you're looking at:
 Press a row, and the plot goes there. The arrow keys go from row to row, and N and P to the next one
 and the one before from anywhere in the view. Each row has a small trace of what one channel did
 just then, and what that channel read as the row's item starts. Choose the channel in the list's head.
+
+If that channel is analog, "as it starts" over the figures is a dropdown too. Choose the least, the
+most or the mean over each row's own time, or the charge of a current, the energy of a power or the
+integral of anything else. That shows you the current during each I2C transfer, say, or the least supply
+voltage during each error. What you choose stays as you go from list to list, and Copy and Download give
+it as a column.
+
+The last three also have their sum over all the rows, beside their number. Rows that overlap each count
+in full. A list of so many items that only the ones in sight are decoded has no sum.
 
 **This window** keeps the list to what you see in the plot, and it follows as you move. A decoder's
 list has a dropdown with the kinds of items it finds. An ! marks an item that's outlined in orange.

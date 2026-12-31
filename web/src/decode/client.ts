@@ -270,8 +270,8 @@ export class Decoding {
     return call({ op: "listAll", key: this.key, go }, signal);
   }
 
-  /** Finds what `typed` spells among every analysis's items, with `notes`, where each note starts
-   * that matches it: whether it looks for anything. */
+  /** Finds what `typed` spells among every analysis's items, with `notes`, where each note that
+   * matches it starts and ends: whether it looks for anything. */
   find(typed: string, notes: readonly number[], signal?: AbortSignal): Promise<boolean> {
     return call({ op: "find", key: this.key, typed, notes }, signal);
   }
