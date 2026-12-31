@@ -20,12 +20,14 @@ import {
   type AnalogOverview,
   type Break,
   type Channel,
+  type ChannelLevels,
   type ContentId,
   type Crossing,
   type CrossingTrace,
   type DigitalOverview,
   type Edges,
   type Gap,
+  type Level,
   type Listed,
   type Mapping,
   mOf,
@@ -82,6 +84,7 @@ interface HeaderDigital extends HeaderShaped, HeaderTables, HeaderNeeds {
   gaps?: [number, number, boolean][];
   /** How many gaps the list pages hold, where they are in pages. */
   gap_count?: number;
+  levels?: ChannelLevels;
 }
 
 /** How an analog channel's samples are stored (FORMAT.md, "Codings"). */
@@ -466,6 +469,7 @@ export class Opened implements Tenant {
           ...(gaps.length > 0 && { gaps }),
           ...(paged && { paged: true }),
           ...(!plain(map) && { map }),
+          ...(c.levels && { levels: c.levels }),
           ...(shares(map) && { sourceTicks: [own, c.end] as const }),
         };
       }
@@ -949,7 +953,7 @@ export class Opened implements Tenant {
     return this.#ask(() => this.#rec.swings(channel, a, b, start, end, atMost, says), signal);
   }
 
-  level(channel: number, text: string, shown: string): string | null {
+  level(channel: number, text: string, shown: string): Level | null {
     return this.#rec.level(channel, text, shown) ?? null;
   }
 

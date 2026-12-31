@@ -11,7 +11,7 @@ import { openTickwave } from "../scripts/node-wasm.ts";
 import { MergedSource } from "../src/merged-source.ts";
 import { BUSY, digitalFromEdges, HIGH, LOW } from "../src/render/columns.ts";
 import { ShapedSource } from "../src/shaped-source.ts";
-import type { Source } from "../src/source.ts";
+import type { DigitalChannel, RecordingInfo, Source } from "../src/source.ts";
 import { MemoryBytes, type Bytes } from "../src/wasm/bytes.ts";
 import { tickwaveCommand } from "./cli.ts";
 import { saleaeAnalog } from "./saleae.ts";
@@ -148,4 +148,13 @@ test("a moved channel's and a merge's are where they are drawn", async () => {
   assert.deepEqual(await merged.crossingNear(c, at, 5000 * 96, 1000 * 96), { ...edge, tick: edge.tick * 96 });
   assert.equal(await merged.crossingCount(c, at), count);
   assert.deepEqual(await merged.rests(c, 0.01), await r.rests(V, 0.01));
+});
+
+test("the channel made at the levels states them and what it is from, by that one's name in a merge", async () => {
+  const r = await openTickwave(FILE);
+  const levels = ({ channels }: RecordingInfo, c: number) => (channels[c] as DigitalChannel).levels;
+  assert.deepEqual(levels(r.info, D), { of: "V", low: "0.8", high: "2" });
+  const two = ["a", "b"].map((stem) => ({ source: asSource(r), info: r.info, stem }));
+  const { mergedInfo } = new MergedSource(two);
+  assert.deepEqual([1, 3].map((c) => levels(mergedInfo, c)?.of), ["V", "b/V"]);
 });

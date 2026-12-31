@@ -7,7 +7,7 @@
 import type { Cycles, CyclesAsk } from "./readouts.ts";
 import type { Grid } from "./render/columns.ts";
 import type { Pulse, PulseAsk } from "./render/lengths.ts";
-import { cyclesIn, listedOnAxis, mapOf, placed, placedTrace, product, type Channel, type Crossing, type CrossingTrace, type Edges, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
+import { cyclesIn, listedOnAxis, mapOf, placed, placedTrace, product, type Channel, type Crossing, type CrossingTrace, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 import { ALIKE, placeOf, tickAt, type Lie } from "./two-clocks.ts";
 
 export class ShapedSource implements Source {
@@ -129,7 +129,7 @@ export class ShapedSource implements Source {
     return placed(await this.#inner.swings!(channel, levels, s, e, atMost, signal), p.place);
   }
 
-  level(channel: number, text: string, shown: string): Promise<string | null> {
+  level(channel: number, text: string, shown: string): Promise<Level | null> {
     return this.#inner.level!(channel, text, shown);
   }
 

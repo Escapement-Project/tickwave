@@ -34,10 +34,18 @@ fn number(text: &str) -> Option<f64> {
 #[wasm_bindgen]
 impl Recording {
     /// The level typed as `text` for channel `channel`, in the place of the one that reads `shown`,
-    /// as it reads itself; undefined where it is none.
-    pub fn level(&self, channel: usize, text: &str, shown: &str) -> Option<String> {
+    /// as it reads itself, and its value where it is one; undefined where it is none.
+    #[wasm_bindgen(
+        unchecked_return_type = "import('../../../web/src/source.ts').Level | undefined"
+    )]
+    pub fn level(&self, channel: usize, text: &str, shown: &str) -> Option<JsValue> {
         let unit = &self.view.channels().get(channel)?.unit;
-        Some(Level::typed_by(text, unit, &level(shown, unit)?, number)?.says())
+        let typed = Level::typed_by(text, unit, &level(shown, unit)?, number)?;
+        let value = match &typed {
+            Level::Value(v) => v.value.into(),
+            Level::Share(_) => JsValue::NULL,
+        };
+        Some(object([("says", typed.says().into()), ("value", value)]))
     }
 
     /// How analog channel `channel` goes between two levels, `a` and `b` as `level` gives them,

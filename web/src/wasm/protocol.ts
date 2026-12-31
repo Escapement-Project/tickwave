@@ -30,7 +30,7 @@ export type Request =
   | { id: number; op: "pulseNear"; key: string; channel: number; ask: PulseAsk }
   | { id: number; op: "statistics"; key: string; channel: number; start: number; end: number; atMost: number }
   | { id: number; op: "swings"; key: string; channel: number; levels: readonly [string, string]; start: number; end: number; atMost: number }
-  /** How a level typed for a channel reads, or null where it is none. */
+  /** A level typed for a channel, or null where it is none. */
   | { id: number; op: "level"; key: string; channel: number; text: string; shown: string }
   | { id: number; op: "rests"; key: string; channel: number; apart: number }
   | { id: number; op: "crossingTrace"; key: string; channel: number; at: Thresholds; grid: Grid }

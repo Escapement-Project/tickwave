@@ -87,6 +87,12 @@ export function tickOf(map: Mapping, axis: number, stated?: number): Tick {
   return { axis, source: stated ?? firstAt(map, axis) };
 }
 
+export interface ChannelLevels {
+  readonly of: string;
+  readonly low: string;
+  readonly high: string;
+}
+
 export interface DigitalChannel {
   readonly kind: "digital";
   readonly name: string;
@@ -108,6 +114,8 @@ export interface DigitalChannel {
   /** Where its source's ticks lie on the axis, which places its stated `kept` span and works its
    * other ticks, on the axis already, back to its source's; absent, at their own ticks. */
   readonly map?: Mapping;
+  /** The channel it was made from and at which levels, decimals in that one's unit (FORMAT.md, "Header"). */
+  readonly levels?: ChannelLevels;
   /** `start` and `end` in the source's ticks, where `map` can't work every tick back: two of the
    * source's can share one on the axis, or a merge's rounding moved it. Its gaps and edges then
    * state theirs too (`Gap.sourceTicks`, `Edges.sourceTicks`). */
@@ -968,6 +976,12 @@ export function placed(s: Swings, on: (tick: number) => number): Swings {
   return { ...s, ways: [way(s.ways[0]), way(s.ways[1])] };
 }
 
+/** A level as it reads itself, and its value in the channel's unit: null for a share, such as "10 %". */
+export interface Level {
+  readonly says: string;
+  readonly value: number | null;
+}
+
 /** The levels of a digital channel made from an analog one: high from the first sample at `high` or over
  * until one at `low` or under. */
 export interface Thresholds {
@@ -1042,8 +1056,8 @@ export interface Source {
   swings?(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings>;
 
   /** A level typed for a channel in the place of the one that reads `shown`, such as "10 %" or
-   * "0.8 V", as it reads itself; null where it is none. */
-  level?(channel: number, text: string, shown: string): Promise<string | null>;
+   * "0.8 V"; null where it is none. */
+  level?(channel: number, text: string, shown: string): Promise<Level | null>;
 
   /** The levels to start on for a digital channel made from analog `channel`, on a scale that tells values
    * `apart`. Null where it has one value alone. */

@@ -30,7 +30,7 @@ function recording(least: number, greatest: number, step: number | null, unit: s
 }
 
 runTable("levels", {
-  typed: async (a, { shared }) => (await shared(a.unit, () => recording(0, 2, 0.01, a.unit))).level(0, a.text, a.shown),
+  typed: async (a, { shared }) => (await shared(a.unit, () => recording(0, 2, 0.01, a.unit))).level(0, a.text, a.shown)?.says ?? null,
   async on(a) {
     const r = await recording(a.least, a.greatest, a.step, a.unit ?? "V");
     const s = await r.swings(0, a.levels, 0, r.info.length, 10);

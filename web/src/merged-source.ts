@@ -7,7 +7,7 @@
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
 import type { Grid } from "./render/columns.ts";
-import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, placedTrace, product, tickOf, type Channel, type Crossing, type CrossingTrace, type DigitalChannel, type Edges, type Gap, type Overview, type Ratio, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
+import { channelStart, cut, cyclesIn, firstAt, listedOnAxis, mapOf, mulDivFloor, placed, placedTrace, product, tickOf, type Channel, type Crossing, type CrossingTrace, type DigitalChannel, type Edges, type Gap, type Level, type Overview, type Ratio, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 
 export interface MergeInput {
   readonly source: Source;
@@ -185,6 +185,7 @@ export class MergedSource implements Source {
           start: scaled(channelStart(c), q),
           end: scaled(c.end, q),
           ...(c.gaps && { gaps: mergedGaps(c, c.gaps, q) }),
+          ...(c.levels && { levels: { ...c.levels, of: renamed[input].get(c.levels.of) ?? c.levels.of } }),
           map: merged,
           ...(q.den !== 1 && { sourceTicks: [own(channelStart(c), c.sourceTicks?.[0]), own(c.end, c.sourceTicks?.[1])] as const }),
         };
@@ -282,7 +283,7 @@ export class MergedSource implements Source {
     return placed(await source.swings!(c, levels, s, e, atMost, signal), (t) => scaled(t, q));
   }
 
-  level(channel: number, text: string, shown: string): Promise<string | null> {
+  level(channel: number, text: string, shown: string): Promise<Level | null> {
     const { input, channel: c } = this.#origins[channel];
     return this.#inputs[input].source.level!(c, text, shown);
   }

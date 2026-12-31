@@ -10,7 +10,7 @@ import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "../render/lengths.ts"
 import type { Cycles, CyclesAsk } from "../readouts.ts";
 import { insist, type Insisting } from "../insist.ts";
 import type { BundledRead, Loader } from "../registry.ts";
-import { aborted, type Crossing, type CrossingTrace, type Edges, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "../source.ts";
+import { aborted, type Crossing, type CrossingTrace, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "../source.ts";
 import type { Version } from "./bytes.ts";
 import type { AnnotationsRead } from "./opened.ts";
 import { FIRST_READ, MAX_DECODED, type Reply, type Request } from "./protocol.ts";
@@ -221,9 +221,9 @@ export class WasmSource implements Source {
     return this.#call<Swings>({ op: "swings", key: this.#key, channel, levels, start, end, atMost }, signal);
   }
 
-  async level(channel: number, text: string, shown: string): Promise<string | null> {
+  async level(channel: number, text: string, shown: string): Promise<Level | null> {
     await this.#open();
-    return this.#call<string | null>({ op: "level", key: this.#key, channel, text, shown });
+    return this.#call<Level | null>({ op: "level", key: this.#key, channel, text, shown });
   }
 
   async rests(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null> {
