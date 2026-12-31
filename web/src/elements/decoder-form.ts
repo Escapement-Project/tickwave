@@ -5,9 +5,10 @@
 // may decode nothing: that names channels as the view shows them (why-none.ts).
 
 import type { Analysis } from "../annotations.ts";
+import { moduleOf } from "../decode/client.ts";
 import type { Aliases, Analyses, AnalysisInfo, Change, DecoderInfo, LinesInfo, Progress, SettingInfo } from "../decode/protocol.ts";
 import type { Names } from "../render/names.ts";
-import { moduleOf, type Addable } from "./add-list.ts";
+import type { Addable } from "./add-list.ts";
 import { cutChosen, el, optionOf } from "./dom.ts";
 import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";

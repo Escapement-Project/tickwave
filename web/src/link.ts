@@ -13,6 +13,8 @@ export interface Linked {
   /** Where Save puts the sidecar, the page served by `tickwave open`. */
   readonly save?: string | null;
   readonly persistence?: string | null;
+  /** The modules of decoders the page loads, those that `tickwave open` serves. */
+  readonly modules?: readonly string[];
 }
 
 /** `linked` as the query of the Open page's address: what it has none of is left out. */
@@ -21,7 +23,7 @@ export function linkQuery(linked: Linked): URLSearchParams {
     const value = linked[name];
     return value ? [[name, value]] : [];
   });
-  return new URLSearchParams(named);
+  return new URLSearchParams([...named, ...(linked.modules ?? []).map((module) => ["module", module])]);
 }
 
 /** A stretch as an address's `window` names it: its ends in whole ticks. */

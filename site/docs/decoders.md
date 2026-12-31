@@ -554,6 +554,8 @@ on.
 
 On the command line, `tickwave decode --module one_wire.wasm` takes one. So do `render`, `chart`,
 `annotations check` and `merge`. `tickwave decoders --module one_wire.wasm` lists the decoders in it.
+`tickwave open capture.tickwave --module one_wire.wasm` opens the viewer with them loaded, so you don't
+have to choose the file.
 [Decoders from WASM modules](../../DECODING.md#decoders-from-wasm-modules) says how to write your own.
 
 ## Where next

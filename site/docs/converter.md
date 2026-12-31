@@ -534,6 +534,7 @@ meanwhile, it won't write over it.
 | `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, not the one beside the recording |
+| `--module one_wire.wasm` | loads [somebody else's decoders](decoders.md#a-decoder-somebody-else-built). Give it again for another file |
 | `--browser` | opens the page, even if you have the app |
 | `--no-browser` | serves the page and only prints its address, for a browser you start yourself |
 | `--port 8080` | serves the page on that port. Otherwise it's any that's free |

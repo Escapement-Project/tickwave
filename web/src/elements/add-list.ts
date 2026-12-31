@@ -55,10 +55,6 @@ interface Shown {
 const recent: string[] = [];
 const RECENT_AT_MOST = 3;
 
-/** The file each decoder loaded on this page came from, by the decoder's name. */
-const modules = new Map<string, string>();
-export const moduleOf = (decoder: string): string | undefined => modules.get(decoder);
-
 export const ADD_LIST_CSS = `
 .decoder-dialog .adding { display: flex; flex-direction: column; gap: 12px; }
 .decoder-dialog .adding > * { flex: none; }
@@ -277,7 +273,6 @@ export class AddList {
     this.#say(`Loading ${file.name}…`);
     try {
       const names = await this.#host.load(file);
-      for (const name of names) modules.set(name, file.name);
       // A decoder of another's items is offered on each analysis here that it reads.
       const first = (this.#host.analyses()?.add ?? []).filter((o) => o.tables.some((t) => names.includes(t.decoder))).map((o) => o.says);
       const lacks = names.length === 1 ? ". It reads an analysis that isn't here." : ". They read analyses that aren't here.";

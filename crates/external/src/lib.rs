@@ -100,7 +100,7 @@ pub fn put(registry: &mut Registry, decoders: Vec<Entry>) {
     }
 }
 
-/// What tells a module from any other in a decode record: 64 bits of its digest.
-fn build(bytes: &[u8]) -> String {
+/// What tells a module from any other, its decoders' `Definition::build`: 64 bits of its digest.
+pub fn build(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex()[..16].to_owned()
 }

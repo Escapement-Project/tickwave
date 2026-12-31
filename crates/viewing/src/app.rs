@@ -20,6 +20,8 @@ pub struct Place {
     pub cursors: Vec<String>,
     /// A persistence view, by its table's id.
     pub persistence: Option<String>,
+    /// WASM modules of decoders to load with it.
+    pub modules: Vec<PathBuf>,
 }
 
 /// The app's program, where there is one: beside this program, or else on PATH. It looks through
@@ -99,6 +101,7 @@ fn args(
     ]
     .into_iter()
     .chain((place.cursors.iter()).map(|c| Some(option("--cursor=", c.as_ref()))))
+    .chain((place.modules.iter()).map(|m| Some(option("--module=", m.as_ref()))))
     .chain(ends)
     .flatten()
     .collect()
@@ -120,6 +123,7 @@ mod tests {
             window: Some("-5us..5us".into()),
             cursors: vec!["-1us".into(), "2us".into()],
             persistence: Some("rails".into()),
+            modules: vec!["one.wasm".into(), "-two.wasm".into()],
         };
         let recording = OsStr::new("https://e.org/r.tickwave");
         let sidecar = OsStr::new("https://e.org/r.annotations.toml");
@@ -133,6 +137,8 @@ mod tests {
                 os("--window=-5us..5us"),
                 os("--cursor=-1us"),
                 os("--cursor=2us"),
+                os("--module=one.wasm"),
+                os("--module=-two.wasm"),
                 os("--"),
                 os("https://e.org/r.tickwave"),
             ]

@@ -1,5 +1,6 @@
 // Decoders from WASM modules a reader loads from the list under the rows, on e2e/pages/view.html: what the
-// list then offers, a module that gives none, and a recording whose sidecar names a decoder of one.
+// list then offers, a module that gives none, and a recording whose sidecar names a decoder of one;
+// and those that `tickwave open --module` serves the Open page.
 // The module is tickwave's own decoders under names of its own, built as external.spec.ts says.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
@@ -75,9 +76,11 @@ test("a module's decoders lead the list, and one joins the view", async ({ page 
   await expect(options(view).first()).toHaveText(/^ref\/adiv5 on /);
 });
 
+/** Two of the module's decoders, one stacked on the other. */
+const NEEDS = `format = "tickwave-annotations/1.1"\nrecording_id = "${ID}"\n\n[[decode]]\nid = "wire"\ndecoder = "ref/swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n[[decode]]\nid = "adi"\ndecoder = "ref/adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n`;
+
 test("a recording whose decoder no module gives says so, and decodes once one is loaded", async ({ page }) => {
-  const sidecar = `format = "tickwave-annotations/1.1"\nrecording_id = "${ID}"\n\n[[decode]]\nid = "wire"\ndecoder = "ref/swd"\nversion = 1\ninputs = { SWCLK = "SWCLK", SWDIO = "SWDIO" }\n\n[[decode]]\nid = "adi"\ndecoder = "ref/adiv5"\nversion = 1\ninputs = { transfers = { analysis = "wire" } }\n`;
-  await page.route("**/needs-module.annotations.toml", (r) => r.fulfill({ body: sidecar, contentType: "text/plain" }));
+  await page.route("**/needs-module.annotations.toml", (r) => r.fulfill({ body: NEEDS, contentType: "text/plain" }));
   const view = await open(page, "&annotations=needs-module.annotations.toml");
   await expect(notice(view)).toContainText("no decoder ref/swd of major version 1; no module loaded here has it");
   await expect(tracks(view)).toHaveCount(0);
@@ -132,4 +135,74 @@ test("the foot marks a decoder that was stopped, and its list says why", async (
   await expect(entry(view, "fine").locator(".halt")).toHaveCount(0);
   await openList(view, "panics");
   await expect(count(view)).toContainText("its module failed");
+});
+
+/** The Open page's query as `tickwave open` has it, over a recording that needs the module at `module`. */
+const served = (module: string) => `/dist/site/open.html?src=../../${SRC}&annotations=../../needs-module.annotations.toml&module=${module}`;
+
+/** What is asked for at `path`: the page's own address names files too. */
+const at = (path: string) => (url: URL) => url.pathname === path;
+
+test.describe("the Open page", () => {
+  test.skip(!existsSync("dist/site/open.html"), "needs the site built");
+
+  test("a module that `tickwave open` serves is there before the recording, under a strict policy", async ({ page }) => {
+    const sent: string[] = [];
+    await page.route(at("/external/reference.wasm"), async (r) => {
+      // Long enough for the page to have asked for the sidecar, if it didn't wait.
+      await new Promise((go) => setTimeout(go, 500));
+      sent.push("module");
+      await r.fulfill({ path: MODULE, contentType: "application/wasm" });
+    });
+    await page.route(at("/needs-module.annotations.toml"), (r) => {
+      sent.push("sidecar");
+      return r.fulfill({ body: NEEDS, contentType: "text/plain" });
+    });
+    // What web/README.md, "With a Content-Security-Policy", has a page allow, for its workers too.
+    const policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'";
+    await page.route(/\/dist\/site\/[^?]*\.(html|js)(\?|$)/, async (r) => {
+      const response = await r.fetch();
+      await r.fulfill({ response, headers: { ...response.headers(), "content-security-policy": policy } });
+    });
+    await page.goto(`${served("../../external/reference.wasm")}&local`);
+    const view = page.locator("tickwave-view");
+    await expect(tracks(view)).toHaveCount(2);
+    expect(sent.slice(0, 2)).toEqual(["module", "sidecar"]);
+    await expect(notice(view)).toBeHidden();
+    const elsewhere = () => page.evaluate(() => fetch("http://127.0.0.1:8126/dev/").then((r) => r.ok));
+    await expect(elsewhere(), "the policy holds").rejects.toThrow();
+
+    await openAdd(view);
+    await dialog(view).locator("input.find").fill("ref uart");
+    await expect(options(view).first()).toHaveText("ref/uart");
+    await page.keyboard.press("Enter");
+    await expect(dialog(view)).toContainText("from reference.wasm");
+    await page.keyboard.press("Escape");
+
+    // The page has written its address again by now.
+    await page.reload();
+    await expect(tracks(view)).toHaveCount(2);
+  });
+
+  test("a link names no module of another site's, nor any on a page that `tickwave open` doesn't serve", async ({ page }) => {
+    await page.route(at("/needs-module.annotations.toml"), (r) => r.fulfill({ body: NEEDS, contentType: "text/plain" }));
+    // Any page may read it.
+    await page.route(at("/external/reference.wasm"), (r) => r.fulfill({ path: MODULE, contentType: "application/wasm", headers: { "access-control-allow-origin": "*" } }));
+    const view = page.locator("tickwave-view");
+    for (const address of ["http://127.0.0.1:8126/external/reference.wasm", "data:application/wasm;base64,AGFzbQEAAAA="]) {
+      await page.goto(`${served(encodeURIComponent(address))}&local`);
+      await expect(notice(view)).toContainText("no module loaded here has it");
+      await expect(page.locator("#problem")).toContainText("Couldn't load a decoder module: it isn't on this page's server");
+    }
+    await page.goto(served("../../external/reference.wasm"));
+    await expect(notice(view)).toContainText("no module loaded here has it");
+    await expect(page.locator("#problem")).not.toContainText("Couldn't load");
+  });
+
+  test("a file that is no module is said over the recording, which opens", async ({ page }) => {
+    await page.route(at("/external/notes.wasm"), (r) => r.fulfill({ body: "not a module" }));
+    await page.goto(`/dist/site/open.html?src=../../${SRC}&module=../../external/notes.wasm&local`);
+    await settled(page.locator("tickwave-view"));
+    await expect(page.locator("#problem")).toContainText("Couldn't load notes.wasm: it is no module of WebAssembly");
+  });
 });

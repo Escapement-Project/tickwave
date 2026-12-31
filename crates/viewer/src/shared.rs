@@ -1,6 +1,7 @@
 //! What the recordings of one window share.
 
-use std::path::PathBuf;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::Context;
@@ -15,15 +16,25 @@ use crate::examples::Examples;
 use crate::folders::filename;
 use crate::handed::Given;
 use crate::http;
-use crate::jobs::{landed, start};
 use crate::left::{self, Memory, Wrote};
 use crate::recent::Recent;
 use crate::settings::{Settings, settings_problem};
 use crate::source::Files;
 use crate::tabs::TabId;
 
-/// A module's decoders, or why it gives none.
-type Loaded = Result<Vec<Entry>, String>;
+/// A module that is loading, and whether it came with a recording, not from the reader's list.
+struct Loading {
+    file: PathBuf,
+    given: bool,
+    result: Pending<Result<Vec<Entry>, String>>,
+}
+
+/// What came of a module: its file's name, and its decoders' or why it gave none.
+pub struct Loaded {
+    pub file: String,
+    pub given: bool,
+    pub gave: Result<Vec<String>, String>,
+}
 
 pub struct Shared {
     /// The day's palette and the night's.
@@ -38,8 +49,10 @@ pub struct Shared {
     /// The decoders any recording's tables may name: those built in, and those of the modules
     /// loaded since the window opened.
     pub registry: Arc<Registry>,
-    /// A module loading, by its file's name.
-    loading: Option<(String, Pending<Loaded>)>,
+    /// The modules loaded, the last build of each file's, the latest last.
+    modules: Vec<(PathBuf, Vec<Entry>)>,
+    /// Those loading, in the order they join the registry in.
+    loading: VecDeque<Loading>,
     /// Where a zip's deflated files are unzipped to: the user's cache folder's `tickwave`.
     pub spools: PathBuf,
     /// Open an address…'s form, while it shows.
@@ -89,7 +102,8 @@ impl Shared {
             file,
             settings,
             registry: Arc::new(registry()),
-            loading: None,
+            modules: Vec::new(),
+            loading: VecDeque::new(),
             spools,
             address: None,
             over_all: None,
@@ -138,36 +152,67 @@ impl Shared {
 
     /// Whether a module is loading.
     pub fn loading(&self) -> bool {
-        self.loading.is_some()
+        !self.loading.is_empty()
     }
 
-    /// Loads the module at `path` on a worker, for `poll_module`; or says why it can't.
-    pub fn load_module(&mut self, ctx: &Context, path: PathBuf) -> Option<String> {
-        let name = filename(&path);
+    /// Loads the module `file` holds on a worker, for `poll_module`, unless that build of it is loaded
+    /// already; or says why it can't. `given` with a recording, or else asked for from the list.
+    pub fn load_module(&mut self, ctx: &Context, file: PathBuf, given: bool) -> Option<String> {
+        let (path, loaded) = (file.clone(), self.modules.clone());
         let started = Pending::spawn(ctx, "tickwave module", move || {
             let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            let build = escapement_tickwave_external::build(&bytes);
+            let same = |e: &Entry| e.definition().build.as_deref() == Some(&build);
+            let mut loaded = loaded.into_iter().map(|(_, decoders)| decoders);
+            if let Some(decoders) = loaded.find(|decoders| decoders.iter().any(same)) {
+                return Ok(decoders);
+            }
             let hear = |decoder: &str, words: &str| {
                 eprintln!("tickwave-viewer: {decoder} failed: {words}");
             };
             escapement_tickwave_external::load(&bytes, Arc::new(hear)).map_err(|e| e.to_string())
         });
-        let started = started.map_err(|why| format!("Could not load {name}: {why}"));
-        start(&mut self.loading, started.map(|result| (name, result)))
+        match started {
+            Ok(result) => {
+                self.loading.push_back(Loading {
+                    file,
+                    given,
+                    result,
+                });
+                None
+            }
+            Err(why) => Some(format!("Could not load {}: {why}", filename(&file))),
+        }
     }
 
     /// The decoders of a module that has loaded join the others, for each capture open and each
-    /// opened after it: the module's name, and theirs, or why it gave none.
-    pub fn poll_module(&mut self) -> Option<(String, Result<Vec<String>, String>)> {
-        let ((name, _), loaded) = landed(&mut self.loading, |(_, loading)| loading)?;
-        let loaded = loaded.unwrap_or_else(|Stopped| Err("its loader stopped".into()));
-        let gave = loaded.map(|decoders| {
-            let names = (decoders.iter())
-                .map(|e| e.definition().name.to_string())
-                .collect();
+    /// opened after it.
+    pub fn poll_module(&mut self) -> Option<Loaded> {
+        let done = self.loading.front()?.result.poll()?;
+        let Loading { file, given, .. } = self.loading.pop_front()?;
+        let done = done.unwrap_or_else(|Stopped| Err("its loader stopped".into()));
+        let name = filename(&file);
+        let gave = done.map(|decoders| {
+            let names = names(&decoders);
+            self.modules.retain(|(had, _)| *had != file);
+            self.modules.push((file, decoders.clone()));
             escapement_tickwave_external::put(Arc::make_mut(&mut self.registry), decoders);
             names
         });
-        Some((name, gave))
+        Some(Loaded {
+            file: name,
+            given,
+            gave,
+        })
+    }
+
+    /// The modules loaded, each by its file's name, with its decoders' names.
+    pub fn modules(&self) -> impl Iterator<Item = (String, Vec<String>)> {
+        (self.modules.iter()).map(|(file, decoders)| (filename(file), names(decoders)))
+    }
+
+    pub fn module_files(&self) -> impl Iterator<Item = &Path> {
+        self.modules.iter().map(|(file, _)| &**file)
     }
 
     /// Lets go of what stopped being served; why, where the command failed.
@@ -184,6 +229,68 @@ impl Shared {
     }
 }
 
+fn names(decoders: &[Entry]) -> Vec<String> {
+    let name = |e: &Entry| e.definition().name.to_string();
+    decoders.iter().map(name).collect()
+}
+
 pub fn unserved(why: &dyn std::fmt::Display) -> String {
     format!("Could not open the recording in the browser: {why}")
+}
+
+#[cfg(test)]
+mod tests {
+    use escapement_tickwave_decode::Definition;
+
+    use super::*;
+    use crate::testing::modules::module;
+
+    /// The definitions of `file`'s decoders, once it has loaded.
+    fn loaded(shared: &mut Shared, file: &Path) -> Arc<Definition> {
+        let ctx = Context::default();
+        assert_eq!(shared.load_module(&ctx, file.into(), true), None);
+        let began = std::time::Instant::now();
+        while shared.loading() {
+            if let Some(loaded) = shared.poll_module() {
+                assert_eq!(loaded.gave, Ok(vec!["example/one-wire".into()]));
+            }
+            assert!(began.elapsed() < crate::testing::HANGS);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let find = shared.registry.find("example/one-wire", 1);
+        Arc::clone(find.unwrap().definition())
+    }
+
+    /// A module is loaded once however often it's given, by whichever path; one built again takes its
+    /// place, and it that one's as it's given again.
+    #[test]
+    fn a_module_loaded_already_is_not_loaded_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut shared = Shared::new(
+            Default::default(),
+            Recent::default(),
+            Memory::default(),
+            dir.path().into(),
+        );
+        let write = |name: &str, bytes: &[u8]| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, bytes).unwrap();
+            file
+        };
+        let mut bytes = module("one-wire", "one_wire.wasm");
+        let file = write("one_wire.wasm", &bytes);
+        let first = loaded(&mut shared, &file);
+        let copy = write("copy.wasm", &bytes);
+        for again in [&file, &copy] {
+            loaded(&mut shared, again);
+            for (_, decoders) in &shared.modules {
+                assert!(Arc::ptr_eq(decoders[0].definition(), &first), "{again:?}");
+            }
+        }
+        // An empty custom section, which changes nothing it does.
+        bytes.extend([0, 2, 1, b'x']);
+        write("one_wire.wasm", &bytes);
+        assert_ne!(loaded(&mut shared, &file).build, first.build);
+        assert!(Arc::ptr_eq(&loaded(&mut shared, &copy), &first));
+    }
 }

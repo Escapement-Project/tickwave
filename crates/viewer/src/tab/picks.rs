@@ -193,7 +193,7 @@ impl Tab {
                 }
             }
             Wants::Module => {
-                if let Some(problem) = shared.load_module(ctx, path()) {
+                if let Some(problem) = shared.load_module(ctx, path(), false) {
                     self.error = Some(problem);
                 }
             }

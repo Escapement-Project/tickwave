@@ -16,6 +16,9 @@ use escapement_tickwave_format::header::{
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{Finish, WriteOptions, Writer};
 
+#[path = "../../external/tests/common/build.rs"]
+pub mod modules;
+
 /// Where no server answers. A port let go of again can be another test's server a moment later.
 pub const NOBODY: &str = "http://127.0.0.1:1";
 
