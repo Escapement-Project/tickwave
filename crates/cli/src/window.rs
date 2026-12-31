@@ -260,6 +260,11 @@ impl Place {
 }
 
 impl NotedWindow {
+    /// Whether it takes a sidecar to say where it is.
+    pub fn names_a_note(&self) -> bool {
+        self.window.names_a_note()
+    }
+
     /// `Window::of` the recording at `path`, whose bytes are `file` and whose footer is `footer`.
     pub fn of(&self, path: &Path, file: &Data, footer: &Footer) -> Result<Option<Range<i64>>> {
         ensure!(

@@ -420,7 +420,8 @@ fn comparisons(asked: &mut Asked) {
     );
 }
 
-/// Rows of `edges` and `measure` that no recording has: of two instruments, and of a channel never known.
+/// What `edges` and `measure` have of no recording there: rows of two instruments, and of a channel never
+/// known, and of one channel of a capture.
 fn rows(asked: &mut Asked) {
     let two = json!({
         "A": {"from": 100, "wave": [[10, 50, 50]]},
@@ -436,6 +437,8 @@ fn rows(asked: &mut Asked) {
     asked.ask(&["measure", &file, "B", "--level-of", "N"]);
     asked.ask(&["measure", &file, "N"]);
     asked.ask(&["measure", &file, "V", "--between", "0.5V..2.8V"]);
+    let dump = asked.dump(&[("A", false, vec![10, 20]), ("B", false, vec![30])], 40);
+    asked.ask(&["edges", &dump, "A"]);
 }
 
 /// Every key, its type and its `null` are in the document's tables, and all they have is in some answer.
