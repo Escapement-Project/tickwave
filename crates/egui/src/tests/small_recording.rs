@@ -183,6 +183,23 @@ fn the_first_six_channels_that_can_be_read_are_drawn() {
     assert!(some.iter().all(|lane| lane.iter().any(|c| *c != NOTHING)));
 }
 
+/// The channels a host names are drawn in its order, each once, without those that there aren't.
+#[test]
+fn the_channels_named_are_drawn_in_that_order() {
+    let of = Recording::open(Arc::new(Arc::<[u8]>::from(eight())), Cache::new(1 << 20)).unwrap();
+    let cancel = AtomicBool::new(false);
+    let named = |channels: &[usize]| {
+        let small = SmallRecording::of(&of, channels, 100, &cancel).unwrap();
+        small.as_ref().map(lanes)
+    };
+    let each: Vec<_> = (0..8).map(|c| named(&[c]).unwrap().remove(0)).collect();
+    assert_ne!(each[7], each[2]);
+    let some = [each[7].clone(), each[2].clone()];
+    assert_eq!(named(&[7, 2, 7, 99]).unwrap(), some);
+    assert_eq!(named(&[7, 6, 5, 4, 3, 2, 1]).unwrap().len(), 6);
+    assert!(named(&[]).is_none() && named(&[99]).is_none());
+}
+
 #[test]
 fn a_recording_with_nothing_to_draw_gives_none() {
     let no_channels = recorded(vec![], 100, |_| ());
