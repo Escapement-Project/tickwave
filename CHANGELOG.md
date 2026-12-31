@@ -57,7 +57,8 @@
   `derive::resolve` leaves those out, and `derive::levels` checks them.
   `merge` takes an `Output`, which it can read back, and `Input` has the sidecar `beside` a recording.
   `Note` has other variants.
-- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved.
+- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved. With
+  `Recording::with_annotations_moved` you say it yourself.
 
 ## v0.4.0
 
