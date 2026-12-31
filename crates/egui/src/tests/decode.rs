@@ -934,7 +934,8 @@ fn the_decoded_graph_paints_each_analysis_s_channels_from_its_own_items() {
             let g = h.state().decode.lock();
             matches!(&g.phase, Phase::Running(r) if r.chains.iter().all(|c| c.drawn.is_some()))
         };
-        if drawn && finished(&h.state().decode) {
+        let decode = &h.state().decode;
+        if drawn && finished(decode) && !decode.busy() {
             break;
         }
         assert!(t.elapsed() < Duration::from_secs(20), "drawn");
@@ -1962,7 +1963,8 @@ fn a_frame_keeps_its_lane_frame_after_frame_while_it_stays_in_the_window() {
             }
             let ready = r.chains.iter().all(|c| c.pending.is_none()) && r.chains[0].drawn.is_some();
             drop(g);
-            settled = if ready && finished(&h.state().decode) {
+            let decode = &h.state().decode;
+            settled = if ready && finished(decode) && !decode.busy() {
                 settled + 1
             } else {
                 0
@@ -5229,6 +5231,8 @@ fn a_decoded_graph_at_rest_asks_for_no_frames() {
         assert!(t.elapsed() < Duration::from_secs(20), "drawn");
         std::thread::sleep(Duration::from_millis(2));
     }
+    // It asks for one frame more as it parks.
+    super::until("the worker parked", || h.state().decode.parked());
     // A frame apart, so a repaint the worker asks for lands before the next frame.
     if let Err(e) = h.try_run_realtime() {
         panic!("{e}");

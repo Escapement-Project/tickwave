@@ -213,6 +213,7 @@ fn closing_the_window_asks_about_all_that_isnt_saved() {
     assert_eq!(asked(&mut app, &ctx).as_deref(), Some(LOSE_ON_CLOSE));
     press(&mut app, &ctx, "Keep editing");
 
+    rest(&ctx);
     app.tabs_do(&ctx, Do::Show(1));
     changed(&mut app, &ctx);
     assert!(close(&mut app, &ctx).contains(&stays));
