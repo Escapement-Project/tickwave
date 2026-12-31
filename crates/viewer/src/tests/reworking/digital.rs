@@ -8,6 +8,7 @@ use escapement_tickwave_format::model::Levels;
 
 use super::super::deriving::{added, list, rows, shaped};
 use super::super::following;
+use super::super::shaping::type_into;
 use super::*;
 use crate::testing::HANGS;
 
@@ -549,4 +550,39 @@ fn one_in_a_capture_being_set_up_changes_in_its_place() {
     let shown = app.tab.capture.as_ref().unwrap();
     assert_eq!(levels(shown, "RX"), at("VI", "0.01", "0.03"));
     assert_eq!(levels(shown, "VI digital"), None);
+}
+
+/// A unit typed later for its channel says what that one's numbers are in: its edges stay, and its levels
+/// are the same numbers in that unit, here and in the recording Save writes.
+#[test]
+fn a_unit_typed_later_leaves_its_edges() {
+    for (unit, says) in [
+        ("mV", "from V: high from 2 mV, low from 1 mV"),
+        ("A", "from V: high from 2 A, low from 1 A"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (ctx, mut app) = (desktop_context(), app(None));
+        crate::testing::set_save_to(&ctx, dir.path().join("one.tickwave"));
+        dropping(&mut app, &ctx, &[table(dir.path())]);
+        settled(&mut app, &ctx, "the conversion");
+        form(&mut app, &ctx);
+        press(&mut app, &ctx, "Digital");
+        form_says(&mut app, &ctx);
+        typing(&mut app, &ctx, "High from", "2 V");
+        typing(&mut app, &ctx, "Low from", "1 V");
+        typing(&mut app, &ctx, "Name", "RX");
+        press_on(&mut app, &ctx, "Add the row");
+        added(&mut app, &ctx);
+        let turns = edges(app.tab.capture.as_ref().unwrap(), "RX");
+        assert_eq!(turns.len(), 9);
+        type_into(&mut app, &ctx, "Unit for V", unit);
+        press_own(&mut app, &ctx, "RX");
+        comes(&mut app, &ctx, says);
+        assert!(app.tab.opening.is_none(), "nothing to convert again");
+        press(&mut app, &ctx, "Save");
+        saved(&mut app, &ctx);
+        let shown = app.tab.capture.as_ref().unwrap();
+        assert_eq!(edges(shown, "RX"), turns, "in {unit}");
+        assert_eq!(levels(shown, "RX"), at("V", "1", "2"));
+    }
 }

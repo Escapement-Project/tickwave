@@ -15,6 +15,7 @@ mod storing;
 mod worked_out;
 
 pub use sheet::AtSheet;
+pub use worked_out::in_unit;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -126,6 +127,11 @@ impl Row {
             self.unit = unit;
         }
         !given.hidden
+    }
+
+    /// The unit that Save gives it.
+    fn saved_unit(&self) -> &str {
+        self.typed_unit().unwrap_or(&self.own_unit)
     }
 
     /// The unit typed for it, where that isn't the one the capture gives it.

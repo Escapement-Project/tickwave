@@ -1,5 +1,8 @@
 //! What a channel worked out from others takes of the list, and how one joins it.
 
+use escapement_tickwave_egui::view::readouts::{
+    NBSP, format_scaled, prefixed_units, rational, unit_for,
+};
 use escapement_tickwave_import::convert::Settings;
 use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_present::worked::{Choice, Make, inputs};
@@ -108,5 +111,55 @@ impl Shaping {
         let led = (self.rows.iter().filter(made)).map(|r| (r.channel, self.first_from(r).channel));
         let led: Vec<_> = led.collect();
         self.shape.set_follows(led);
+    }
+}
+
+/// `made` with the levels of a digital channel, which it has as plain numbers, in `unit`.
+pub fn in_unit(mut made: Derive, unit: &str) -> Derive {
+    if let Rule::Levels { low, high, .. } = &mut made.rule
+        && let (Ok(l), Ok(h)) = (low.parse(), high.parse())
+    {
+        [*low, *high] = read([l, h], unit);
+    }
+    made
+}
+
+/// `levels` of a channel in `unit`, both under the prefix that suits the larger.
+fn read(levels: [f64; 2], unit: &str) -> [String; 2] {
+    if unit.is_empty() {
+        return levels.map(|level| level.to_string());
+    }
+    // Its digits as a whole number, without the zeros at its end, and the place of the last.
+    let digits = |level: f64| {
+        let (mut n, d) = rational(level).unwrap_or((0, 1));
+        let mut place = -(d.ilog10() as i32);
+        while n != 0 && n % 10 == 0 {
+            (n, place) = (n / 10, place + 1);
+        }
+        (n, place)
+    };
+    let units = prefixed_units(unit);
+    let [low, high] = levels;
+    let (n, place) = digits(if low.abs() > high.abs() { low } else { high });
+    let under = unit_for(n, place, &units);
+    levels.map(|level| {
+        let (n, place) = digits(level);
+        format_scaled(n, place, &units, Some(under)).replace(NBSP, " ")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_levels_read_in_the_larger_ones_unit() {
+        let says = |levels, unit| read(levels, unit).join(", ");
+        assert_eq!(says([1.1, 2.2], "V"), "1.1 V, 2.2 V");
+        assert_eq!(says([0.9, 2.2], "V"), "0.9 V, 2.2 V");
+        assert_eq!(says([0.05, 0.25], "V"), "50 mV, 250 mV");
+        assert_eq!(says([900.0, 2200.0], "mV"), "0.9 V, 2.2 V");
+        assert_eq!(says([-0.000_004, 0.0], "A"), "\u{2212}4 \u{b5}A, 0 \u{b5}A");
+        assert_eq!(says([0.25, 1000.0], ""), "0.25, 1000");
     }
 }
