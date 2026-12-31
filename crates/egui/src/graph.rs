@@ -65,7 +65,7 @@ pub use self::taking::{HeadRoom, Rooms, Taking};
 pub use self::tools::{CursorTool, CursorTools};
 
 #[cfg(test)]
-pub(crate) use persistence::{key_job, line_words};
+pub(crate) use persistence::line_words;
 
 /// The window's markers a graph with no lane of notes asks for.
 const MARKER_LIMIT: usize = 512;
@@ -2284,6 +2284,10 @@ impl<'a> Graph<'a> {
             toggle,
             ..
         } = *frame;
+        if !self.state.window.timed(extent, self.now) {
+            memory.drag = None;
+            return;
+        }
         let (plot, live) = (layout.plot, toggle.is_some());
         let r = response.rect;
         let foot = r.bottom().max(r.top() + self.reaches);
@@ -2294,8 +2298,7 @@ impl<'a> Graph<'a> {
         for (x, factor) in zooms.into_iter().flatten().filter(|_| !small) {
             self.zoom(target, x, factor, live, extent);
         }
-        let pointer = ui.input(|i| i.pointer.hover_pos());
-        let time = ui.input(|i| i.time);
+        let (pointer, time) = ui.input(|i| (i.pointer.hover_pos(), i.time));
         // Before the scales' gestures, which end `moving` in the frame the drag stops.
         if drag.drag_stopped()
             && self.cursors.is_some()
@@ -2713,6 +2716,10 @@ impl<'a> Graph<'a> {
             self.take_steps(ui, keys::PLOT, None);
         }
         keys.extend(self.press.take().map(|key| (key, false)));
+        if !self.state.window.timed(extent, self.now) {
+            keys.retain(|(key, _)| *key == Key::Home);
+            self.steps.clear();
+        }
         if !(keys.is_empty() && self.steps.is_empty())
             && memory.hint.as_ref().is_some_and(|h| h.keys)
         {
@@ -3265,7 +3272,8 @@ impl Graph<'_> {
         if memory.spent(&frame.response.ctx) {
             return None;
         }
-        let places = self.clicks && !on_note && on_plot(at, frame);
+        let timed = self.state.window.timed(frame.extent, self.now);
+        let places = self.clicks && timed && !on_note && on_plot(at, frame);
         memory.placed = places && memory.nowhere;
         places.then_some(at)
     }
@@ -3315,7 +3323,7 @@ impl Widget for Graph<'_> {
         // After the scales, so a handle takes the press over a scale's edge.
         let handles = self.handles(ui, id, (&layout, &heights), &facts, &mut memory);
         let before = self.state.window.clone();
-        let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
+        let extent = facts.covers(held.as_ref());
         let lies = self.lies(&layout, extent.as_ref(), facts.live, &mut memory.overview);
         let live = facts.live.then(|| self.live_rect(ui, &layout));
         let frame = Frame {

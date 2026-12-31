@@ -32,7 +32,8 @@
 //!   already built, so this one alone shows what reading the edges costs.
 //! - `spi_session`: SPI over 400 reads of a flash, 4,800 bytes at 10 MHz on two data lines, with its
 //!   mode measured and given, and with no select; and 200 reads on four lines, 4,200 bytes, by the
-//!   line that moves and by the flash's command: per byte, its edges and its items.
+//!   line that moves and by the flash's command, that alone and with the flash's commands stacked on it:
+//!   per byte, its edges and its items.
 //! - `track_frame`: one egui frame, its shapes built and tessellated, of an SWD track over those
 //!   transfers, zoomed in on six of them with labels and parts, on half of one with its bits, and
 //!   zoomed out on all of them as density bins; and of the cJTAG track over its session, zoomed in
@@ -58,7 +59,7 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_decoders::{
-    adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, spi, swd, uart,
+    adiv5, cjtag, clock, flash, i2c, jtag, jtagdp, sessions, spi, swd, uart,
 };
 use escapement_tickwave_egui::track::{Density, Labels, Track, condition, driver_paints};
 use escapement_tickwave_egui::{Palette, Shown};
@@ -662,6 +663,20 @@ fn spi_host(reads: u64, quad: bool, select: bool, settings: &[(&str, &str)]) -> 
     h
 }
 
+/// The flash's commands on SPI over `reads` of it, on four lines.
+fn flash_host(reads: u64) -> Host {
+    let mut h = spi_host(
+        reads,
+        true,
+        true,
+        &[("mode", "0"), ("together", "flash commands")],
+    );
+    let on = InputSpec::Upstream(h.index("spi").unwrap());
+    h.add(name("flash"), flash::factory(), on, &[], vec![])
+        .unwrap();
+    h
+}
+
 #[library_benchmark]
 #[bench::measured(args = (400, false, true, &[]), setup = spi_host)]
 #[bench::given(args = (400, false, true, &[("mode", "0")]), setup = spi_host)]
@@ -671,6 +686,7 @@ fn spi_host(reads: u64, quad: bool, select: bool, settings: &[(&str, &str)]) -> 
     args = (200, true, true, &[("mode", "0"), ("together", "flash commands")]),
     setup = spi_host
 )]
+#[bench::flash(args = (200), setup = flash_host)]
 fn spi_session(mut h: Host) -> Host {
     h.run_until(|_| false).unwrap();
     black_box(&h);

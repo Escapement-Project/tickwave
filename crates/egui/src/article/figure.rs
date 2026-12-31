@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::text::{LayoutJob, TextFormat};
+use egui::text::LayoutJob;
 use egui::{
     Align2, Color32, CursorIcon, FontId, Galley, Id, Pos2, Rect, Response, Role, Sense, Shape,
     TextStyle, Ui, Vec2, WidgetInfo, pos2, vec2,
@@ -21,7 +21,7 @@ use crate::decode::aside::row_of;
 use crate::decode::stretch::{Drawn as Of, Stretch, drove, noted};
 use crate::decode::{Decode, Phase, Running, decoder_tall, row_in};
 use crate::draw::{Pen, driven_trace, lane_levels, role_pen_of, small_trace, swatch};
-use crate::palette::Palette;
+use crate::palette::{Palette, in_line};
 use crate::shelf::roles;
 use crate::shelf::trace::step;
 use crate::viewer::{Facts, FigureChannels, Viewer, shown_of, valued};
@@ -159,8 +159,8 @@ impl Laid {
         let room = width - 2.0 * SIDE;
         // Among the app's own words, in its own letters.
         let own = TextStyle::Body.resolve(ui.style());
-        let small = FontId::new(p.labels.size + 1.0, own.family);
-        let title = FontId::new(p.labels.size + 2.0, p.title.family.clone());
+        let small = FontId::new(p.labels.size, own.family);
+        let title = FontId::new(p.labels.size + 1.0, p.title.family.clone());
         let mut words = vec![
             (&*self.label, title, p.ink),
             (&*self.text, small.clone(), p.ink_2),
@@ -629,10 +629,10 @@ fn foot(
     let painter = ui.painter();
     let mut from = line.left();
     if let Some((channel, reading)) = read {
-        let quiet = TextFormat::simple(p.labels.clone(), p.ink_2);
+        let quiet = in_line(&p.labels, p.ink_2);
         let mut job = LayoutJob::default();
         job.append(channel, 0.0, quiet.clone());
-        let value = TextFormat::simple(p.figures.clone(), p.ink);
+        let value = in_line(&p.figures, p.ink);
         job.append(&format!(" {}", reading.value), 0.0, value);
         job.append(&format!(" {}", reading.note), 0.0, quiet);
         job.wrap = egui::text::TextWrapping::truncate_at_width(line.width());

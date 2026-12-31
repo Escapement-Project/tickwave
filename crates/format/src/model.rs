@@ -848,9 +848,8 @@ pub(crate) fn pair<'a>(op: &Op, operands: &'a [String]) -> Option<[&'a str; 2]> 
     }
 }
 
-/// What a converter did to a channel that the instrument did not: FORMAT.md's moved and trimmed
-/// channels. A channel as the source recorded it states neither, and its entry has no key for
-/// them.
+/// What a converter did to a channel that the instrument did not. A channel as the source recorded
+/// it states none of these, and its entry has no key for them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Shaping {
@@ -858,6 +857,9 @@ pub struct Shaping {
     pub offset: Option<Offset>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kept: Option<Kept>,
+    /// A digital channel's alone: a reader leaves out another's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub levels: Option<Levels>,
 }
 
 impl Shaping {
@@ -875,7 +877,14 @@ impl Shaping {
         self
     }
 
-    /// Whether the channel states neither: it is as the source recorded it.
+    /// What it was worked out from.
+    #[must_use]
+    pub fn with_levels(mut self, levels: Option<Levels>) -> Self {
+        self.levels = levels;
+        self
+    }
+
+    /// Whether the channel was neither moved nor cut.
     pub fn is_whole(&self) -> bool {
         self.offset.is_none() && self.kept.is_none()
     }
@@ -921,6 +930,38 @@ impl From<Kept> for (i64, i64) {
     fn from(k: Kept) -> Self {
         (k.from, k.to)
     }
+}
+
+/// The channel a digital one was worked out from and the levels it turned at, as decimals in that
+/// channel's unit: a claim, which nothing checks the edges against.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Levels {
+    pub of: String,
+    pub low: String,
+    pub high: String,
+}
+
+impl Levels {
+    /// `low` and `high`; None where either is no decimal an f64 holds, or `low` is over `high`.
+    pub fn figures(&self) -> Option<(f64, f64)> {
+        let figure = |text: &str| {
+            let value: f64 = decimal(text).then(|| text.parse().ok())??;
+            value.is_finite().then_some(value)
+        };
+        let (low, high) = (figure(&self.low)?, figure(&self.high)?);
+        (low <= high).then_some((low, high))
+    }
+}
+
+/// Whether `text` is digits, with a `-` before them or a `.` among them where it has one.
+pub(crate) fn decimal(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, fraction) = match digits.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (digits, None),
+    };
+    let all_digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+    all_digits(whole) && fraction.is_none_or(all_digits)
 }
 
 #[derive(Debug)]

@@ -91,6 +91,7 @@ fn app(capture: Option<Capture>) -> App {
         asking: Asking::default(),
         handed: Handed::default(),
         reopened: Reopened::default(),
+        spent: Default::default(),
         title: String::new(),
         text: 1.0,
         #[cfg(feature = "figures")]
@@ -136,6 +137,15 @@ fn quiet(app: &mut App, ctx: &Context) -> Vec<(String, egui::Rect)> {
     let nodes = labelled(&out);
     out.drop_without_applying_deltas();
     nodes
+}
+
+/// A second goes by, so a click where the last one was isn't the second of a double click.
+fn rest(ctx: &Context) {
+    let input = egui::RawInput {
+        time: Some(ctx.input(|i| i.time) + 1.0),
+        ..Default::default()
+    };
+    ctx.run_ui(input, |_| {}).drop_without_applying_deltas();
 }
 
 /// Clicks `at`, a frame for each of the click's events.
@@ -1831,6 +1841,7 @@ mod start;
 mod tabbing;
 mod tabs;
 mod told;
+mod twice;
 mod unopened;
 mod unsaved;
 mod writing;

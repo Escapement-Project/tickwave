@@ -8,7 +8,7 @@ use escapement_tickwave_decode::{
     Time, Window,
 };
 use escapement_tickwave_decoders::{
-    adiv5, cjtag, clock, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
+    adiv5, cjtag, clock, flash, i2c, jtag, jtagdp, sessions, smbus, spi, swd, uart,
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -505,13 +505,14 @@ pub fn i2c_with(c: &Case, mode: &Mode) {
 }
 
 /// The analyses `spi_with` adds.
-pub const SPI_STACK: usize = 1;
+pub const SPI_STACK: usize = 2;
 
 pub fn spi(c: &Case) {
     spi_with(c, &Mode::Plain)
 }
 
-/// SPI on 2 data lines with a select and without, 4 and 8, in any mode, given or measured.
+/// SPI on 2 data lines with a select and without, 4 and 8, in any mode, given or measured, and a serial
+/// flash's commands on it.
 pub fn spi_with(c: &Case, mode: &Mode) {
     let digit = |place: u8, of: usize| usize::from(c.setting / place) % of;
     let choice = |of: &[&'static str], k: usize| Setting::Name(of[k].into());
@@ -541,6 +542,14 @@ pub fn spi_with(c: &Case, mode: &Mode) {
     }
     let mut stack = Stack::new(mode);
     let (factory, on) = (spi::factory(), wires(c, 10, without));
-    stack.add(factory, on, &settings);
+    let s = stack.add(factory, on, &settings);
+    let settings = [
+        (
+            "address",
+            choice(&["by the commands", "3 bytes", "4 bytes"], digit(1, 3)),
+        ),
+        ("page", Setting::Int([256, 1][digit(3, 2)])),
+    ];
+    stack.add(flash::factory(), InputSpec::Upstream(s), &settings);
     stack.run();
 }

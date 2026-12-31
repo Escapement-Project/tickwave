@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Color32, FontId, Visuals};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Align, Color32, FontId, Visuals};
 use escapement_tickwave_view::format::annotations::Colour;
 use escapement_tickwave_view::overlay::{self, Overlay, TraceColour};
 use escapement_tickwave_view::roles::{Dash, Host, rgb};
@@ -60,9 +61,11 @@ pub struct Palette {
     /// What lies over the window behind a dialog, darker than either face: ink would brighten the
     /// dark one.
     pub backdrop: Color32,
-    /// The axes' figures.
+    /// Figures: the axes', times, levels, counts, addresses. Digits of one width keep a figure that
+    /// changes in place still.
     pub figures: FontId,
-    /// Lane names, the notes' labels and the graph's hints.
+    /// Words: channels' names, notes, decoded items, lists and forms. Any font does, as the graph
+    /// measures what it lays out.
     pub labels: FontId,
     /// A dialog's title.
     pub title: FontId,
@@ -79,13 +82,22 @@ pub struct Palette {
     pub line_weight: f32,
 }
 
+/// How much smaller than other words `Palette::small` is, and a scale's figures than the readings beside
+/// a name.
+pub(crate) const SMALLER: f32 = 1.5;
+
 impl Palette {
-    /// The heights of a row of labels and a row of figures.
+    /// The heights of a line of labels, with room for a note's bracket under it, and of a row of
+    /// figures.
     pub(crate) fn line_heights(&self, ctx: &egui::Context) -> (f32, f32) {
-        ctx.fonts_mut(|f| {
-            let label = (f.row_height(&self.labels) + 2.0).ceil();
-            (label, f.row_height(&self.figures))
-        })
+        let label = (self.labels.size + 4.0).ceil();
+        (label, ctx.fonts_mut(|f| f.row_height(&self.figures)))
+    }
+
+    /// The labels' font for what is said under or beside other words.
+    pub(crate) fn small(&self) -> FontId {
+        let labels = &self.labels;
+        FontId::new(labels.size - SMALLER, labels.family.clone())
     }
 
     /// A palette from the host's egui theme, as the web's elements fall back on the system's
@@ -129,6 +141,29 @@ impl Palette {
             part: 0.18,
             line_weight: 1.5,
         }
+    }
+
+    /// `words` in the labels' font, the counts in them, their digits grouped by commas, in the
+    /// figures'.
+    pub(crate) fn counted(&self, words: &str, ink: Color32) -> LayoutJob {
+        let mut job = LayoutJob::default();
+        let bytes = words.as_bytes();
+        let figure = |i: usize| {
+            let digit =
+                |j: Option<usize>| j.and_then(|j| bytes.get(j)).is_some_and(u8::is_ascii_digit);
+            digit(Some(i)) || (bytes[i] == b',' && digit(i.checked_sub(1)) && digit(Some(i + 1)))
+        };
+        let mut from = 0;
+        while from < bytes.len() {
+            let kind = figure(from);
+            let to = (from..bytes.len())
+                .find(|&i| figure(i) != kind)
+                .unwrap_or(bytes.len());
+            let font = if kind { &self.figures } else { &self.labels };
+            job.append(&words[from..to], 0.0, in_line(font, ink));
+            from = to;
+        }
+        job
     }
 
     /// The trace's colour: the host's, else `stored` on the face `dark` names, else ink.
@@ -185,7 +220,7 @@ impl Palette {
 }
 
 /// The Escapement Project's desktop face, as its apps draw the graph: the face's colours, the
-/// figures in its figures role and the labels in its code role, and the rest as `from_visuals`
+/// figures in its figures role and the labels in its body role, and the rest as `from_visuals`
 /// gives it, the opacities and the line weight the web's; its series colours, and the line patterns
 /// an overlaid trace takes by its place. `dark` is a face whose page is darker than its ink. The
 /// trace takes the recording's stored colour. The fonts are the ones
@@ -224,9 +259,18 @@ impl From<&escapement_tickwave_desktop::Face> for Palette {
             .map(|(n, d)| (n.token.to_owned(), d.to_vec()))
             .collect();
         p.figures = Role::Figures.font();
-        p.labels = Role::Code.font();
+        p.labels = Role::Body.font();
         p.title = Role::Title.font();
         p
+    }
+}
+
+/// `font` in `ink` for a line that has words and figures: their middles level, which puts the two
+/// fonts on one baseline.
+pub(crate) fn in_line(font: &FontId, ink: Color32) -> TextFormat {
+    TextFormat {
+        valign: Align::Center,
+        ..TextFormat::simple(font.clone(), ink)
     }
 }
 
@@ -245,7 +289,7 @@ pub(crate) fn mix(a: Color32, b: Color32, share: f32) -> Color32 {
 #[cfg(all(test, feature = "face"))]
 mod tests {
     use egui::{Color32, FontFamily};
-    use escapement_tickwave_desktop::{DAY, NIGHT};
+    use escapement_tickwave_desktop::{DAY, NIGHT, install};
     use escapement_tickwave_view::overlay::NEUTRAL;
 
     use super::Palette;
@@ -280,9 +324,34 @@ mod tests {
                 p.figures.family,
                 FontFamily::Name("MartianMono-SemiExpanded-Medium.ttf".into())
             );
-            assert_eq!(p.labels.size, 12.0);
-            assert_eq!(p.labels.family, FontFamily::Monospace);
+            assert_eq!(p.labels.size, 14.0);
+            assert_eq!(p.labels.family, FontFamily::Proportional);
         }
+    }
+
+    /// The digits of a count are in the figures' font, on the baseline of the words beside them.
+    #[test]
+    fn a_count_has_its_digits_in_the_figures_font_on_its_words_baseline() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        // The fonts come with a context's next frame.
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .drop_without_applying_deltas();
+        let p = Palette::from(&DAY);
+        let job = p.counted("7,642 over", p.ink);
+        let fonts: Vec<_> = (job.sections.iter())
+            .map(|s| {
+                (
+                    &job.text[s.byte_range.start.0..s.byte_range.end.0],
+                    &s.format.font_id,
+                )
+            })
+            .collect();
+        assert_eq!(fonts, [("7,642", &p.figures), (" over", &p.labels)]);
+        let galley = ctx.fonts_mut(|f| f.layout_job(job));
+        let glyphs = &galley.rows[0].glyphs;
+        let (digit, letter) = (glyphs[0].pos.y, glyphs.last().unwrap().pos.y);
+        assert!((digit - letter).abs() < 1.0, "{digit} and {letter}");
     }
 
     /// The series as `site/tokens.css` states them, read by hand; the face's line patterns are the

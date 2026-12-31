@@ -9,7 +9,7 @@ use escapement_tickwave_format::model::{
     Analog, Break, Channel, ChannelData, Digital, Ratio, Recording, Samples, Shaping, Source,
 };
 use escapement_tickwave_import::convert::{self, Pass, Progress, Settings, Step};
-use escapement_tickwave_import::derive::{Derive, Rule, resolve};
+use escapement_tickwave_import::derive::{Derive, Rule, levels, resolve};
 
 fn sensor(name: &str, from: &str, output: &str, reading: &str, zero: Option<&str>) -> Derive {
     Derive {
@@ -36,6 +36,17 @@ fn difference(name: &str, a: &str, b: &str) -> Derive {
     Derive {
         name: name.into(),
         rule: Rule::Difference { from },
+    }
+}
+
+fn between(name: &str, from: &str, low: &str, high: &str) -> Derive {
+    Derive {
+        name: name.into(),
+        rule: Rule::Levels {
+            from: from.into(),
+            low: low.into(),
+            high: high.into(),
+        },
     }
 }
 
@@ -200,6 +211,86 @@ fn what_cant_be_worked_out_is_refused_in_words() {
     let got = resolve(&OFFERED[..2], &[], &[power("P", "VDD", "AMPS")]).unwrap_err();
     let want = r#"P: there's no channel "AMPS" to work it out from; there are ["VDD", "VSENSE"]"#;
     assert_eq!(got.to_string(), want);
+}
+
+/// The levels in the unit of the channel they are of, as decimals written out.
+#[test]
+fn levels_are_stated_in_their_channels_unit() {
+    let i = Derived::scale("I", "A", "VSENSE", by((1, 100), (0, 1)));
+    let one = |from: &str, low: &str, high: &str| {
+        let asked = between("RX", from, low, high);
+        let got = levels(&OFFERED, std::slice::from_ref(&i), &[asked]).unwrap();
+        let [(name, levels)] = &got[..] else {
+            panic!("{got:?}")
+        };
+        assert_eq!((&**name, &*levels.of), ("RX", from));
+        (levels.low.clone(), levels.high.clone())
+    };
+    for (from, (low, high), want) in [
+        ("VDD", ("0.8V", "2 V"), ("0.8", "2")),
+        ("VDD", ("0.80", "800 mV"), ("0.8", "0.8")),
+        ("VDD", ("-.5", "+1.250"), ("-0.5", "1.25")),
+        ("VDD", ("−20mV", "-0.0"), ("-0.02", "0")),
+        ("DP", ("0.8V", "1000.5"), ("800", "1000.5")),
+        ("RAW", ("10", "100"), ("10", "100")),
+        ("I", ("5 mA", "0.01"), ("0.005", "0.01")),
+    ] {
+        let got = one(from, low, high);
+        assert_eq!((&*got.0, &*got.1), want, "{from}: {low}..{high}");
+    }
+}
+
+#[test]
+fn levels_that_cant_be_are_refused_in_words() {
+    let rx = |from: &str, low: &str, high: &str| vec![between("RX", from, low, high)];
+    let cases = [
+        (
+            rx("VDD", "1e0", "2"),
+            r#"RX: "1e0" isn't a level, such as 0.8 V or 0.8"#,
+        ),
+        (
+            rx("VDD", "0", ""),
+            r#"RX: "" isn't a level, such as 0.8 V or 0.8"#,
+        ),
+        (rx("VDD", "0", "2A"), r#"RX: "2A" isn't in V, as VDD is"#),
+        (
+            rx("RAW", "0", "2V"),
+            "RX: RAW states no unit; give it one first",
+        ),
+        (
+            rx("VDD", "2 V", "1999mV"),
+            "RX: its low level, 2 V, is over its high, 1999mV",
+        ),
+        (rx("CLK", "0", "1"), "RX: CLK is digital"),
+        (
+            vec![
+                between("CK", "RX", "0", "1"),
+                between("RX", "VDD", "0", "1"),
+            ],
+            "CK: RX is digital",
+        ),
+    ];
+    for (asked, want) in cases {
+        assert_eq!(resolve(&OFFERED, &[], &asked), Ok(vec![]));
+        let got = levels(&OFFERED, &[], &asked).unwrap_err();
+        assert_eq!((&*got.to_string(), got.no_channel), (want, false));
+    }
+    let got = levels(&OFFERED[..2], &[], &rx("SDA", "0", "1")).unwrap_err();
+    let want = r#"RX: there's no channel "SDA" to work it out from; there are ["VDD", "VSENSE"]"#;
+    assert_eq!((&*got.to_string(), got.no_channel), (want, true));
+    let twice = [between("VDD", "VSENSE", "0", "1")];
+    let got = resolve(&OFFERED, &[], &twice).unwrap_err().to_string();
+    assert_eq!(got, "VDD: there are two channels by this name");
+}
+
+#[test]
+fn levels_say_what_they_are_of() {
+    let about = |low: &str, high: &str| between("RX", "V", low, high).about();
+    assert_eq!(
+        about("0.8V", "2 V"),
+        "from V: high from 2 V, low from 0.8 V"
+    );
+    assert_eq!(about("1.5", " 1.5"), "from V: high from 1.5, low below it");
 }
 
 struct Quiet;

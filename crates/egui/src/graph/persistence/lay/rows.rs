@@ -13,7 +13,7 @@ use escapement_tickwave_present::persistence::{By, Channel};
 use escapement_tickwave_view::format::annotations::persistence::TRACES_AT_MOST;
 use escapement_tickwave_view::readouts::format_interval;
 
-use super::super::{Laid, Table, TableTrace, TraceRow, draw_marks, key_job};
+use super::super::{Laid, Table, TableTrace, TraceRow, draw_marks};
 use super::{Kept, On, Reads};
 use crate::cells::{self, Cell};
 use crate::column::Moment;
@@ -164,7 +164,7 @@ impl Graph<'_> {
                 (top, Align2::RIGHT_TOP, high, "high"),
                 (bottom, Align2::RIGHT_BOTTOM, low, "low"),
             ] {
-                let job = key_job(&format!("{} {level}", grouped(n.into())), p);
+                let job = p.counted(&format!("{} {level}", grouped(n.into())), p.ink_2);
                 let words = painter.layout_job(job);
                 let at = align.anchor_size(Pos2::new(right, y), words.size());
                 painter.galley(at.min, words, p.ink_2);

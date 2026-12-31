@@ -7,7 +7,6 @@
 
 use std::ops::Range;
 
-use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Color32, Rangef, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use escapement_tickwave_view::ChannelKind;
 use escapement_tickwave_view::format::annotations::OverlayScale;
@@ -322,10 +321,8 @@ impl<'a> Graph<'a> {
             reading: reading.unwrap_or_default(),
         };
         let across = plot.left()..plot.right();
-        let mut shown = memory.shown.take().unwrap_or_else(|| {
-            Shown::new(self.state.window.resolve(None, self.now), across.clone())
-        });
-        (shown.plot, shown.corner) = (across, None);
+        let mut shown = self.last_shown(&mut memory, across);
+        shown.corner = None;
         shown.scales = (scale.iter())
             .filter(|_| self.values)
             .map(|(_, r, _)| *r)
@@ -341,6 +338,18 @@ impl<'a> Graph<'a> {
             d.insert_temp(id.with(PERSIST), view);
         });
         response
+    }
+
+    /// What a host read of the frame before, or before the first of the window alone, with the plot
+    /// `across` now.
+    fn last_shown(&self, memory: &mut Memory, across: Range<f32>) -> Shown {
+        let mut shown = memory.shown.take().unwrap_or_else(|| {
+            let extent = self.viewer.facts().covers(None);
+            let window = self.state.window.resolve(extent.as_ref(), self.now);
+            Shown::new(window, across.clone())
+        });
+        shown.plot = across;
+        shown
     }
 
     /// `table` as this frame lays it out, from what `folding` has measured.
@@ -956,32 +965,6 @@ fn draw_axis(
     }
 }
 
-/// A key line's words in the labels' font, its counts, digits grouped by commas, in the
-/// figures'.
-pub(crate) fn key_job(words: &str, p: &Palette) -> LayoutJob {
-    let format = |font: &egui::FontId| TextFormat {
-        valign: egui::Align::Center,
-        ..TextFormat::simple(font.clone(), p.ink_2)
-    };
-    let mut job = LayoutJob::default();
-    let bytes = words.as_bytes();
-    let figure = |i: usize| {
-        let digit = |j: Option<usize>| j.and_then(|j| bytes.get(j)).is_some_and(u8::is_ascii_digit);
-        digit(Some(i)) || (bytes[i] == b',' && digit(i.checked_sub(1)) && digit(Some(i + 1)))
-    };
-    let mut from = 0;
-    while from < bytes.len() {
-        let kind = figure(from);
-        let to = (from..bytes.len())
-            .find(|&i| figure(i) != kind)
-            .unwrap_or(bytes.len());
-        let font = if kind { &p.figures } else { &p.labels };
-        job.append(&words[from..to], 0.0, format(font));
-        from = to;
-    }
-    job
-}
-
 /// The key under the axis, a line each from the plot's left: where its anchor folded any, a
 /// swatch for each of its traces shading from one occurrence to all of them, cut by its dash,
 /// then its words.
@@ -1003,7 +986,7 @@ fn draw_key(
                 x += KEY_SWATCH + SWATCH_GAP;
             }
         }
-        let job = key_job(&line.words, p);
+        let job = p.counted(&line.words, p.ink_2);
         let galley = painter.layout_job(job);
         painter.galley(pos2(x, middle - galley.size().y / 2.0), galley, p.ink_2);
     }

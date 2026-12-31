@@ -120,9 +120,8 @@ impl Laid {
             },
             name: (lay(e.named(), &p.labels), lay(&e.name, &p.labels).size().x),
             wire: wire.map(|wire| {
-                let small = FontId::new(p.labels.size - 1.0, p.labels.family.clone());
                 let ink = Color32::PLACEHOLDER;
-                let (words, cut) = cut_name(ui.painter(), wire.shown, &small, ink, WIRE);
+                let (words, cut) = cut_name(ui.painter(), wire.shown, &p.small(), ink, WIRE);
                 (words, cut || wire.is_short())
             }),
         }
@@ -419,7 +418,7 @@ fn entry(
             key.center(),
             Align2::CENTER_CENTER,
             "/",
-            p.labels.clone(),
+            p.figures.clone(),
             quiet,
         );
     }

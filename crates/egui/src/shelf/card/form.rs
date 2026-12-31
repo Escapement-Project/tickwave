@@ -195,16 +195,11 @@ impl Parts for One<'_, '_> {
 }
 
 impl One<'_, '_> {
-    fn sized(&self, by: f32) -> FontId {
-        let labels = &self.sheet.inks.p.labels;
-        FontId::new(labels.size * by / 13.0, labels.family.clone())
-    }
-
     fn heading(&self, ui: &mut Ui) {
         let p = self.sheet.inks.p;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
-            let font = self.sized(14.0);
+            let font = p.labels.clone();
             let tall = ui.fonts_mut(|f| f.row_height(&font)).max(icons::ROOM);
             let (_, at) = ui.allocate_space(vec2(icons::ROOM, tall));
             let mark = match self.form.fresh() {
@@ -302,7 +297,8 @@ impl One<'_, '_> {
             };
             ui.memory_mut(|m| m.request_focus(to));
         }
-        let (label, text) = (self.sized(16.0), self.sized(14.0));
+        let text = self.sheet.inks.p.labels.clone();
+        let label = FontId::new(text.size + 2.0, text.family.clone());
         let named = self.form.named().map(|n| (n.label.clone(), n.text.clone()));
         let (its, more) = named.unwrap_or_default();
         let or = |its: String, says: &str| match its.is_empty() {
@@ -544,7 +540,7 @@ impl One<'_, '_> {
         let whole = says(|name| name.whole.to_owned());
         let says = says(|name| name.shown.to_owned());
         let short = says != whole;
-        let label = Label::new(self.sheet.text(says, &inks.name, inks.p.ink_2));
+        let label = Label::new(self.sheet.text(says, &inks.p.labels, inks.p.ink_2));
         let label = ui.add(label.wrap());
         if short {
             label.widget_info(|| WidgetInfo::labeled(Is::Label, true, &whole));

@@ -93,14 +93,15 @@ fn firsts() -> Vec<First> {
     out
 }
 
-/// The app's frames until the open under way has landed, its viewer has answered and nothing is
-/// asked; the last frame's labelled nodes.
+/// The app's frames until the open under way has landed, its viewer has answered, nothing is asked
+/// and its notes are read; the last frame's labelled nodes.
 pub(super) fn settled(app: &mut App, ctx: &Context, what: &str) -> Vec<(String, egui::Rect)> {
     let quiet_for = std::cell::Cell::new(0);
     run_until(app, ctx, SIZE, what, |app| {
         let landed = app.tab.opening.is_none() && app.tab.unzipping.is_none();
         let shows = |c: &Capture| c.viewer_answered() || c.persistence().is_some();
-        let idle = (app.tab.capture.as_ref()).is_some_and(|c| shows(c) && !c.viewer_busy());
+        let idle = (app.tab.capture.as_ref())
+            .is_some_and(|c| shows(c) && !c.viewer_busy() && !c.notes_busy() && !c.reading_notes());
         quiet_for.set(if landed && idle {
             quiet_for.get() + 1
         } else {

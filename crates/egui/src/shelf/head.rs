@@ -30,6 +30,7 @@ use crate::controls::{end, joined, menu_item, signed, signed_width};
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS, Press};
 use crate::modal::button_height;
+use crate::palette::in_line;
 use crate::pick::{self, Choice, Pick};
 
 /// The room over and under the head's controls.
@@ -43,7 +44,7 @@ const BAR: f32 = 120.0;
 const ROOMY: f32 = 600.0;
 
 /// How tall a chip is, its corners at its ends, and how wide the mark at its end is.
-const CHIP: f32 = 22.0;
+const CHIP: f32 = 24.0;
 const LEFT: CornerRadius = CornerRadius {
     nw: 12,
     sw: 12,
@@ -625,6 +626,8 @@ impl Head<'_> {
             left.max.x = ui.min_rect().left().min(left.right()) - PAD;
         }
         let ui = &mut row_in(ui, left, "groups");
+        let spacing = ui.spacing_mut();
+        (spacing.interact_size.y, spacing.button_padding.y) = (CHIP, 2.0);
         if groups {
             // The way back is there however many groups come and however far they scroll.
             let all = ("all", self.body.of);
@@ -657,10 +660,9 @@ impl Head<'_> {
         let mut job = egui::text::LayoutJob::default();
         let ink = if on { ui.visuals().panel_fill } else { p.ink };
         let quiet = if on { ink } else { p.ink_2 };
-        let format = |font: &egui::FontId, ink| egui::TextFormat::simple(font.clone(), ink);
         let named = if to.is_some() { ink } else { quiet };
-        job.append(words, 0.0, format(&p.labels, named));
-        job.append(&grouped(count as u64), 6.0, format(&p.figures, quiet));
+        job.append(words, 0.0, in_line(&p.labels, named));
+        job.append(&grouped(count as u64), 6.0, in_line(&p.figures, quiet));
         let mut button = Button::selectable(on, job)
             .corner_radius(corners)
             .min_size(vec2(0.0, CHIP));
@@ -721,9 +723,8 @@ impl Head<'_> {
     fn quiet(&self, ui: &mut Ui, says: &str, count: usize) -> f32 {
         let p = self.scene.p;
         let mut job = egui::text::LayoutJob::default();
-        let format = |font: &egui::FontId| egui::TextFormat::simple(font.clone(), p.ink_2);
-        job.append(says, 0.0, format(&p.labels));
-        job.append(&grouped(count as u64), 6.0, format(&p.figures));
+        job.append(says, 0.0, in_line(&p.labels, p.ink_2));
+        job.append(&grouped(count as u64), 6.0, in_line(&p.figures, p.ink_2));
         let said = job.text.clone();
         let galley = ui.painter().layout_job(job);
         let pad = ui.spacing().button_padding;
@@ -799,8 +800,7 @@ impl Head<'_> {
             true => String::new(),
         };
         if !says.is_empty() {
-            let says = RichText::new(says).font(p.figures.clone()).color(p.ink_2);
-            ui.add(Label::new(says).extend());
+            ui.add(Label::new(p.counted(&says, p.ink_2)).extend());
         }
         let reads = self.state.whole.as_ref().map(|w| w.share);
         if let Some(done) = self.body.done.or(reads) {

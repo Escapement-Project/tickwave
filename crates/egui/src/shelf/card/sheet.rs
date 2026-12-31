@@ -20,7 +20,7 @@ use crate::draw::{Pen, role_pen_of};
 use crate::graph::Shown;
 use crate::keyboard::keyboard_last;
 use crate::keys::{self, KEYS};
-use crate::palette::Palette;
+use crate::palette::{Palette, in_line};
 use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
 use crate::shelf::{Did, EDGE, SHUTS, Scene, within};
@@ -45,7 +45,8 @@ const CLEAR: f32 = 8.0;
 pub(super) struct Inks<'s> {
     pub p: &'s Palette,
     pub roles: &'s [Role],
-    /// A cell's value, its name, and the words beside a trace.
+    /// A cell's value; its name, and what else is said in small beside figures; and what was read
+    /// beside a trace.
     pub value: FontId,
     pub name: FontId,
     pub small: FontId,
@@ -174,7 +175,7 @@ impl<'s> Sheet<'s> {
                 p,
                 roles: &scene.roles,
                 value: FontId::new(p.figures.size * 1.15, p.figures.family.clone()),
-                name: p.labels.clone(),
+                name: p.small(),
                 small: p.figures.clone(),
                 corners: ui.visuals().widgets.inactive.corner_radius,
                 trace: p.trace_colour(scene.facts.stored.as_ref()),
@@ -387,7 +388,7 @@ impl<'s> Sheet<'s> {
         let line = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let room = ui.available_width();
-            let (start, _) = self.pressed_words(ui, start, room);
+            let (start, _) = self.pressed_words(ui, (start, &p.figures), room);
             ui.add(Label::new(self.text(long, &p.figures, p.ink_2)).extend());
             start.on_hover_text(tip).clicked()
         });
@@ -409,11 +410,15 @@ impl<'s> Sheet<'s> {
         }
     }
 
-    /// Underlined words that a press goes on from, and whether they are cut.
-    pub fn pressed_words(&self, ui: &mut Ui, words: &str, room: f32) -> (Response, bool) {
-        let p = self.inks.p;
+    /// Underlined words in `font` that a press goes on from, and whether they are cut.
+    pub fn pressed_words(
+        &self,
+        ui: &mut Ui,
+        (words, font): (&str, &FontId),
+        room: f32,
+    ) -> (Response, bool) {
         let mut job = LayoutJob::default();
-        job.append(words, 0.0, underlined(&p.figures, p.ink));
+        job.append(words, 0.0, underlined(font, self.inks.p.ink));
         self.pressed_job(ui, (job, room), words)
     }
 
@@ -527,8 +532,8 @@ impl<'s> Sheet<'s> {
             ui.spacing_mut().item_spacing.x = 18.0;
             for (name, value) in figures {
                 let mut job = LayoutJob::default();
-                job.append(name, 0.0, TextFormat::simple(p.labels.clone(), p.ink_2));
-                job.append(value, 6.0, TextFormat::simple(p.figures.clone(), p.ink));
+                job.append(name, 0.0, in_line(&p.labels, p.ink_2));
+                job.append(value, 6.0, in_line(&p.figures, p.ink));
                 let wide = ui.painter().layout_job(job.clone()).size().x;
                 let label = Label::new(job);
                 if wide <= full {

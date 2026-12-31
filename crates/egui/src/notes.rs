@@ -82,12 +82,12 @@ pub struct ClickedNote {
     pub span: Range<i64>,
 }
 
-/// The height of a lane of notes with `lines` sub-lanes, each a label's row and four points for its
-/// bracket, and two points over and under them; 0 with none.
+/// The height of a lane of notes with `lines` sub-lanes, each a label's line, and two points over and
+/// under them; 0 with none.
 pub(crate) fn notes_height(lines: usize, label_row: f32) -> f32 {
     match lines {
         0 => 0.0,
-        n => n as f32 * (label_row + 4.0) + 4.0,
+        n => n as f32 * label_row + 4.0,
     }
 }
 
@@ -242,7 +242,7 @@ impl<'a> Lane<'a> {
     /// mapped onto the plot by its width. With no alias, every note on the page is placed, and in
     /// the sub-lane the view gave it where the view thinned none.
     pub(crate) fn lay_out(self, ui: &Ui, palette: &Palette, view: &View) -> Laid<'a> {
-        let row = self.label_row + 4.0;
+        let row = self.label_row;
         let window = &view.window;
         let (list, others) = self.listed(window);
         let ins: Vec<NoteIn<'_>> = (list.iter())
@@ -316,6 +316,11 @@ impl Laid<'_> {
     /// The top of sub-lane `lane`.
     fn top(&self, lane: usize) -> f32 {
         self.rect.top() + 2.0 + lane as f32 * self.row
+    }
+
+    /// How far down the brackets of sub-lane `lane` lie: a label's row ends there.
+    fn bracket(&self, lane: usize) -> f32 {
+        self.top(lane) + self.row - 3.0
     }
 
     /// What note `o` takes in its sub-lane, its bracket and its label, and the reach around them.
@@ -406,14 +411,15 @@ impl Laid<'_> {
             let mark = match o.point {
                 true => vec![pos2(x0, top + 3.0), pos2(x0, foot)],
                 false => {
-                    let by = foot - 2.5;
+                    let by = self.bracket(o.lane);
                     vec![pos2(x0, foot), pos2(x0, by), pos2(x1, by), pos2(x1, foot)]
                 }
             };
             stroke_mark(&painter, mark, ink, n.look);
             if let Some(label) = &o.label {
                 let galley = painter.layout_no_wrap(label.clone(), p.labels.clone(), ink);
-                painter.galley(pos2(o.label_x as f32, top), galley, ink);
+                let at = pos2(o.label_x as f32, self.bracket(o.lane) - galley.size().y);
+                painter.galley(at, galley, ink);
             }
         }
         if let Some(words) = self.says {
@@ -433,7 +439,7 @@ impl Laid<'_> {
             pos2(gutter.right(), self.rect.bottom()),
         );
         let painter = ui.painter().with_clip_rect(beside);
-        let laid = |words| painter.layout_no_wrap(words, palette.labels.clone(), palette.ink_2);
+        let laid = |words: String| painter.layout_job(palette.counted(&words, palette.ink_2));
         // The first that fits: cut off, a count would read as another.
         let count = format_count(self.left_out as i64);
         let shorter = [format!("+{count}"), format!("+{}k", self.left_out / 1000)];
@@ -443,7 +449,8 @@ impl Laid<'_> {
                 galley = laid(words);
             }
         }
-        let at = pos2(beside.right() - 6.0 - galley.size().x, self.top(0));
+        let up = self.bracket(0) - galley.size().y;
+        let at = pos2(beside.right() - 6.0 - galley.size().x, up);
         let rect = Rect::from_min_size(at, galley.size());
         painter.galley(at, galley, palette.ink_2);
         ui.interact(

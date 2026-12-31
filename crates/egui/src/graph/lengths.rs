@@ -139,7 +139,7 @@ fn draw(
 ) {
     let (l, p) = (f.layout, f.palette);
     let smaller = |font: &egui::FontId| egui::FontId {
-        size: font.size - draw::SMALLER,
+        size: font.size - crate::palette::SMALLER,
         ..font.clone()
     };
     let said = match of.drawn.is_none() && of.waits() {

@@ -138,11 +138,16 @@ impl Common {
             keeps,
             keep_all,
             keeps_begin_s: None,
-            derived: [&self.sensors, &self.powers, &self.differences]
-                .into_iter()
-                .flatten()
-                .cloned()
-                .collect(),
+            derived: [
+                &self.sensors,
+                &self.powers,
+                &self.differences,
+                &self.digitals,
+            ]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect(),
         })
     }
 }

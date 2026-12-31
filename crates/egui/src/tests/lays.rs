@@ -223,6 +223,25 @@ fn the_corner_stays_by_the_strip_over_a_view() {
     assert!(corner(&h).name.right() < rows.name.right());
 }
 
+/// The strip stays over a view that is opened before the first answer.
+#[test]
+fn a_view_opened_before_the_first_answer_has_the_strip() {
+    let mut h = host(&[0, 1]);
+    let gate = Arc::new(Gate::default());
+    let _opens = Opens(Arc::clone(&gate));
+    let viewer = gated(&h.ctx, clocked(300, &[]), &gate, false);
+    gate.close();
+    viewer.no_sketch();
+    h.state_mut().viewer = Some(viewer);
+    h.run_steps(2);
+    let was = strip(&h);
+    press(&mut h, "persistence");
+    assert!(h.state().lays.shown().is_some());
+    assert_eq!(strip(&h), was);
+    let viewer = h.state().viewer.as_ref().unwrap();
+    assert!(viewer.answer().is_none(), "all before the first answer");
+}
+
 /// A view of a recording being written takes in what comes, its picture there all along and its
 /// window where it was.
 #[test]
