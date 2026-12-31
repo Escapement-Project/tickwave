@@ -37,8 +37,8 @@ tickwave converts a capture into a recording, a `.tickwave` file, and a page sho
 from the Open page, put it beside your page like a picture, and add:
 
 ```html
-<link rel="stylesheet" href="https://escapement-project.github.io/tickwave/v0.4.0/tickwave.css">
-<script type="module" src="https://escapement-project.github.io/tickwave/v0.4.0/tickwave.js"></script>
+<link rel="stylesheet" href="https://escapement-project.github.io/tickwave/v0.5.0/tickwave.css">
+<script type="module" src="https://escapement-project.github.io/tickwave/v0.5.0/tickwave.js"></script>
 
 <tickwave-view src="capture.tickwave"></tickwave-view>
 ```
@@ -89,7 +89,7 @@ The crates aren't on crates.io, so take them from git, at a release's tag:
 
 ```toml
 [dependencies]
-escapement-tickwave-format = { git = "https://github.com/Escapement-Project/tickwave", tag = "v0.4.0" }
+escapement-tickwave-format = { git = "https://github.com/Escapement-Project/tickwave", tag = "v0.5.0" }
 ```
 
 Which one you want depends on what your program does:

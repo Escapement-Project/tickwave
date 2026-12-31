@@ -472,7 +472,7 @@ fn the_examples_are_what_is_written() {
         let mut run = Command::new(env!("CARGO_BIN_EXE_tickwave"));
         let run = run.args(command.split_whitespace()).current_dir("../..");
         let said = packed(&String::from_utf8(run.output().unwrap().stdout).unwrap());
-        let said = said.replace(&version(env!("CARGO_PKG_VERSION")), &version("0.4.0"));
+        let said = said.replace(&version(env!("CARGO_PKG_VERSION")), &version("0.5.0"));
         let mut rest = said.as_str();
         let lines: Vec<&str> = written.lines().collect();
         for part in lines.split(|l| l.contains('…')) {

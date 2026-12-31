@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0
 
 ### Both viewers
 
@@ -87,9 +87,9 @@
 
 ### Recordings and sidecars
 
-- A recording with such a channel states format 1.2, and says which channel it was worked out from, and at
-  which levels. tickwave 0.4 or older opens it and shows the channel, but doesn't say where it's from, and
-  won't re-cut or bundle the recording.
+- A recording with a digital channel made from an analog one states format 1.2, and says which channel that
+  was and at which levels. tickwave 0.4 or older opens it and shows the channel, but doesn't say where it's
+  from, and won't re-cut or bundle the recording.
 
 ### The Rust crates
 
@@ -105,8 +105,8 @@
 - **`desktop`.** With the `buttons` feature, `raise_buttons` gives a window the buttons that tickwave's own
   viewer has.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
-- `format`'s `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the
-  annotations how many are done.
+  `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the annotations
+  how many are done.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
   other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back.
