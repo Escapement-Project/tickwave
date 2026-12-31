@@ -7,6 +7,8 @@
 - **A new note waits for its place.** Press Note with nothing selected and no cursor on the plot, and write
   it. Then click the plot where it happens. For a stretch, click again where it ends, or drag along the
   time axis.
+- **A note goes with its channels.** While you're shaping a capture, a note on several channels moves once
+  you've moved them all by the same time.
 
 ### On the web
 
