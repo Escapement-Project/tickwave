@@ -47,7 +47,7 @@ const ROWS: f32 = 4.0;
 /// How wide the pictures of the list are.
 const PICTURE: f32 = 104.0;
 const FIELD: f32 = 38.0;
-/// How wide the button beside it is.
+/// How wide the button beside it is, for a word that takes no more.
 const OPEN: f32 = 68.0;
 /// The room a fold's triangle has before its words.
 const FOLD: f32 = 15.0;
@@ -176,13 +176,15 @@ fn address(
     let mut opens = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let size = vec2(ui.available_width() - OPEN - 8.0, FIELD);
+        let words = text_width(ui, tr!("Open"), &TextStyle::Button.resolve(ui.style()));
+        let button = OPEN.max(words.ceil() + 2.0 * ui.spacing().button_padding.x);
+        let size = vec2(ui.available_width() - button - 8.0, FIELD);
         let (field, entered) = start.given.recording_field(ui, size);
         if std::mem::take(&mut start.focus) {
             field.request_focus();
         }
         lines::in_sight(field.labelled_by(said.id));
-        let open = ui.add_sized(vec2(OPEN, FIELD), Button::new(tr!("Open")));
+        let open = ui.add_sized(vec2(button, FIELD), Button::new(tr!("Open")));
         opens = entered || lines::in_sight(open).clicked();
     });
     ui.add_space(8.0);
