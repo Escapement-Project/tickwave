@@ -12,6 +12,7 @@ use std::ops::{ControlFlow, Range};
 
 use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
 use escapement_tickwave_format::model::{Ratio, Sample};
+use escapement_tickwave_words::{tr, tr_n};
 use zip::write::{SimpleFileOptions, StreamWriter, ZipWriter};
 
 use crate::export::{Asked, Blocks, Changes, LISTED, Value, scaled, thousandths};
@@ -60,27 +61,50 @@ impl From<Written> for Wrote {
     fn from(written: Written) -> Self {
         let mut lost = Vec::new();
         if written.unknown > 0 {
-            lost.push(format!(
-                "samples were lost or not recorded in {}: a digital channel holds the level \
+            lost.push(tr_n!(
+                written.unknown,
+                "samples were lost or not recorded in {n} place: a digital channel holds the level \
                  before, or else the one after, and an analog one is NaN",
-                counted(written.unknown, "place")
+                "samples were lost or not recorded in {n} places: a digital channel holds the level \
+                 before, or else the one after, and an analog one is NaN",
+                n = written.unknown
             ));
         }
         if written.late {
-            lost.push(format!(
-                "a change between two samples shows at the later one, up to {} late",
-                period(written.rate)
+            lost.push(tr!(
+                "a change between two samples shows at the later one, up to {time} late",
+                time = period(written.rate)
             ));
         }
-        for (n, what) in [(written.pulses, "pulse"), (written.values, "analog value")] {
-            if n > 0 {
-                let n = counted(n, what);
-                lost.push(format!("between two samples, and so left out: {n}"));
-            }
+        let Written {
+            pulses,
+            values,
+            rounded,
+            ..
+        } = written;
+        if pulses > 0 {
+            lost.push(tr_n!(
+                pulses,
+                "between two samples, and so left out: {n} pulse",
+                "between two samples, and so left out: {n} pulses",
+                n = pulses
+            ));
         }
-        if written.rounded > 0 {
-            let n = counted(written.rounded, "analog value");
-            lost.push(format!("rounded to a session file's 32-bit floats: {n}"));
+        if values > 0 {
+            lost.push(tr_n!(
+                values,
+                "between two samples, and so left out: {n} analog value",
+                "between two samples, and so left out: {n} analog values",
+                n = values
+            ));
+        }
+        if rounded > 0 {
+            lost.push(tr_n!(
+                rounded,
+                "rounded to a session file's 32-bit floats: {n} analog value",
+                "rounded to a session file's 32-bit floats: {n} analog values",
+                n = rounded
+            ));
         }
         let (n, prefix) = scaled(written.rate);
         Self {

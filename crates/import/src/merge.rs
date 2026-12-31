@@ -891,7 +891,7 @@ fn counted(counts: &[(usize, Held)]) -> String {
 }
 
 /// Names in a sentence: "A", "A and B", "A, B and C".
-fn listed<S: AsRef<str>>(names: &[S]) -> String {
+pub(crate) fn listed<S: AsRef<str>>(names: &[S]) -> String {
     match names {
         [] => String::new(),
         [one] => one.as_ref().to_owned(),

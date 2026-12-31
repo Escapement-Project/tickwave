@@ -15,7 +15,7 @@ use escapement_tickwave_import::derive::{self, Derive, Offered};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::merge;
 use escapement_tickwave_import::saleae::SampleRate;
-use escapement_tickwave_words::Language;
+use escapement_tickwave_words::{Language, tr};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -781,7 +781,7 @@ pub fn export_as(request: &str) -> Result<String, JsError> {
         Ok(wrote) => Exported::Whole {
             missing: wrote.missing(),
         },
-        Err(e) => match e.too_large("sample rate").filter(|_| rate.is_none()) {
+        Err(e) => match e.too_large(tr!("sample rate")).filter(|_| rate.is_none()) {
             Some((why, rate)) => Exported::TooLarge { why, rate },
             None => return Err(js(e)),
         },

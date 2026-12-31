@@ -466,7 +466,7 @@ fn write(
     if let Some(why) = (input.failed.into_inner()).unwrap_or_else(PoisonError::into_inner) {
         return Err(unread(why));
     }
-    let wrote = wrote.map_err(|e| match e.too_large("sample rate") {
+    let wrote = wrote.map_err(|e| match e.too_large(tr!("sample rate")) {
         Some((why, rate)) if asked.rate.is_none() => Refused {
             why,
             rate: Some(rate),
