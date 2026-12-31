@@ -761,6 +761,31 @@ fn a_bar_goes_to_the_first_of_its_pairs() {
     assert_eq!(lit(&mut scene), []);
 }
 
+/// In the desktop face, where a chip's words are taller than its figures.
+#[test]
+fn the_counts_past_a_limit_are_as_tall_as_its_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = listed(requests(&dir, 40));
+    limits(&mut scene, "10");
+    let palette = Palette::from(&escapement_tickwave_desktop::DAY);
+    let out = scene.whole_in(&palette, vec![]);
+    let nodes = nodes_of(&out);
+    let within = limit_field(&nodes).rect.center();
+    let boxes = (out.shapes.iter()).filter_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == palette.surface => Some(r.rect),
+        _ => None,
+    });
+    let field = boxes
+        .filter(|r| r.contains(within))
+        .min_by(|a, b| a.area().total_cmp(&b.area()));
+    let field = field.expect("the field's box").y_range();
+    out.drop_without_applying_deltas();
+    for chip in ["1 under 10 µs", "2 over 10 µs"] {
+        let chip = nodes.iter().find(|n| n.label == chip).expect(chip);
+        assert_eq!(chip.rect.y_range(), field, "{}", chip.label);
+    }
+}
+
 #[test]
 fn a_limit_parts_the_pairs_as_it_is_typed() {
     let dir = tempfile::tempdir().unwrap();
@@ -1147,13 +1172,10 @@ fn tab_goes_through_the_list_as_it_reads() {
     assert_eq!(named(&mut scene).as_deref(), Some("pairs"));
 }
 
-/// All of it is read again now and then, and until that is done what was read before stands, the
-/// pair selected with it.
-#[test]
-fn a_recording_still_written_has_its_pairs_read_again() {
-    let dir = tempfile::tempdir().unwrap();
+/// A recording of CLK still being written, `edges` of it so far, and followed.
+fn still_written(dir: &tempfile::TempDir, edges: i64) -> (Recorder, Scene) {
     let mut recorder = Recorder::new(dir.path().join("growing.tickwave"));
-    recorder.write(2000);
+    recorder.write(edges);
     let ctx = context();
     let source = super::Source::File(recorder.path.clone());
     let mut scene = Scene {
@@ -1163,8 +1185,18 @@ fn a_recording_still_written_has_its_pairs_read_again() {
         ctx,
         size: SIZE,
     };
+    let length = recorder.at;
+    scene.until("what there is of it", |s| s.length() == Some(length));
+    (recorder, scene)
+}
+
+/// All of it is read again now and then, and until that is done what was read before stands, the
+/// pair selected with it.
+#[test]
+fn a_recording_still_written_has_its_pairs_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut recorder, mut scene) = still_written(&dir, 2000);
     scene.tall = Some(420.0);
-    scene.until("what there is of it", |s| s.length() == Some(2_000_000));
     scene.press(FOOT_ENTRY);
     until(&mut scene, "all 999");
     let row = scene.rows_in_sight()[1].rect.center();
@@ -1179,6 +1211,26 @@ fn a_recording_still_written_has_its_pairs_read_again() {
         says.tally == "all 1,499"
     });
     assert_eq!(says.chips[0], "shortest 2.000 µs");
+}
+
+/// The list is at once as tall as it gets: what is over its rows stays where it is as they come.
+#[test]
+fn nothing_over_the_list_moves_as_pairs_come() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut recorder, mut scene) = still_written(&dir, 6);
+    scene.press(FOOT_ENTRY);
+    until(&mut scene, "all 2");
+    let at = |scene: &mut Scene| {
+        let nodes = scene.seen().0;
+        let is = |n: &&Node| n.label == "From which of its edges: rises";
+        nodes.iter().rfind(is).expect("the kind of edge").rect
+    };
+    let was = at(&mut scene);
+    recorder.write(1000);
+    let all = "How long the pairs are: 502 pairs";
+    scene.heard_until(all, |says| says.iter().any(|said| said == all));
+    scene.whole(vec![]);
+    assert_eq!(at(&mut scene), was);
 }
 
 /// The pair selected was an answer to the question before. The list stays as the cursors go.

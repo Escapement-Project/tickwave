@@ -114,7 +114,7 @@ pub(crate) fn decoder(name: &str, reads: bool) -> Mark {
         "uart" => Mark::Uart,
         "swd" => Mark::Swd,
         "jtag" | "cjtag" => Mark::Jtag,
-        "mem-ap" => Mark::Memory,
+        "mem-ap" | "flash" => Mark::Memory,
         _ if reads => Mark::Stack,
         _ => Mark::Decoder,
     }

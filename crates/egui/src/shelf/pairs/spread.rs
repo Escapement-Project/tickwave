@@ -218,7 +218,10 @@ impl View {
         let alone = |_: Side, n: u64| format_count(n as i64);
         let room = |says: &dyn Fn(Side, u64) -> String| {
             let of = |c: Option<(Side, u64, &Limit)>| {
-                c.map(|(side, n, _)| wide(ui, &says(side, n)) + pad)
+                c.map(|(side, n, _)| {
+                    let words = p.counted(&says(side, n), p.ink);
+                    ui.painter().layout_job(words).size().x.ceil() + pad
+                })
             };
             chips.map(|c| of(c).unwrap_or(0.0))
         };
@@ -467,9 +470,9 @@ fn past_it(
     if n == 0 && !alone {
         let ground = ui.visuals().panel_fill;
         ui.painter().rect_filled(at, 0.0, ground);
-        let font = p.labels.clone();
-        ui.painter()
-            .text(at.center(), Align2::CENTER_CENTER, says, font, p.ink_2);
+        let words = ui.painter().layout_job(p.counted(says, p.ink_2));
+        let to = at.center() - words.size() / 2.0;
+        ui.painter().galley(to, words, p.ink_2);
         return false;
     }
     let ink = match alone {
@@ -477,15 +480,19 @@ fn past_it(
         false if side == of.side => p.fault_ink,
         false => p.ink,
     };
-    let words = egui::RichText::new(says).font(p.figures.clone()).color(ink);
-    let mut chip = Button::selectable(alone, words)
+    let mut chip = Button::selectable(alone, p.counted(says, ink))
         .corner_radius(12.0)
         .wrap_mode(egui::TextWrapMode::Extend)
         .frame_when_inactive(true);
     if alone {
         chip = chip.fill(p.ink);
     }
+    // As tall as the field beside it, whatever the style has for a button.
+    let own = ui.spacing().clone();
+    let spacing = ui.spacing_mut();
+    (spacing.interact_size.y, spacing.button_padding.y) = (at.height(), 0.0);
     let r = ui.put(at, chip);
+    *ui.spacing_mut() = own;
     let side = side.word();
     let named = format!("{} {side} {}", format_count(n as i64), l.says);
     r.widget_info(|| WidgetInfo::selected(Role::Button, true, alone, &named));

@@ -1151,21 +1151,9 @@ fn run(kind: KindId, of: &[Byte], id: Id, out: &mut Out<'_>) {
     let mut item = out.anchored(kind, first.start, first.rise).within(id);
     item.set(VALUE, Val::Bits(&bytes, 8 * bytes.len() as u32));
     if kind == BLOCK {
-        item.set(SHOWN, &*shown(&bytes));
+        item.set(SHOWN, &*i2c::as_read(&bytes));
     }
     item.close(of[of.len() - 1].end);
-}
-
-/// A block's bytes as a reader wants them: as text where they're all printable ASCII, and otherwise
-/// in hex, in the order they're sent.
-fn shown(bytes: &[u8]) -> String {
-    match std::str::from_utf8(bytes) {
-        Ok(text) if bytes.iter().all(|b| (b' '..=b'~').contains(b)) => format!("\"{text}\""),
-        _ => {
-            let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
-            hex.join(" ")
-        }
-    }
 }
 
 #[cfg(test)]

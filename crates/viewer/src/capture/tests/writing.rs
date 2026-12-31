@@ -933,7 +933,13 @@ fn removing_a_note_asks_first() {
     assert!(!s.says("Remove this note?"));
     assert_eq!(s.focused(), "Remove the note");
     s.press("Remove the note");
+    assert!(!s.unsaved() && !s.editing_lost(true));
     s.press("Remove it");
+    // Closing the window asks about it before it has landed.
+    for _ in 0..3 {
+        assert!(s.unsaved() && s.editing_lost(true), "{}", s.file());
+        s.whole(vec![]);
+    }
     s.landed();
     s.quiet();
     assert_eq!((s.heading(), s.focused()), (was.clone(), was));
@@ -1021,11 +1027,15 @@ fn the_figures_under_more_follow_the_notes_ends() {
     );
     let figure = says.label.strip_prefix("rate ").unwrap().to_owned();
     let on_card = format!("SWCLK {figure} ");
-    s.until("the figure read", |s| !s.viewer_busy());
-    s.quiet();
-    let nodes = s.seen().0;
-    let card = nodes.iter().find(|n| n.value.starts_with(&on_card));
-    assert!(card.is_some(), "{on_card} in {nodes:?}");
+    let t = Instant::now();
+    loop {
+        let nodes = s.seen().0;
+        if nodes.iter().any(|n| n.value.starts_with(&on_card)) {
+            break;
+        }
+        assert!(t.elapsed() < HANGS, "{on_card} in {nodes:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let written = s.file();
     s.press("Change the note");
     s.begun();

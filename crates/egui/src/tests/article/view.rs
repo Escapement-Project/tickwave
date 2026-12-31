@@ -11,11 +11,12 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_view::{Error, notes};
 
 use super::{TABLES, hand, swd};
+use crate::decode::Progress;
 use crate::graph::Shown;
 use crate::tests::decode::uart_lines;
 use crate::tests::record::{fixture, open};
 use crate::tests::{click, drag, palette, right_click, wheel};
-use crate::{Article, Linked, Window};
+use crate::{Article, Decode, Linked, Window};
 
 /// `super::NOTES`, with a point that says more, on the clock.
 const NOTES: &str = r#"
@@ -140,22 +141,31 @@ pub(super) fn dressed(mut article: Article) -> Article {
 
 pub(super) const WIDE: Vec2 = vec2(1000.0, 700.0);
 
-/// Steps until nothing is still read or decoded, and nothing goes on moving.
+/// Steps until nothing is still read or decoded, and nothing goes on moving. The frames are a display's
+/// (`frames`): what an article gives up after a second would be given up here before it is read.
 pub(super) fn rests(h: &mut Harness<'_, Page>) {
     let t = Instant::now();
     let mut quiet = 0;
     while quiet < 3 {
         assert!(t.elapsed() < Duration::from_secs(30), "it comes to rest");
-        h.step();
+        frames(h, 1);
         let waits = |a: &Article| {
-            let decodes = (a.decoded.as_ref()).is_some_and(|(decode, _)| decode.busy());
+            let decodes = (a.decoded.as_ref()).is_some_and(|(d, _)| d.busy() || passing(d));
             a.viewer().busy() || decodes || a.going.is_some() || !a.reads.idle()
         };
         let still = !h.state().articles.iter().any(waits);
         quiet = if still { quiet + 1 } else { 0 };
-        std::thread::sleep(Duration::from_millis(1));
     }
     h.run_steps(10);
+}
+
+/// Whether an analysis of `decode`'s is still on its way through the recording.
+fn passing(decode: &Decode) -> bool {
+    match decode.progress() {
+        Progress::Binding => true,
+        Progress::Running(of) => of.iter().any(|r| !r.over()),
+        Progress::Refused(_) | Progress::Released => false,
+    }
 }
 
 /// `n` frames of a display's, where the harness's own take a quarter of a second, with some time for what

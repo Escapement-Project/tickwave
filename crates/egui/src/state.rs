@@ -553,6 +553,12 @@ impl Window {
             }
         }
     }
+
+    /// Whether `resolve` gives times of something: a followed window has none to press at while there
+    /// is neither data nor a now.
+    pub(crate) fn timed(&self, extent: Option<&Range<i64>>, now: Option<i64>) -> bool {
+        matches!(self, Self::At(_)) || extent.is_some() || now.is_some()
+    }
 }
 
 /// Which way `Decode::step` goes from the selected decoded item.

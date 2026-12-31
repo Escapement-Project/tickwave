@@ -274,6 +274,25 @@ settings = { pec = "listed", pec_devices = [0x0B], blocks = "listed", block_comm
 "#,
         spacing: 1 << 6,
     },
+    Case {
+        name: "flash",
+        fixture: "testdata/decoders/flash.tickwave",
+        recipe: r#"
+[[decode]]
+id = "flash-spi"
+decoder = "spi"
+version = 1
+inputs = { SCK = "SCK", CS = "CS", MOSI = "MOSI", MISO = "MISO", IO2 = "IO2", IO3 = "IO3" }
+settings = { together = "flash commands" }
+
+[[decode]]
+id = "flash"
+decoder = "flash"
+version = 1
+inputs = { transactions = { analysis = "flash-spi" } }
+"#,
+        spacing: 1 << 6,
+    },
 ];
 
 fn root() -> PathBuf {
@@ -693,8 +712,8 @@ fn each_decoders_output_is_its_expected_output_at_its_versions() {
 /// Writes the synthetic fixtures where `TICKWAVE_FIXTURES=write`, from the tests' encoders: a JTAG
 /// wire of a DAP's accesses through JTAG-DP at a 1 µs period, two cJTAG OScan1 sessions at a
 /// third of the encoder's rate, SWD's runs of WAITs at a 1 µs period, two UART lines at 115,200 and
-/// 57,600 baud, an I2C bus at 400 kHz, a CAN bus at 500 kbit/s and 2 Mbit/s, an SPI bus at 1 MHz, and
-/// an SMBus at 100 kHz. Each is long enough for a decode record's pass to read it in several steps, so
+/// 57,600 baud, an I2C bus at 400 kHz, a CAN bus at 500 kbit/s and 2 Mbit/s, an SPI bus at 1 MHz, a
+/// serial flash at 10 MHz, and an SMBus at 100 kHz. Each is long enough for a decode record's pass to read it in several steps, so
 /// the record takes checkpoints between them.
 #[test]
 fn the_synthetic_fixtures_are_written_on_request() {
@@ -732,6 +751,8 @@ fn the_synthetic_fixtures_are_written_on_request() {
     let names = ["SCK", "CS", "MOSI", "MISO", "IO2", "IO3"];
     let spi = tickwave_file(&spi_bus(), &names);
     std::fs::write(dir.join("spi.tickwave"), spi).unwrap();
+    let flash = tickwave_file(&flash_bus(), &names);
+    std::fs::write(dir.join("flash.tickwave"), flash).unwrap();
     let smbus = tickwave_file(&smbus(), &["SCL", "SDA"]);
     std::fs::write(dir.join("smbus.tickwave"), smbus).unwrap();
 }
@@ -1013,6 +1034,64 @@ fn spi_bus() -> Wires {
         let end = start + 3_000;
         l.gaps.push(Span { start, end });
     }
+    w
+}
+
+/// A serial flash that is told to erase and to write: released from power-down; its JEDEC ID and its
+/// SFDP; an erase and what the status says until it's done; a page written past its end; another with
+/// no Write Enable; what was written read on one line, long, and on four; an erase whose select ends
+/// late; a read while the status said busy; 4-byte addresses; and a write that the recording ends in.
+fn flash_bus() -> Wires {
+    const TEXT: &[u8] = b"The flash keeps this line of text over the page's end.";
+    let mut b = spi_wire::Bus::new(0, 1_000, 50);
+    let sends = |b: &mut spi_wire::Bus, out: &[u8], back: &[u8]| {
+        b.select();
+        b.bytes(out);
+        back.iter().for_each(|&v| b.byte(0, v));
+        b.release();
+    };
+    let polls = |b: &mut spi_wire::Bus, busy: usize, every: Tick| {
+        for k in 0..=busy {
+            b.wait(every);
+            sends(b, &[0x05], &[if k < busy { 0x03 } else { 0x00 }]);
+        }
+    };
+    let program = |at: [u8; 3], text: &[u8]| [&[0x02][..], &at, text].concat();
+    sends(&mut b, &[0xAB], &[]);
+    b.wait(10_000);
+    sends(&mut b, &[0x9F], &[0xEF, 0x40, 0x18]);
+    sends(&mut b, &[0x5A, 0, 0, 0, 0], b"SFDP\x06\x01\x00\xFF");
+    sends(&mut b, &[0x06], &[]);
+    sends(&mut b, &[0x20, 0x01, 0x2F, 0x00], &[]);
+    polls(&mut b, 4, 30_000);
+    sends(&mut b, &[0x06], &[]);
+    sends(&mut b, &program([0x01, 0x2F, 0xE0], TEXT), &[]);
+    polls(&mut b, 2, 12_000);
+    sends(&mut b, &program([0x01, 0x30, 0x00], b"Not enabled"), &[]);
+    let longer = LONGER.repeat(2);
+    sends(&mut b, &[0x03, 0x01, 0x2F, 0x00], longer.as_bytes());
+    b.select();
+    b.bytes(&[0x6B, 0x01, 0x2F, 0x00, 0x00]);
+    TEXT[32..].iter().for_each(|&v| b.wide(4, v, true));
+    b.release();
+    sends(&mut b, &[0x06], &[]);
+    b.select();
+    b.bytes(&[0xD8, 0x02, 0x00, 0x00]);
+    b.part(8, 0..3, 0xA0, 0);
+    b.release();
+    sends(&mut b, &[0xD8, 0x02, 0x00, 0x00], &[]);
+    b.wait(5_000);
+    sends(&mut b, &[0x05], &[0x03]);
+    sends(&mut b, &[0x03, 0x01, 0x2F, 0x00], &[0xFF; 4]);
+    polls(&mut b, 0, 40_000);
+    sends(&mut b, &[0xB7], &[]);
+    sends(&mut b, &[0x0B, 0x01, 0x02, 0x03, 0x04, 0x00], b"four");
+    sends(&mut b, &[0x06], &[]);
+    b.select();
+    b.bytes(&[0x02, 0x01, 0x02, 0x03, 0x04, b'c', b'u']);
+    b.part(8, 0..4, u32::from(b't'), 0);
+    let mut w = b.wires(70);
+    w.lines.truncate(6);
     w
 }
 

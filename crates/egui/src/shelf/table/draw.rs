@@ -513,10 +513,9 @@ impl<'p> Paint<'p> {
             (ui.interact(at, id.with("name"), Sense::hover())).on_hover_text(name);
         }
         if !note.is_empty() {
-            let small = FontId::new(self.p.labels.size - 1.0, self.p.labels.family.clone());
             let at = pos2(at.left(), row.bottom() - 3.0);
             let painter = ui.painter();
-            painter.text(at, Align2::LEFT_BOTTOM, note, small, self.p.ink_2);
+            painter.text(at, Align2::LEFT_BOTTOM, note, self.p.small(), self.p.ink_2);
         }
         pressed
     }
