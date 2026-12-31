@@ -1,5 +1,7 @@
 //! A phrase of an app's text that links into an article (`Article::link`), and the figure it drops.
 
+use std::time::{Duration, Instant};
+
 use egui::{Event, Id, Key, LayerId, Modifiers, Order, Pos2, Rect, Role, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -302,6 +304,21 @@ fn the_page_scrolls_back_up_to_it() {
     }
 }
 
+/// How far the page has scrolled once it is where a press had it go.
+fn scrolled_there(h: &mut Harness<'_, Page>) -> f32 {
+    let t = Instant::now();
+    let mut last = 0.0;
+    loop {
+        frames(h, 1);
+        let now = h.state().scrolled;
+        if now > 0.0 && now == last {
+            return now;
+        }
+        last = now;
+        assert!(t.elapsed() < Duration::from_secs(30), "it scrolls there");
+    }
+}
+
 /// What is read late has the view grow, which is brought in again, but for a reader who has scrolled on.
 #[test]
 fn one_that_grows_is_brought_in_again() {
@@ -311,9 +328,7 @@ fn one_that_grows_is_brought_in_again() {
         h.run_steps(2);
         let on = words(&h, 0).center();
         click(&mut h, on);
-        frames(&mut h, 10);
-        let was = h.state().scrolled;
-        assert!(was > 0.0);
+        let was = scrolled_there(&mut h);
         if scrolls {
             h.event(Event::PointerMoved(pos2(990.0, 300.0)));
             h.event(Event::MouseWheel {

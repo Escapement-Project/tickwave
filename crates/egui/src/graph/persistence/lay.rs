@@ -13,7 +13,7 @@ use escapement_tickwave_view::persistence::Persistence;
 
 use super::super::names;
 use super::super::overview::{LANE, OVER, STRIP};
-use super::super::{Frame, Graph, Memory, Overview, Shown};
+use super::super::{Frame, Graph, Memory, Overview};
 use super::controls::{Areas, Persist};
 use super::{Laid, Of, Table, draw_axis, draw_rows, draw_rule, fold_is, grid, stretched};
 use crate::column::{self, Placed};
@@ -325,7 +325,7 @@ impl Graph<'_> {
     ) {
         let layout = &on.lain.layout;
         let held: Option<Held> = self.viewer.held_asking().0;
-        let extent = held.as_ref().and_then(|h| h.answer.extent.clone());
+        let extent = on.facts.covers(held.as_ref());
         let mut lies = self.lies(layout, extent.as_ref(), on.facts.live, &mut memory.overview);
         if let (Some(lies), Some(e)) = (&mut lies, &extent) {
             lies.least = Some((e.end - e.start) / PART);
@@ -670,10 +670,7 @@ impl Graph<'_> {
     fn lay_shown(&self, ui: &Ui, memory: &mut Memory, lain: &Lain, folded: Folded) {
         let layout = &lain.layout;
         let across = layout.plot.left()..layout.plot.right();
-        let mut shown = memory.shown.take().unwrap_or_else(|| {
-            Shown::new(self.state.window.resolve(None, self.now), across.clone())
-        });
-        shown.plot = across;
+        let mut shown = self.last_shown(memory, across);
         shown.ground = layout.ground();
         // All but the recording small over it, the strip of no cursor, and what adds a row.
         let top = match (layout.strip, folded.cursors[0]) {

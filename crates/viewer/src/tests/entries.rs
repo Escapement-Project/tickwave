@@ -36,7 +36,19 @@ pub(super) fn drawn(
     size: egui::Vec2,
     events: Vec<Event>,
 ) -> egui::FullOutput {
+    drawn_at(app, ctx, size, None, events)
+}
+
+/// `drawn`, at `time` in seconds, or a frame after the last.
+pub(super) fn drawn_at(
+    app: &mut App,
+    ctx: &Context,
+    size: egui::Vec2,
+    time: Option<f64>,
+    events: Vec<Event>,
+) -> egui::FullOutput {
     let mut input = egui::RawInput {
+        time,
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         events,
         ..Default::default()

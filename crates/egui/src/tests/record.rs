@@ -360,7 +360,8 @@ fn settled(v: &View) -> bool {
             };
             c.pending.is_none() && c.drawn.as_ref().is_none_or(exact)
         });
-    answered && done && chains
+    drop(g);
+    answered && done && chains && !v.decode.busy()
 }
 
 /// Steps `h` until `done` holds of it, then a few frames more.

@@ -76,7 +76,7 @@ export function icon(name: IconName): SVGSVGElement {
   return svg;
 }
 
-const DECODERS: Readonly<Record<string, IconName>> = { i2c: "i2c", smbus: "i2c", spi: "spi", uart: "console", swd: "port", jtag: "scan", cjtag: "scan", "mem-ap": "mem" };
+const DECODERS: Readonly<Record<string, IconName>> = { i2c: "i2c", smbus: "i2c", spi: "spi", uart: "console", swd: "port", jtag: "scan", cjtag: "scan", "mem-ap": "mem", flash: "mem" };
 
 /** The mark of a decoder, by its name: one of its own, else whether it reads a wire or another
  * decoder. */

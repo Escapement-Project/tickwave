@@ -762,6 +762,14 @@ fn an_ease_under_a_still_pointer_reads_the_tick_under_it_in_every_frame() {
     assert!(frames > 5, "{frames} frames read");
 }
 
+/// `window` answered with the pointer off the plot: what rests there meanwhile would be measured before
+/// the gate closes.
+fn pointed_away(h: &mut Harness<'_, Host>, window: Range<i64>) {
+    h.event(egui::Event::PointerGone);
+    h.state_mut().state.window = Window::At(window.clone());
+    answered(h, window);
+}
+
 /// A measurement held at its first read: the rest's ask, the gate closed on it.
 fn held_measuring(h: &mut Harness<'_, Host>, gate: &Gate, p: Pos2) {
     // Before the pointer comes, or a quick measurement is through the gate as it closes.
@@ -799,9 +807,8 @@ fn a_measurement_landing_mid_drag_mid_ease_or_after_the_pointer_left_draws_nothi
     assert!(seen.iter().all(Option::is_none), "{seen:?}");
     // Mid-ease: each frame reads the tick under the pointer, the measured pulse only where it
     // holds that tick.
-    h.state_mut().state.window = Window::At(window.clone());
+    pointed_away(&mut h, window);
     h.state_mut().motion = true;
-    answered(&mut h, window.clone());
     held_measuring(&mut h, &gate, p);
     h.event(egui::Event::Zoom(1.2));
     gate.open();
@@ -824,8 +831,7 @@ fn a_measurement_landing_mid_drag_mid_ease_or_after_the_pointer_left_draws_nothi
     }
     // After the pointer left: nothing.
     h.state_mut().motion = false;
-    h.state_mut().state.window = Window::At(376_852_000..376_852_100);
-    answered(&mut h, 376_852_000..376_852_100);
+    pointed_away(&mut h, 376_852_000..376_852_100);
     let q = Pos2::new(x_of(&h, 376_852_050), lane_y(&h, 1));
     held_measuring(&mut h, &gate, q);
     let (ask, runs) = (viewer(&h).measure_asks(), viewer(&h).measure_runs());
@@ -946,8 +952,9 @@ fn following_a_narrow_window_a_still_pointer_rests_though_the_tick_it_rested_on_
     for frame in 0.. {
         pairs += 10;
         viewer(&h).update(live.write(pairs));
+        // Each frame has its snapshot, however long that takes.
+        super::until("the snapshot is in", || !viewer(&h).busy());
         h.step();
-        std::thread::sleep(Duration::from_millis(2));
         if drawn(&h).reading.is_some_and(|r| !r.measuring) {
             break;
         }

@@ -348,6 +348,78 @@ label = "s{k}"
     assert!(texts(&h).iter().any(|(t, _)| t == crate::notes::LEFT_OUT));
 }
 
+/// `n` notes over the same second in the desktop face, each with letters that reach up and down.
+#[cfg(feature = "face")]
+fn faced(n: usize) -> Harness<'static, Host> {
+    let spans: String = (0..n)
+        .map(|k| {
+            let at = "start = 4500000\nend = 5500000\nlabel = \"Edge jpg\"";
+            format!("[[annotation]]\nid = \"s{k}\"\n{at}\n")
+        })
+        .collect();
+    let mut h = annotated(&fixture(), &spans, 4 * SECOND..6 * SECOND);
+    escapement_tickwave_desktop::install(&h.ctx);
+    h.state_mut().palette = Palette::from(&escapement_tickwave_desktop::NIGHT);
+    h.run_steps(2);
+    wait(&mut h);
+    h.run_steps(2);
+    h
+}
+
+/// A sub-lane is no taller than a line of its words and their bracket, and its label touches neither that
+/// bracket nor the one over it.
+#[cfg(feature = "face")]
+#[test]
+fn in_the_desktop_face_each_label_fits_between_two_brackets() {
+    let h = faced(3);
+    let lane = lane(&h);
+    // Each bracket's line and its feet, from the top.
+    let mut brackets: Vec<(f32, f32)> = (shapes(&h).iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Path(p) if p.points.len() == 4 && lane.contains(p.points[1]) => {
+                Some((p.points[1].y, p.points[0].y))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut labels: Vec<Rect> = (shapes(&h).iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Edge jpg" => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .collect();
+    brackets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    labels.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    assert_eq!((brackets.len(), labels.len()), (3, 3));
+    let font = h.state().palette.labels.clone();
+    let line = h.ctx.fonts_mut(|f| f.row_height(&font));
+    for (label, (bracket, _)) in labels.iter().zip(&brackets) {
+        assert!(label.bottom() <= *bracket, "{label:?} on {bracket}");
+    }
+    for (label, over) in labels[1..].iter().zip(&brackets) {
+        assert!(over.1 <= label.top(), "{label:?} under {over:?}");
+    }
+    for two in brackets.windows(2) {
+        let (tall, foot) = (two[1].0 - two[0].0, two[0].1 - two[0].0);
+        assert!(tall <= line + foot, "{tall} for {line} and {foot}");
+    }
+}
+
+/// The count changes in place as the window moves.
+#[cfg(feature = "face")]
+#[test]
+fn in_the_desktop_face_the_count_of_notes_left_out_is_a_figure() {
+    let h = faced(5);
+    let shapes = shapes(&h);
+    let count = shapes.iter().find_map(|s| match &s.shape {
+        Shape::Text(t) if t.galley.text() == "2 more" => Some(&t.galley.job.sections),
+        _ => None,
+    });
+    let digit = &count.expect("the count")[0];
+    assert_eq!(digit.byte_range.end.0, 1);
+    assert_eq!(digit.format.font_id, h.state().palette.figures);
+}
+
 /// The count stands whole in a names column with no room for its words: cut off, its first digits
 /// would be missing.
 #[test]
@@ -554,9 +626,11 @@ fn a_click_on_a_note_shows_it_focused_and_says_which() {
     assert_eq!(clicked(&h), None);
     // A point, in a 20 s recording: 10 ms either side.
     h.state_mut().state.window = Window::At(4 * SECOND..6 * SECOND);
+    // The answer for the note's window comes first, and the point isn't in it.
     stepped(&mut h, "the point, the window back", |h| {
-        let back = drawn(h).window == (4 * SECOND..6 * SECOND);
-        back && texts(h).iter().any(|(t, _)| t == "a point")
+        let back = |w: &Range<i64>| *w == (4 * SECOND..6 * SECOND);
+        let answered = viewer(h).answer().is_some_and(|a| back(&a.window));
+        back(&drawn(h).window) && answered && !viewer(h).busy()
     });
     // What goes with the window has come to rest too.
     h.run_steps(20);

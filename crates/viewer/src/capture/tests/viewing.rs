@@ -237,6 +237,26 @@ fn scales(nodes: Vec<(String, egui::Rect)>) -> Vec<(String, egui::Rect)> {
     nodes.into_iter().filter(scale).collect()
 }
 
+/// The energy fixture with one trace, in a window too short for its rows, which the wheel then has to
+/// scroll.
+fn rows_past_the_window() -> Scene {
+    let mut scene = Scene::energy(egui::vec2(1000.0, 600.0));
+    scene.rows.traces.truncate(1);
+    let ends = |scene: &mut Scene| {
+        scene.quiet();
+        let nodes = scene.whole(vec![]);
+        let of = |l: &str| nodes.iter().find(|(label, _)| label == l).map(|n| n.1);
+        (of("+ Row"), of("find").expect("the foot").top())
+    };
+    // The room the wheel needs in these tests, and more.
+    while let (Some(last), foot) = ends(&mut scene)
+        && last.bottom() < foot + 24.0
+    {
+        scene.size.y -= 4.0;
+    }
+    scene
+}
+
 /// In the desktop face the app wears, the focus ring round each row's height handle, which
 /// Tab brings, covers no name or value in the names column: on identify-swd's two lanes, and
 /// on Verge's layout, one trace over three lanes.
@@ -371,9 +391,7 @@ fn the_name_drops_down_what_the_recording_is() {
 /// until the reader moves it, and the wheel over a scale zooms its values again.
 #[test]
 fn keep_values_fitted_fits_every_trace_and_keeps_it_so() {
-    let mut capture = Scene::energy(egui::vec2(1000.0, 358.0));
-    // One trace, so the rows run past the window and the wheel has them to scroll.
-    capture.rows.traces.truncate(1);
+    let mut capture = rows_past_the_window();
     capture.rows.traces[0].y = Y::Fixed {
         low: 3.29,
         high: 3.30,
@@ -500,11 +518,8 @@ fn home_on_a_focused_value_scale_is_the_scales() {
 /// leaves; over the plot it zooms time and moves no row.
 #[test]
 fn the_wheel_over_a_lanes_name_scrolls_the_rows_and_over_a_scale_or_the_plot_zooms() {
-    let size = egui::vec2(1000.0, 352.0);
-    let mut capture = Scene::energy(size);
-    // One trace, so the first lane's name is in sight under its scale, the rows still running
-    // past the window.
-    capture.rows.traces.truncate(1);
+    let mut capture = rows_past_the_window();
+    let size = capture.size;
     let shown = capture.state.window.clone();
     capture.whole(vec![]);
     let scales = scales(capture.whole(vec![]));

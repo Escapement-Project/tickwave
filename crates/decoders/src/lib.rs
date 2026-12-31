@@ -9,6 +9,7 @@ pub mod adiv5;
 pub mod can;
 pub mod cjtag;
 pub mod clock;
+pub mod flash;
 pub mod i2c;
 pub mod jtag;
 pub mod jtagdp;
@@ -125,6 +126,7 @@ mod tests {
             i2c::factory(),
             smbus::factory(),
             spi::factory(),
+            flash::factory(),
             clock::factory(),
         ];
         #[cfg(feature = "recipe")]
