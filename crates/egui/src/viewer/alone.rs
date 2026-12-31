@@ -113,4 +113,21 @@ impl Viewer {
         _ = thread.spawn(read);
         alone
     }
+
+    /// Has a thread give what `read` does, or why there is nothing, once: read again as `insist` has it.
+    #[cfg_attr(
+        not(all(test, feature = "decode")),
+        expect(dead_code, reason = "for the form of a digital channel")
+    )]
+    pub(crate) fn answered<T: Send + 'static>(
+        &self,
+        read: impl Fn(&Recording, &AtomicBool) -> Result<T, Error> + Send + 'static,
+    ) -> Alone<Result<T, String>> {
+        self.alone(move |recording, cancel, give| {
+            match insist(cancel, &|_| {}, || read(recording, cancel)) {
+                Err(Error::Cancelled) => {}
+                read => give(read.map_err(|why| why.to_string())),
+            }
+        })
+    }
 }

@@ -11,6 +11,8 @@ mod channel_sheet;
 mod cite;
 mod clocks;
 mod column;
+#[cfg(feature = "decode")]
+mod crossings;
 mod cursors;
 #[cfg(feature = "decode")]
 mod decode;
