@@ -185,7 +185,12 @@ test("rows hidden, kept at the top and moved go back one press at a time, a run 
   const view = await given(page, "fixtures/overlaid.tickwave");
   const grip = (name: string) => view.getByRole("button", { name: `Move ${name}`, exact: true });
   const take = async (row: string, what: string) => (await rowSheet(view, row)).getByRole("button", { name: what, exact: true }).click();
-  await thereAndBack(page, async () => [await rowNames(view), await view.locator(".kept-rows button.name").count()], [
+  const read = async () => {
+    // Rows that move glide to their places.
+    await settled(view);
+    return [await rowNames(view), await view.locator(".kept-rows button.name").count()];
+  };
+  await thereAndBack(page, read, [
     ["row hidden", async () => {
       await take("V3", "Hide it");
       await expect(said(view)).toHaveText("Hidden: V3Undo");
