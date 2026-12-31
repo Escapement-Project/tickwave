@@ -42,7 +42,7 @@ pub mod trim;
 pub mod worked;
 
 use self::along::{Along, along};
-pub use self::alongside::{alongside, coming_along};
+pub use self::alongside::{alongside, came_along, coming_along};
 use self::trim::{Output, bundle};
 
 #[derive(Debug, thiserror::Error)]

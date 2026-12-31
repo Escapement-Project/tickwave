@@ -66,7 +66,7 @@ export function convertFiles(kind: SourceKind, paths: string[], settings: Partia
  * makes from the files as the module names them, in the order of `paths`. */
 export function mergeFiles(paths: string[], request: (files: { id: number; name: string; size: number }[]) => object): { file: Uint8Array; report: string[] } {
   return withFiles(paths, {}, (files) => {
-    const out = merge(JSON.stringify(request(files)));
+    const out = merge(JSON.stringify(request(files)), JSON.stringify(files.map((f) => f.name)));
     try {
       return { file: out.file, report: JSON.parse(out.report) };
     } finally {

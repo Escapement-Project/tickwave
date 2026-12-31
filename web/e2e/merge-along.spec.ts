@@ -94,7 +94,7 @@ test("notes, decoders and persistence views go along, one not saved too, and lie
   await expect(page.locator("#merge-note")).toHaveText("What comes along: 3 notes, 1 decoder and 6 persistence views on identify-swd.tickwave; 5 notes on energy.tickwave. The decoder and persistence views show once you've saved.");
   await align(page, "identify-swd.tickwave", "1 ms");
   const { hand } = await save(page);
-  await expect(page.locator("#found")).toContainText("Input 1 (identify-swd): 3 hand-written annotations, 1 decoder, 6 persistence views carried.");
+  await expect(page.locator("#found")).toHaveText("What came along: 3 notes, 1 decoder and 6 persistence views on identify-swd.tickwave; 5 notes on energy.tickwave.");
   expect(table(hand, "annotation", 'label = "Not saved yet"')).toMatch(/\nstart = "379\.20* ms"\nend = "379\.2010* ms"\n/);
   expect(table(hand, "annotation", 'id = "span"')).toMatch(/\nstart = "378\.050* ms"\nend = "378\.120* ms"\n/);
   // A name for a decoded item cites it by its wire's own clock, which the merge leaves as it is.
@@ -180,7 +180,7 @@ test("a capture's go along as well, by its channels' new names, a note on a chan
   expect(table(hand, "annotation", 'label = "On all"')).toMatch(/\nstart = "10 us"\nend = "20 us"\nlabel/);
   expect(table(hand, "annotation", 'label = "On one"')).toMatch(/\nstart = "15 us"\nend = "25 us"\nchannels = \["CK"\]\n/);
   expect(table(hand, "decode", 'decoder = "clock"')).toMatch(/\ninputs = { \w+ = "CK" }/);
-  await expect(page.locator("#found")).toContainText("Input 1 (demo-logic): 2 hand-written annotations, 1 decoder carried.");
+  await expect(page.locator("#found")).toHaveText(/^What came along: 2 notes and 1 decoder on demo-logic[^;]*\.$/);
 });
 
 test("what reads a channel left out of the merge stays behind, and Save says so", async ({ page }) => {
@@ -188,7 +188,7 @@ test("what reads a channel left out of the merge stays behind, and Save says so"
   await add(page, "energy.tickwave");
   await page.getByLabel("Take SWCLK").uncheck();
   const { hand } = await save(page);
-  await expect(page.locator("#found")).toContainText(/1 hand-written annotation carried\..* 1 decoder left out: .* 1 hand-written annotation left out: what they name doesn't come along\..* 5 persistence views left out: .* 1 persistence view left out: /);
+  await expect(page.locator("#found")).toContainText(/^What came along: 1 note on identify-swd.tickwave; 5 notes on energy.tickwave\. Input 1 \(identify-swd\): 1 decoder left out: .* 1 hand-written annotation left out: what they name doesn't come along\..* 5 persistence views left out: .* 1 persistence view left out: /);
   expect(hand).not.toMatch(/\[\[(decode|persistence)\]\]/);
   expect(table(hand, "annotation", 'id = "span"')).toBeDefined();
 });

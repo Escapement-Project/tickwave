@@ -19,9 +19,9 @@ export interface FormOf {
   /** The word on the button that writes. */
   readonly does: string;
   readonly source: WasmSource;
-  /** Writes the file from the recording's, `on` told how far it is, in percent, or null while its
-   * notes go in, which can't say how far they are; it rejects with why there is none. */
-  write(file: File, on: (percent: number | null) => void, signal: AbortSignal): Promise<Written>;
+  /** Writes the file from the recording's, `on` told how far it is, in percent, null for what can't say,
+   * and whether its `notes` are going in; it rejects with why there is none. */
+  write(file: File, on: (percent: number | null, notes?: boolean) => void, signal: AbortSignal): Promise<Written>;
   closed(): void;
 }
 
@@ -144,7 +144,7 @@ export class FileForm {
       this.#step("Fetching", 0);
       this.#file ??= await this.#of.source.whole((read, size) => this.#step("Fetching", Math.floor((100 * read) / size)), signal);
       this.#step("Writing", 0);
-      const { name, file, says } = await this.#of.write(this.#file, (percent) => this.#step(percent === null ? "Putting its notes in" : "Writing", percent), signal);
+      const { name, file, says } = await this.#of.write(this.#file, (percent, notes = false) => this.#step(notes ? "Putting its notes in" : "Writing", percent), signal);
       download(into, name, file);
       this.#say(`Saved ${name}, ${formatBytes(file.size)}`, ...says);
       this.#word("Close");

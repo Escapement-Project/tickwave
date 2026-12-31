@@ -109,7 +109,7 @@ async function answer(m: ToWorker): Promise<void> {
     if (m.op === "merge") {
       const asked = merging(m);
       const started = performance.now();
-      const { file, report } = made<string[]>(merge(asked));
+      const { file, report } = made<string[]>(merge(asked, JSON.stringify(m.names)));
       post({ op: "merged", file, report, seconds: (performance.now() - started) / 1000 }, [file]);
       return;
     }

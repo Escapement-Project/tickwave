@@ -227,9 +227,9 @@ export type HandAnnotation = Fields & Record<string, unknown>;
 export type ToWorker =
   | { op: "describe"; kind: SourceKind; files: File[] }
   | { op: "convert"; kind: SourceKind; files: File[]; settings: Settings }
-  | { op: "merge"; inputs: MergeInput[]; settings: MergeSettings }
-  /** The notes that this merge brings along, in a recording of its channels with nothing in them;
-   * `names` is what the page calls each input. */
+  /** `names` is what the page calls each input. */
+  | { op: "merge"; inputs: MergeInput[]; settings: MergeSettings; names: string[] }
+  /** The notes that this merge brings along, in a recording of its channels with nothing in them. */
   | { op: "alongside"; inputs: MergeInput[]; settings: MergeSettings; names: string[] }
   /** A stretch of `file`; `sidecar` is the files of the one the view has, as `TrimAsk.annotations`,
    * none for the one the recording bundles. */
@@ -270,7 +270,7 @@ export type FromWorker =
   | { op: "start"; pass: Pass; channel: string; total: number }
   | { op: "step"; n: number }
   | { op: "converted"; file: ArrayBuffer; codes: [string, number | null][]; seconds: number }
-  /** `report`: what the merge left out or renamed, a sentence each. */
+  /** `report`: what came along, then what the merge left out or renamed, a sentence each. */
   | { op: "merged"; file: ArrayBuffer; report: string[]; seconds: number }
   /** `says`: what comes along, empty for nothing. `loose`: by input, the ids of its notes on no
    * channel. */

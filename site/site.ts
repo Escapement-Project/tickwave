@@ -1643,7 +1643,7 @@ function openPage(): void {
 
   /** Merges the inputs as `chosen` says, and saves the merge. */
   function runMerge(chosen: { inputs: MergeInput[]; settings: MergeSettings }): void {
-    work({ op: "merge", ...chosen }, (done) => {
+    work({ op: "merge", ...chosen, names: inputs.map((i) => i.name) }, (done) => {
       if (done.op !== "merged") return;
       void still(showSaved(new File([done.file], `${corner.named}.tickwave`), [], done.seconds, done.report));
     });

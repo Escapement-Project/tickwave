@@ -98,7 +98,7 @@ test("a recording added merges with the one shown, each under its head, lined up
   expect(JSON.parse(bundled(copy))).toEqual([hand, ...generated]);
   for (const name of generated) expect(bundled(copy, name), name).toBe(bundled(out, name));
   // So did what is written by hand, with nothing of it said to be left out.
-  await expect(page.locator("#found")).toHaveText(/^Input 1 \(identify-swd\): \d+ generated annotations, 8 hand-written annotations carried\. Input 2 \(energy\): 5 generated annotations carried\.$/);
+  await expect(page.locator("#found")).toHaveText(/^What came along: \d+ notes on identify-swd\.tickwave; 5 notes on energy\.tickwave\.$/);
   // The merged recording opens as saved, and Shape again goes back to the merge as it was.
   await expect(view).not.toHaveAttribute("shaping");
   await factsSay(page, "Written", "merged in");

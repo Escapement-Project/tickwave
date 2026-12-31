@@ -300,10 +300,9 @@ for (const [op, bar] of [["read", "Fetching"], ["trim", "Writing"]]) {
   });
 }
 
-test("the form says that the notes go in once the stretch is written", async ({ page }) => {
-  const view = await opened(page, SWD, [376_700_000, 377_200_000]);
-  const f = await openForm(view);
-  const steps = await f.evaluateHandle((dialog) => {
+/** What the form has said of how far it is, each once; a bar that can't say is told from one that can. */
+async function stepsOf(form: Locator): Promise<() => Promise<string[]>> {
+  const steps = await form.evaluateHandle((dialog) => {
     const steps: string[] = [];
     new MutationObserver(() => {
       const bar = dialog.querySelector("progress");
@@ -312,9 +311,34 @@ test("the form says that the notes go in once the stretch is written", async ({ 
     }).observe(dialog, { subtree: true, childList: true, attributes: true });
     return steps;
   });
-  await saved(view);
-  expect(await steps.jsonValue()).toEqual(["Fetching", "Writing", "Putting its notes in, for as long as it takes"]);
-});
+  return () => steps.jsonValue();
+}
+
+/** Has the pass that puts the notes in count `parts`, and one of them in. */
+async function countsNotes(page: Page, parts: number): Promise<void> {
+  const counts = `{
+    const post = self.postMessage.bind(self);
+    self.postMessage = (m, ...rest) => {
+      const notes = m.op === "start" && m.pass === "bundle";
+      post(notes ? { ...m, total: ${parts} } : m, ...rest);
+      if (notes && ${parts} > 0) post({ op: "step", n: 1 });
+    };
+  }\n`;
+  await page.route("**/tickwave-convert-worker.js", async (r) => {
+    const script = await r.fetch();
+    await r.fulfill({ response: script, body: counts + (await script.text()) });
+  });
+}
+
+for (const [parts, bar] of [[0, ", for as long as it takes"], [4, ""]] as const) {
+  test(`the form says that the notes go in once the stretch is written, ${parts > 0 ? "and how many are" : "where they aren't counted"}`, async ({ page }) => {
+    await countsNotes(page, parts);
+    const view = await opened(page, SWD, [376_700_000, 377_200_000]);
+    const steps = await stepsOf(await openForm(view));
+    await saved(view);
+    expect(await steps()).toEqual(["Fetching", "Writing", `Putting its notes in${bar}`]);
+  });
+}
 
 test("a note being written isn't in it, which the form says before, and stays as it was", async ({ page }) => {
   const view = await opened(page, SWD, [376_700_000, 377_200_000]);

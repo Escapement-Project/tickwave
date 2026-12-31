@@ -49,6 +49,40 @@ pub fn alongside<F: Output>(
 /// reader who adds one to another; empty for nothing. `later` where what a view works out itself shows
 /// only in the recording saved.
 pub fn coming_along(notes: &[Note], names: &[impl AsRef<str>], later: bool) -> String {
+    let (each, waiting) = by_recording(notes, names);
+    if each.is_empty() {
+        return String::new();
+    }
+    let mut says = format!("What comes along: {}.", each.join("; "));
+    let all: usize = waiting.iter().sum();
+    if later && all > 0 {
+        let kinds = waiting
+            .iter()
+            .zip(["decoder", "shared row", "persistence view"]);
+        let kinds = kinds.filter(|(count, _)| **count > 0);
+        let kinds: Vec<String> = kinds.map(|(&count, one)| plural(count, one)).collect();
+        let show = if all == 1 { "shows" } else { "show" };
+        says += &format!(" The {} {show} once you've saved.", listed(&kinds));
+    }
+    says
+}
+
+/// What `notes`, a merge's, say once it's saved: first what came along of the recordings `names`, then
+/// the rest as they are.
+pub fn came_along(notes: &[Note], names: &[impl AsRef<str>]) -> Vec<String> {
+    let (each, _) = by_recording(notes, names);
+    let came = (!each.is_empty()).then(|| format!("What came along: {}.", each.join("; ")));
+    let rest = notes
+        .iter()
+        .filter(|note| !matches!(note, Note::Carried { .. }));
+    came.into_iter()
+        .chain(rest.map(ToString::to_string))
+        .collect()
+}
+
+/// What `notes` count of what comes along of each of the recordings `names`, in words, and how many
+/// decoders, shared rows and persistence views of all of them.
+fn by_recording(notes: &[Note], names: &[impl AsRef<str>]) -> (Vec<String>, [usize; 3]) {
     let (mut each, mut waiting) = (Vec::new(), [0; 3]);
     for note in notes {
         let Note::Carried { input, counts, .. } = note else {
@@ -72,21 +106,7 @@ pub fn coming_along(notes: &[Note], names: &[impl AsRef<str>], later: bool) -> S
         let name = names[input - 1].as_ref();
         each.push(format!("{} on {name}", listed(&some.collect::<Vec<_>>())));
     }
-    if each.is_empty() {
-        return String::new();
-    }
-    let mut says = format!("What comes along: {}.", each.join("; "));
-    let all: usize = waiting.iter().sum();
-    if later && all > 0 {
-        let kinds = waiting
-            .iter()
-            .zip(["decoder", "shared row", "persistence view"]);
-        let kinds = kinds.filter(|(count, _)| **count > 0);
-        let kinds: Vec<String> = kinds.map(|(&count, one)| plural(count, one)).collect();
-        let show = if all == 1 { "shows" } else { "show" };
-        says += &format!(" The {} {show} once you've saved.", listed(&kinds));
-    }
-    says
+    (each, waiting)
 }
 
 fn plural(count: usize, one: &str) -> String {
@@ -204,5 +224,15 @@ mod tests {
             "What comes along: 1 note on b.tickwave."
         );
         assert_eq!(coming_along(&both[1..2], &names, true), "");
+        let came = "What came along: 1,234 notes, 2 decoders and 6 persistence views on a.tickwave; \
+                    1 note on b.tickwave.";
+        assert_eq!(
+            came_along(&both, &names),
+            [came.to_owned(), Note::NoOverlays.to_string()]
+        );
+        assert_eq!(
+            came_along(&both[1..2], &names),
+            [Note::NoOverlays.to_string()]
+        );
     }
 }
