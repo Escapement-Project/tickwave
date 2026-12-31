@@ -7,7 +7,7 @@ import type { ListLine } from "../render/listed.ts";
 import type { Row, RowRange } from "../render/plot.ts";
 import { PADDING } from "../render/row-trace.ts";
 import { isAbort, type Thresholds } from "../source.ts";
-import { digitalName, levelSays, levelScale, onStep, type End, type LevelScale } from "../two-levels.ts";
+import { digitalName, levelSays, levelScale, levelTo, onStep, type End, type LevelScale } from "../two-levels.ts";
 import { el, held } from "./dom.ts";
 import { byFinger } from "./finger.ts";
 import { LEVEL_LINES_CSS, LevelLines, placeIn } from "./level-lines.ts";
@@ -416,8 +416,7 @@ export class LevelsForm {
     const to = level?.value ?? null;
     if (to === null) return field.setAttribute("aria-invalid", "true");
     field.removeAttribute("aria-invalid");
-    const { low, high } = on.at;
-    this.#to(end === "high" ? { low, high: Math.max(to, low) } : { low: Math.min(to, high), high });
+    this.#to(levelTo(on.at, end, to));
   }
 
   /** The field says the level as it is. */

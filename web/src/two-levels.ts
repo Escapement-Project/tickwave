@@ -69,16 +69,21 @@ export function levelAlone(value: number, unit: string): string {
 /** What a digital channel made from the one called `of` says of itself, its levels as they read. */
 export const levelsAbout = (of: string, high: string, low: string): string => `from ${of}: high from ${high}, low ${low === high ? "below it" : `from ${low}`}`;
 
-/** What a digital channel made from the one called `of` is called while nobody says: with a number after
- * it where one of `taken` is that. */
-export function digitalName(of: string, taken: readonly string[]): string {
-  const own = `${of} digital`;
+/** `own`, or with a number after it where one of `taken` is that: what a channel made here is called while
+ * nobody says. */
+export function freeName(own: string, taken: readonly string[]): string {
   for (let [name, n] = [own, 2]; ; name = `${own} ${n++}`) if (!taken.includes(name)) return name;
 }
 
-/** The levels as the reader takes the one `held` to `to`: neither goes past the other. Where they are
- * one, the way it goes says which is held. */
-export function dragged({ low, high }: Thresholds, held: End, to: number): { readonly held: End; readonly at: Thresholds } {
-  const goes = low !== high || to === low ? held : to < low ? "low" : "high";
-  return { held: goes, at: goes === "low" ? { low: Math.min(to, high), high } : { low, high: Math.max(to, low) } };
+/** That for a digital channel made from the one called `of`. */
+export const digitalName = (of: string, taken: readonly string[]): string => freeName(`${of} digital`, taken);
+
+/** The levels with the one at `end` at `to`, or no further than the other. */
+export const levelTo = ({ low, high }: Thresholds, end: End, to: number): Thresholds => (end === "low" ? { low: Math.min(to, high), high } : { low, high: Math.max(to, low) });
+
+/** The levels as the reader drags the one `held` to `to`. Where they are one, the way it goes says which
+ * is held. */
+export function dragged(at: Thresholds, held: End, to: number): { readonly held: End; readonly at: Thresholds } {
+  const goes = at.low !== at.high || to === at.low ? held : to < at.low ? "low" : "high";
+  return { held: goes, at: levelTo(at, goes, to) };
 }
