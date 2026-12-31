@@ -2905,7 +2905,7 @@ export class TickwaveView extends TickwaveElement {
     const name = `${this.#fileStem(src)}.png`;
     const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
     if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));
-    download(this.root, name, png);
+    download(name, png);
     this.#say(`Saved ${name}`);
   }
 

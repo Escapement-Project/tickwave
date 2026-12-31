@@ -1752,7 +1752,7 @@ export class List {
     if (!source || reading?.to === to) return;
     const name = source.file;
     const save = (text: BlobPart[]) => {
-      download(this.el, name!, new Blob(text, { type: "text/plain" }));
+      download(name!, new Blob(text, { type: "text/plain" }));
       this.#say(`Saved ${name}`);
     };
     const column = this.#figured && name?.endsWith(".tsv") ? new Column(this.#figured) : null;

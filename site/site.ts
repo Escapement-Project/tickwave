@@ -6,6 +6,7 @@ import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile,
 import { channelsText, parseCursors, parseWindow, unreadCursors } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
 import type { ViewStands } from "../web/src/elements/corner.ts";
+import { download } from "../web/src/elements/dom.ts";
 import type { DigitalAsk } from "../web/src/elements/levels-form.ts";
 import { fileNameOf } from "../web/src/names.ts";
 import { Names } from "../web/src/render/names.ts";
@@ -482,7 +483,7 @@ function openPage(): void {
 
   /** Downloads a repaired copy, and opens it. */
   function keepRepaired({ copy, said }: Mended, sidecar: File[]): void {
-    download(copy);
+    download(copy.name, copy);
     if (!leaveEdits()) return start.back();
     inputs = [];
     merged = null;
@@ -1333,7 +1334,7 @@ function openPage(): void {
       if (whole === null || token !== opened) return;
       file = whole;
     }
-    download(file);
+    download(file.name, file);
     settled = setNow();
     [result, resultHand] = [file, hand?.text ?? null];
     onStage = { name: file.name, file, sidecar: [], from: null };
@@ -1483,13 +1484,6 @@ function openPage(): void {
     if (files.some((f) => /\.toml$/i.test(f.name))) void take([onStage.file, ...files], null, "Open others");
     else say(NO_HAND);
   });
-
-  /** Offers `file` to save. */
-  function download(file: File): void {
-    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: file.name });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 0);
-  }
 
   /** The table's settings with the view's moves and trims, as the converter's times, by name. */
   function shapedSettings(): Settings | string {
@@ -2009,7 +2003,7 @@ function openPage(): void {
     if (at !== editor) return null;
     const whole = await bundled(file, files, without(at));
     if (!whole) return null;
-    download(whole);
+    download(whole.name, whole);
     // `tickwave open` keeps it beside the recording it serves, which a copy elsewhere doesn't change.
     if (at?.name === hand && !(linked && saveTo)) at.bundled(from, files[hand], whole.name, otherwise);
     // What joins another recording, or comes back, is as saved. One without the agents' notes is a copy.
@@ -2034,7 +2028,7 @@ function openPage(): void {
       const holds = resultHand !== null || editor?.holds === true;
       const less = !corner.agentsToo || (editor?.agents.gone.length ?? 0) > 0 || corner.decoded.differs;
       if (!opens() && !less && (hand === null || hand === resultHand || !holds)) {
-        download(shown);
+        download(shown.name, shown);
         corner.state("Saved", `Downloaded ${shown.name}`);
         return;
       }
@@ -2080,7 +2074,7 @@ function openPage(): void {
     const beside = linked ? linked.annotations != null : onStage!.sidecar.length > 0;
     if ((beside || editor?.altered || !corner.agentsToo || corner.decoded.differs) && (await editor?.read()) != null) await saveWithSidecar(file);
     // Where the notes couldn't be read, the page has said why, and the agents' can't be left out.
-    else if (corner.agentsToo) download(file);
+    else if (corner.agentsToo) download(file.name, file);
   }
 
   /** The recording at `src` whole; null where it doesn't arrive, which the page says, or at Cancel. */
@@ -2110,7 +2104,7 @@ function openPage(): void {
     await editor?.settled();
     const asIs = reworked !== null && !editor?.altered && opens() === null && without().length === 0 && !corner.decoded.differs;
     if (asIs) {
-      download(file);
+      download(file.name, file);
       corner.state("Saved", `Downloaded ${file.name}`);
     } else if (!(await saveWithSidecar(file))) return;
     if (token !== opened || !reworked) return;

@@ -21,6 +21,7 @@ import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
 import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
+import { download as offer } from "../web/src/elements/dom.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
 import type { Note, Opening } from "./carry.ts";
 import { shared, type FileStand } from "./changes.ts";
@@ -648,11 +649,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     const w = await writes(so);
     if (!w) return;
     const beside = (await sidecar.inside?.(w.body)) ?? [];
-    for (const f of [new File([w.body], ownName, { type: "application/toml" }), ...beside]) {
-      const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(f), download: f.name });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 0);
-    }
+    offer(ownName, new Blob([w.body], { type: "application/toml" }));
+    for (const f of beside) offer(f.name, f);
     // Where it has a place beside the recording, a copy elsewhere leaves that as it was. What went
     // from an agent's file isn't in this one.
     if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${[ownName, ...beside.map((f) => f.name)].join(", ")}`, so);
