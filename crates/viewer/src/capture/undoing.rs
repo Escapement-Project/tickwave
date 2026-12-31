@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use eframe::egui::{Context, Event, Id, Key};
+use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_format::annotations::Persistence;
 use escapement_tickwave_present::decoding;
 use escapement_tickwave_present::persistence::View;
@@ -53,6 +54,8 @@ pub(super) struct Undoing {
 struct Stood {
     laid: Arc<Vec<View>>,
     rows: Arc<RowsStand>,
+    /// The decoders there were.
+    ran: Recipe,
     setup: Option<Arc<SetupStand>>,
 }
 
@@ -208,6 +211,7 @@ impl Capture {
         self.undoing.stood = Some(Stood {
             laid: laid.or(had).unwrap_or_default(),
             rows: Arc::new(self.rows_stand()),
+            ran: self.decoding.running(),
             setup: self.stage.shaping().map(|s| Arc::new(s.stand())),
         });
     }
@@ -317,19 +321,22 @@ impl Capture {
 
     fn note_rows(&mut self) {
         let is = self.rows_stand();
-        let running = self.decoding.running().analyses;
         let Some(stood) = &mut self.undoing.stood else {
             return;
         };
+        let ran = std::mem::replace(&mut stood.ran, self.decoding.running());
         if *stood.rows == is {
             return;
         }
-        let is = Arc::new(is);
+        let mut is = Arc::new(is);
         let mut was = std::mem::replace(&mut stood.rows, Arc::clone(&is));
-        // One taken off hasn't been brought back.
-        let runs = |id: &String| running.iter().any(|a| a.id == *id);
-        if !was.decoders.iter().all(runs) {
-            Arc::make_mut(&mut was).decoders.retain(runs);
+        // A hidden decoder that goes hasn't been brought back, nor has one that comes been hidden.
+        let runs = |of: &Recipe, id: &String| of.analyses.iter().any(|a| a.id == *id);
+        let stays = |id: &String| runs(&ran, id) && runs(&stood.ran, id);
+        for rows in [&mut was, &mut is] {
+            if !rows.decoders.iter().all(stays) {
+                Arc::make_mut(rows).decoders.retain(stays);
+            }
         }
         let registry = self.decoding.registry();
         let decoder = |id: &str| {

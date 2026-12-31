@@ -1326,7 +1326,7 @@ impl Capture {
         let TakenSetup {
             rows,
             decoders,
-            hidden,
+            mut hidden,
         } = taken;
         self.rows.put_first(rows.iter().map(|&(c, _)| c).collect());
         for (channel, shown) in rows {
@@ -1339,6 +1339,9 @@ impl Capture {
         }
         match Recipe::from_tables(&decoders) {
             Ok(recipe) => {
+                // Those hidden that go now stay so for Undo, which brings them back.
+                let goes = |id: &&String| !decoders.iter().any(|d| d.id == **id);
+                hidden.extend(self.decoding.hidden().iter().filter(goes).cloned());
                 self.decoding.hide(hidden);
                 self.decode(ctx, recipe);
                 let text = annotations::recipe_text(&decoders);

@@ -283,6 +283,81 @@ fn a_setup_taken_is_one_step() {
     assert_eq!((stands(&mut app), decoders(&mut app)), set);
 }
 
+/// Has the decoders be `recipe`, run and in the notes, as something pressed does.
+fn decoding(app: &mut App, ctx: &Context, recipe: &str) {
+    let pressed = tapped(egui::Key::Escape, egui::Modifiers::NONE);
+    frame(app, ctx, pressed, false, None).drop_without_applying_deltas();
+    let run = escapement_tickwave_decode::recipe::Recipe::parse(recipe).unwrap();
+    capture(app).decode_with(ctx, run);
+    quiet(app, ctx);
+    let op = escapement_tickwave_format::edit::Op::Decode {
+        recipe: Some(recipe.to_owned()),
+        tables: None,
+    };
+    super::carrying::edit(app, ctx, op);
+    quiet(app, ctx);
+}
+
+/// identify-swd's capture with a decoder "own" on it, which is hidden.
+fn with_one_hidden() -> (Context, App) {
+    let (ctx, mut app) = shaped("identify-swd");
+    let own = "[[decode]]\nid = \"own\"\ndecoder = \"swd\"\nversion = 1\n\
+               inputs = { SWCLK = \"digital_3_0\", SWDIO = \"digital_3_1\" }\n";
+    decoding(&mut app, &ctx, own);
+    press(&mut app, &ctx, "SWD");
+    press(&mut app, &ctx, "Hide it");
+    assert_eq!(decoders_hidden(&mut app), hid(true, "own"));
+    (ctx, app)
+}
+
+fn hid(is: bool, id: &str) -> Vec<(bool, String)> {
+    vec![(is, id.to_owned())]
+}
+
+/// Whether each decoder is hidden, with its id.
+fn decoders_hidden(app: &mut App) -> Vec<(bool, String)> {
+    let capture = capture(app);
+    let hides = capture.decoding().unwrap().1.hidden();
+    let of = |id: String| (hides.contains(&id), id);
+    capture.decoders().into_iter().map(of).collect()
+}
+
+/// A decoder that the reader hid before is hidden again once a setup's one, taken in its place, is undone.
+#[test]
+fn a_setup_undone_leaves_a_decoder_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let last = dir.path().join("last.tickwave");
+    set_up(&last, false);
+    let (ctx, mut app) = with_one_hidden();
+    using(&mut app, &ctx, last);
+    until(&mut app, &ctx, "its decoder", |app| {
+        let capture = app.tab.capture.as_ref().unwrap();
+        capture.undoes(false) == Some("names and decoders taken") && !capture.notes_busy()
+    });
+    assert_eq!(decoders_hidden(&mut app), hid(false, "swd"));
+    for _ in 0..2 {
+        turn(&mut app, &ctx, false);
+        assert_eq!(decoders_hidden(&mut app), hid(true, "own"));
+        turn(&mut app, &ctx, true);
+        assert_eq!(decoders_hidden(&mut app), hid(false, "swd"));
+    }
+    turn(&mut app, &ctx, false);
+    turn(&mut app, &ctx, false);
+    assert_eq!(decoders_hidden(&mut app), hid(false, "own"));
+}
+
+/// One that goes while it's hidden brings no row back, and Undo has it hidden still.
+#[test]
+fn a_hidden_decoder_taken_off_is_one_step() {
+    let (ctx, mut app) = with_one_hidden();
+    decoding(&mut app, &ctx, "");
+    assert_eq!(capture(&mut app).decoders(), [""; 0]);
+    assert_eq!(ways(&mut app), [Some("decoder taken off"), None]);
+    turn(&mut app, &ctx, false);
+    assert_eq!(decoders_hidden(&mut app), hid(true, "own"));
+    assert_eq!(ways(&mut app)[0], Some("row hidden"));
+}
+
 fn clock(app: &mut App) -> Option<Clock> {
     let shaping = capture(app).stage.shaping().unwrap();
     shaping.shape.clock(1).cloned()
