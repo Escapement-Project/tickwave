@@ -3,7 +3,7 @@
 
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { inEnglish, of, spoken, tr, trIn, trMark, trN, trParts, type Language } from "../src/tr.ts";
+import { eitherSide, inEnglish, of, spoken, tr, trIn, trMark, trN, trParts, type Language } from "../src/tr.ts";
 
 const RUSSIAN: Language = {
   language: "ru",
@@ -11,6 +11,7 @@ const RUSSIAN: Language = {
     "Close the window": "Закрыть окно",
     "a level|Low": "Низкий",
     "{file}: {why}": "{why} ({file})",
+    "the first {n} of {all}": "из {all} первые {n}",
     "{n} edges": { one: "{n} фронт", few: "{n} фронта", many: "{n} фронтов" },
     "{n} rows": { one: "{n} строка", other: "{n} строк" },
     "{n} hidden": { one: "скрыта {n}", few: "скрыто {n}", many: "скрыто {n}" },
@@ -31,6 +32,7 @@ test("a text is said in the language, or in English where that has none", () => 
   assert.deepEqual([of(LATER), read(), ...low()], ["Закрыть окно", "no such file (a.tickwave)", "Low", "Низкий"]);
   assert.deepEqual([0, 1, 2, 21].map(edges), ["0 фронтов", "1 фронт", "2 фронта", "21 фронт"]);
   assert.deepEqual(trParts("{file}: {why}"), [{ name: "why" }, { text: " (" }, { name: "file" }, { text: ")" }]);
+  assert.deepEqual(eitherSide(trParts("the first {n} of {all}"), "n", { all: "12" }), ["из 12 первые ", ""]);
   const hidden = (n: number) => trN(n, "{n} hidden", { n });
   assert.deepEqual([1, 2].map(hidden), ["скрыта 1", "скрыто 2"], "the same in English for any count");
   assert.deepEqual(inEnglish(() => [of(LATER), edges(2)]), [LATER, "2 edges"]);
