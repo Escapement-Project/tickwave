@@ -16,10 +16,15 @@
   mean over each row's own time, or its charge. For a power that's its energy, and for anything else its
   integral. A charge, an energy or an integral also has its sum over all the rows, and the time between two
   wires can be sorted by it. What you copy or save has the figure as a column.
+- **Undo and redo.** Ctrl+Z takes back your last change to what Save would write, and Ctrl+Shift+Z makes it
+  again (Cmd on a Mac). Both are under the recording's name.
+- Take a note, a decoder or a row away, or trim a channel, and a line says so for 8 seconds with Undo beside
+  it.
 
 ### On the web
 
 - N and P pass over an error you've just said to expect.
+- Leaving the page while a change is still going into the sidecar asks first.
 
 ### The native viewer
 
@@ -31,6 +36,7 @@
 - What you select opens at its full height, and so does the list of the time between two wires. What you're
   about to press stays where it is while they are read.
 - A note on a decoded item doesn't lose its place while the notes are read again.
+- A merge that is made again keeps the rows of channels worked out from others.
 
 ### Decoders
 
@@ -57,6 +63,7 @@
   text font for `labels`, so your rows' names take another width, and a line of notes is 18 px high.
   A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
   for words of your own, and `ChannelRow::of` takes them.
+  For an Undo of your own, `Lays` has `kept` and `put_back`, and `Decode` has `take_recipe` and `row_of`.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them.
