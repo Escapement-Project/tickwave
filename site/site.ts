@@ -589,14 +589,16 @@ function openPage(): void {
     else bar.value = passed;
     byId("count").textContent = m.op === "start" || !counts ? "" : passCount(passed, total);
   }
-  /** Says that `name` is being read, for one that takes a while. */
-  const sayReading = (name: string) => {
+  /** Says that `what` starts, which can't say yet how far it is. */
+  const starting = (what: string) => {
     clear();
-    byId("pass").textContent = `Reading ${name}`;
+    byId("pass").textContent = what;
     byId("count").textContent = "";
     bar.removeAttribute("value");
     running.hidden = false;
   };
+  /** Says that `name` is being read, for one that takes a while. */
+  const sayReading = (name: string) => starting(`Reading ${name}`);
   /** The converter's answer to `message`, about the file or folder `name`, which the page says it is
    * reading once that takes a while. No answer once `letGo` has let go of it. */
   const read = (message: ToWorker, name: string) =>
@@ -857,9 +859,8 @@ function openPage(): void {
 
   /** The metadata field's lines, or what is wrong with one, the field marked so. */
   function metaField(): [string, string][] | string {
-    const field = byId<HTMLTextAreaElement>("meta");
-    const meta = metaOf(field.value);
-    field.setAttribute("aria-invalid", String(typeof meta === "string"));
+    const meta = metaOf(metaBox.value);
+    metaBox.setAttribute("aria-invalid", String(typeof meta === "string"));
     return meta;
   }
 
@@ -874,23 +875,30 @@ function openPage(): void {
   /** Says why Save writes nothing, at the field it is about where that is shut away. */
   function refuse(why: string): void {
     say(why);
-    const id = why === metaField() ? "meta" : why === blockKibOf() ? "block" : null;
-    if (id) storingAt(byId(id));
+    const at = why === metaField() ? metaBox : why === blockKibOf() ? blockField : null;
+    if (at) storingAt(at);
   }
 
   /** The block size from its field, or what is wrong with it, the field marked so. */
   function blockKibOf(): number | string {
-    const field = byId<HTMLInputElement>("block");
-    const kib = field.valueAsNumber;
+    const kib = blockField.valueAsNumber;
     const bad = !(Number.isInteger(kib) && kib >= 1 && kib <= MAX_BLOCK_KIB);
-    field.setAttribute("aria-invalid", String(bad));
+    blockField.setAttribute("aria-invalid", String(bad));
     return bad ? `Block size is a whole number of KiB from 1 to ${MAX_BLOCK_KIB}.` : kib;
+  }
+
+  /** The recording's own fields, for a capture and a merge alike, or what is wrong with one. */
+  function ownSettings(): Pick<Settings, "title" | "meta" | "level" | "blockKib"> | string {
+    const [meta, blockKib] = [metaField(), blockKibOf()];
+    if (typeof meta === "string") return meta;
+    if (typeof blockKib === "string") return blockKib;
+    return { title: titleField.value.trim() || null, meta, level: levelField.valueAsNumber, blockKib };
   }
 
   /** The form as the converter's settings, or what is wrong with it. */
   function settings(): Settings | string {
     // First, so the field's mark is current whichever check below answers.
-    const blockKib = blockKibOf();
+    blockKibOf();
     // In the table's order, which follows the rows' order in the view.
     const stored = taking.taken.filter((r) => !r.derive);
     const taken = stored.map((r): [string, string] => [r.key, taking.nameOf(r.key)]);
@@ -904,16 +912,12 @@ function openPage(): void {
     const derived = taking.taken.flatMap((r) => (r.derive ? [renamed(r.derive, taking.nameOf(r.key), taking.nameOf)] : []));
     const problem = takenProblem(taken.length === 0 ? [] : [...taken, ...derived.map((d): [string, string] => [d.name, d.name])]);
     if (problem) return problem;
-    const meta = metaField();
-    if (typeof meta === "string") return meta;
-    if (typeof blockKib === "string") return blockKib;
+    const own = ownSettings();
+    if (typeof own === "string") return own;
     return {
       ...DEFAULTS,
+      ...own,
       channels: taken,
-      title: byId<HTMLInputElement>("title").value.trim() || null,
-      meta,
-      level: byId<HTMLInputElement>("level").valueAsNumber,
-      blockKib,
       units,
       rate: rateRow.hidden ? null : rateField.value.trim() || null,
       derived,
@@ -1086,11 +1090,7 @@ function openPage(): void {
   /** The converter's answer to `message`, its progress shown; null where it's stopped. */
   const made = (message: ToWorker, says: string) =>
     new Promise<FromWorker | null>((done) => {
-      clear();
-      running.hidden = false;
-      byId("pass").textContent = says;
-      byId("count").textContent = "";
-      bar.removeAttribute("value");
+      starting(says);
       job(message, (m) => {
         if (m.op === "start" || m.op === "step") return advance(m);
         undo = null;
@@ -1768,7 +1768,7 @@ function openPage(): void {
   /** The table and the view as the merge's settings, or what is wrong with them. */
   function mergeSettings(): { inputs: MergeInput[]; settings: MergeSettings } | string {
     // First, so the field's mark is current whichever check below answers.
-    const blockKib = blockKibOf();
+    blockKibOf();
     const v = shapedView;
     const tb = recordingTimebase;
     const m = merged;
@@ -1795,13 +1795,11 @@ function openPage(): void {
     });
     const chosen = mergeChoice(inputs.map((i, k) => ({ name: i.name, timebase: i.info.timebase, q: m.ratios[k], align: aligns[i.name] ?? 0, stretch: clocks[i.name]?.stretch })), tb, table);
     if (typeof chosen === "string") return chosen;
-    const meta = metaField();
-    if (typeof meta === "string") return meta;
-    if (typeof blockKib === "string") return blockKib;
-    const title = byId<HTMLInputElement>("title").value.trim() || null;
+    const own = ownSettings();
+    if (typeof own === "string") return own;
     const out: MergeInput[] = inputs.map((i, k) => ({ ...wholly(i), ...chosen.inputs[k], derived: i.from?.added ?? [] }));
     const { units, offsets, keeps } = chosen;
-    return { inputs: out, settings: { stem: corner.named, title, meta, level: byId<HTMLInputElement>("level").valueAsNumber, blockKib, units, offsets, keeps } };
+    return { inputs: out, settings: { stem: corner.named, ...own, units, offsets, keeps } };
   }
 
   /** Merges the inputs as `chosen` says, and saves the merge. */
