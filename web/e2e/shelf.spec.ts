@@ -868,7 +868,7 @@ test("a window of a long list has its rows alone, and all of them come back at t
   const { time } = (await shown(view))[1];
   await inHead(view, "all").click();
   await expect.poll(() => says(view)).toBe("all 32,003");
-  expect((await shown(view)).slice(0, 3).map((r) => r.time)).toContain(time);
+  await expect.poll(async () => (await shown(view)).slice(0, 3).map((r) => r.time)).toContain(time);
 });
 
 // Text --------------------------------------------------------------------------------------------
