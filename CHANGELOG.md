@@ -7,6 +7,7 @@
 - **Open with somebody else's decoders.** `tickwave open capture.tickwave --module one_wire.wasm` loads them
   with the recording, in the app or the browser. Give `--module` again for another file. `tickwave-viewer`
   takes it too.
+- A UART's row says its lines of text where the bytes are too narrow to read.
 
 ### The native viewer
 

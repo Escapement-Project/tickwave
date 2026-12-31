@@ -351,6 +351,10 @@ open from the start, so you still see its wires. This is SWD's open, on the same
 The rows go from the whole to its parts. A transfer is at the top, what it's made of is under it,
 and the bits come last. Each box is an item, with as much of its label as fits.
 
+When a UART's bytes get too narrow for their letters, its row says the lines of text that they spell,
+each in one box. Point at the box or click it, and you still get the byte under the pointer. Where the
+box is red or orange, as in the table below, it's about the bytes right there.
+
 From far out there's no room for boxes, so a row is shaded where its items are. The darker it is,
 the more there are. Click the shading, and the view goes in until you see the boxes.
 

@@ -7,9 +7,10 @@
 //! each row's items start from a `Density` ladder instead, as a crowded lane draws its edges, and
 //! in each bits row where the items start whose bits it draws, so a frame's work follows the columns on
 //! screen, not the capture. Rows of summary kinds draw their items there still, from the analysis's
-//! summaries, where few enough meet the window. The pointer on a column a row counts washes it, and
-//! a click there asks the host to zoom in on it (`Track::zoomed`). Conditions (an item closed
-//! incomplete, a value unknown, anything the host marks) show at every zoom, and so does the
+//! summaries, where few enough meet the window. A row of a kind that says its text (a UART's bytes)
+//! says it a line at a time where the items are too narrow for a letter. The pointer on a column a row
+//! counts washes it, and a click there asks the host to zoom in on it (`Track::zoomed`). Conditions (an
+//! item closed incomplete, a value unknown, anything the host marks) show at every zoom, and so does the
 //! selected item, as an ink tick at its start while the track draws density. Lost input is shaded
 //! as the waveform's lost time is, and so is all that comes after a decoder broke a rule and was
 //! stopped, where the pointer says why. Input not decoded yet is hatched, and decoded input with
@@ -33,6 +34,9 @@ use crate::graph::Shown;
 use crate::grip;
 use crate::palette::{PROVISIONAL_DASH, Palette};
 
+mod text_row;
+use text_row::Placed;
+
 pub use escapement_tickwave_present::{
     Density, Kept, Labels, closed_condition, condition, driver_paint as driver_paints,
 };
@@ -43,6 +47,8 @@ pub const ROW: f32 = 24.0;
 const DASH: f32 = PROVISIONAL_DASH[0];
 const GAP: f32 = PROVISIONAL_DASH[1];
 const PAD: f32 = 3.0;
+/// The radius of a box's corners.
+const CORNER: f32 = 2.0;
 /// The foot of an item's box that an error happened to; and an error's mark on a row that counts its
 /// items: how wide it is at least, and how tall.
 const FOOT: f32 = 3.0;
@@ -380,12 +386,13 @@ impl<'a> Track<'a> {
 }
 
 /// Of the items a track drew: the one under a click this frame; the one under the pointer, and the
-/// store its label reads linked fields from; and the topmost one under the x the host asked about.
+/// store its label reads linked fields from; and the topmost one under the x the host asked about, with
+/// its lane.
 #[derive(Default)]
 struct Hit<'s> {
     clicked: Option<Id>,
     pointed: Option<(&'s Item, &'s std::collections::BTreeMap<Id, Item>)>,
-    under: Option<Id>,
+    under: Option<(usize, Id)>,
 }
 
 /// The window's axis ticks across the plot's x range.
@@ -565,7 +572,7 @@ impl Track<'_> {
             self.items(ui, s, (lanes, parts), click, of, kept, shapes)
         });
         answer.clicked = hit.clicked;
-        answer.under = hit.under.map(Under::Item);
+        answer.under = hit.under.map(|(_, id)| Under::Item(id));
         let mut on_column = false;
         if crowded {
             // Off its items, the column it counts under the pointer is washed, and a click there
@@ -1023,8 +1030,6 @@ impl Track<'_> {
         shapes: &mut Vec<Shape>,
     ) -> Hit<'s> {
         let mut hit = Hit::default();
-        // The lane of `hit.under`.
-        let mut above = usize::MAX;
         let p = self.palette;
         let pointer = ui.input(|i| i.pointer.hover_pos());
         // On what shows of the track, and not on a menu over it.
@@ -1033,8 +1038,11 @@ impl Track<'_> {
         // The last box of each lane, where it's too narrow for its words: the next on the lane, as
         // items come in time order, says how far they can run beside it.
         let mut bare: Vec<Option<(Rect, &Item)>> = vec![None; lanes.len()];
+        // What each lane of a row that says its text has, drawn once all of it is known.
+        let mut texts: std::collections::BTreeMap<usize, Vec<Placed<'_>>> = Default::default();
         let mut laid = present::Lanes::new(lanes.len(), &self.rows);
         let (meeting, mut over) = self.laid_by(meeting);
+        let text_rows = self.text_rows(ui, s, &meeting);
         let under = self.lead_foot(lanes).filter(|_| !over.is_empty());
         let at = self.kept_lanes(&meeting, &mut laid, kept);
         for (n, &(by, item)) in meeting.iter().enumerate() {
@@ -1065,23 +1073,24 @@ impl Track<'_> {
                 self.beside(ui, &least, store, before, x.min, shapes);
             }
             let r = Rect::from_x_y_ranges(x, row.top() + PAD..=row.bottom() - PAD);
-            if pointer.is_some_and(|q| r.contains(q)) {
-                shapes.push(Shape::rect_filled(r, 2.0, p.wash));
-                hit.pointed = Some((item, store));
-            }
-            if click.is_some_and(|q| r.contains(q)) {
-                hit.clicked = Some(item.id);
-            }
-            if self.under.is_some_and(|at| x.contains(at)) && lane < above {
-                (above, hit.under) = (lane, Some(item.id));
-            }
-            let ends = s.x(end) <= s.right;
+            self.hits((r, lane), (item, store), (pointer, click), &mut hit, shapes);
             let meets = |e: &&Item| self.ticks(e).0 < end && start < self.ticks(e).1;
-            let footed = under == Some(row) && over.iter().any(meets);
-            if !self.boxed(ui, &least, r, (item, store, ends, footed), shapes) {
+            let at = Placed {
+                r,
+                item,
+                ends: s.x(end) <= s.right,
+                footed: under == Some(row) && over.iter().any(meets),
+            };
+            let of = self.schema.kind(by.kind).map(|k| k.row);
+            if of.is_some_and(|row| text_rows.contains(&row)) {
+                // Its text begins with the first of them in sight: not one that ends as the window starts.
+                if end > s.from {
+                    texts.entry(lane).or_default().push(at);
+                }
+            } else if !self.boxed(ui, &least, &at, store, shapes) {
                 bare[lane] = Some((r, item));
             }
-            let bits = (self.schema.kind(by.kind)).and_then(|k| self.schema.bits_row(k.row));
+            let bits = of.and_then(|row| self.schema.bits_row(row));
             if let Some(&prow) = (bits.and_then(|b| parts.get(b))).filter(|r| is_shown(Some(r))) {
                 self.parts_of(ui, s, item, prow, &least, shapes);
             }
@@ -1089,34 +1098,47 @@ impl Track<'_> {
         for last in bare.into_iter().flatten() {
             self.beside(ui, &least, store, last, s.right, shapes);
         }
+        for placed in texts.values() {
+            self.text_row(ui, s, &least, (placed, store), shapes);
+        }
         self.laid_over(s, lanes, (over, store), (pointer, click), &mut hit, shapes);
         hit
     }
 
-    /// The box `r` of an item whose end isn't known, open at its right with `mark` there where it
-    /// fits: how much of the box's room the mark takes.
-    fn open_box(
+    /// What the pointer, `click` and `self.under` hit of `item`, whose box is `r` on `lane`.
+    fn hits<'s>(
         &self,
-        ui: &Ui,
-        r: Rect,
-        stroke: Stroke,
-        mark: &str,
+        (r, lane): (Rect, usize),
+        (item, store): (&'s Item, &'s std::collections::BTreeMap<Id, Item>),
+        (pointer, click): (Option<egui::Pos2>, Option<egui::Pos2>),
+        hit: &mut Hit<'s>,
         shapes: &mut Vec<Shape>,
-    ) -> f32 {
+    ) {
+        if pointer.is_some_and(|q| r.contains(q)) {
+            shapes.push(Shape::rect_filled(r, 2.0, self.palette.wash));
+            hit.pointed = Some((item, store));
+        }
+        if click.is_some_and(|q| r.contains(q)) {
+            hit.clicked = Some(item.id);
+        }
+        let above = hit.under.is_none_or(|(above, _)| lane < above);
+        if above && self.under.is_some_and(|at| r.x_range().contains(at)) {
+            hit.under = Some((lane, item.id));
+        }
+    }
+
+    /// What the box of `at` has at its end where that is open: the item was cut short there, or its end
+    /// isn't known.
+    fn end_mark(&self, at: &Placed<'_>) -> Option<&'static str> {
+        if at.item.cut.is_some() && at.ends {
+            return Some("/");
+        }
+        present::unknown_end(at.item, self.provisional).then_some("?")
+    }
+
+    /// `mark` at the open end of the box `r`, where it fits: how much of the box's room it takes.
+    fn marked(&self, ui: &Ui, r: Rect, mark: &str, shapes: &mut Vec<Shape>) -> f32 {
         let p = self.palette;
-        let edge = r.shrink((stroke.width / 2.0).min(r.width() / 2.0));
-        let mid = edge.right_center();
-        shapes.push(Shape::line(
-            vec![
-                mid - vec2(0., PAD),
-                edge.right_top(),
-                edge.left_top(),
-                edge.left_bottom(),
-                edge.right_bottom(),
-                mid + vec2(0., PAD),
-            ],
-            stroke,
-        ));
         let mark = (ui.painter()).layout_no_wrap(mark.into(), p.labels.clone(), p.ink);
         if mark.size().x > r.width() - 2.0 * PAD {
             return 0.0;
@@ -1154,40 +1176,44 @@ impl Track<'_> {
         Some(kept.lay(laid, &ticked, self.provisional))
     }
 
-    /// `item`'s box at `r`, open at its end where it was cut short there, which `ends` says the window
-    /// shows, and its words in it, read from `store`: whether it has room for any. `footed` where an
-    /// error by itself has its foot over the box (`laid_over`).
+    /// What outlines `item`'s box.
+    fn stroke(&self, item: &Item) -> Stroke {
+        let p = self.palette;
+        match (self.selected == Some(item.id), condition(item)) {
+            (true, _) => Stroke::new(2.0, p.ink),
+            (false, true) => Stroke::new(1.0, p.attention_ink),
+            (false, false) => Stroke::new(1.0, p.ink_2),
+        }
+    }
+
+    /// The foot of the box `r`, outlined with `stroke`, of an item that is wrong.
+    fn foot(&self, r: Rect, stroke: Stroke) -> Shape {
+        let foot = r.shrink(stroke.width.min(r.width() / 4.0));
+        let foot = foot.with_min_y(foot.bottom() - FOOT);
+        Shape::rect_filled(foot, 0.0, self.palette.fault_fill)
+    }
+
+    /// The item `at` in its box, with its words in it, read from `store`: whether it has room for any.
     fn boxed(
         &self,
         ui: &Ui,
         least: &Least<'_>,
-        r: Rect,
-        (item, store, ends, footed): (&Item, &std::collections::BTreeMap<Id, Item>, bool, bool),
+        at: &Placed<'_>,
+        store: &std::collections::BTreeMap<Id, Item>,
         shapes: &mut Vec<Shape>,
     ) -> bool {
-        let p = self.palette;
-        let stroke = match (self.selected == Some(item.id), condition(item)) {
-            (true, _) => Stroke::new(2.0, p.ink),
-            (false, true) => Stroke::new(1.0, p.attention_ink),
-            (false, false) => Stroke::new(1.0, p.ink_2),
-        };
-        let mut room = r.width() - 2.0 * PAD;
-        let cut = item.cut.is_some() && ends;
-        if cut || present::unknown_end(item, self.provisional) {
-            let mark = if cut { "/" } else { "?" };
-            room -= self.open_box(ui, r, stroke, mark, shapes);
-        } else {
-            shapes.push(Shape::rect_stroke(r, 2.0, stroke, egui::StrokeKind::Inside));
-        }
+        let (p, r, item) = (self.palette, at.r, at.item);
+        let (stroke, mark) = (self.stroke(item), self.end_mark(at));
+        shapes.push(outline(r, stroke, mark.is_some()));
+        let taken = mark.map_or(0.0, |mark| self.marked(ui, r, mark, shapes));
+        let room = r.width() - 2.0 * PAD - taken;
         let (wrong, mut middle) = (self.is_wrong(item), r.center().y);
         let ink = if wrong { p.fault_ink } else { p.ink };
-        if wrong || footed {
+        if wrong || at.footed {
             middle -= FOOT / 2.0;
         }
         if wrong {
-            let foot = r.shrink(stroke.width.min(r.width() / 4.0));
-            let foot = foot.with_min_y(foot.bottom() - FOOT);
-            shapes.push(Shape::rect_filled(foot, 0.0, p.fault_fill));
+            shapes.push(self.foot(r, stroke));
         }
         // Its lane lies closer to the next than words are tall.
         if r.height() < p.labels.size {
@@ -1406,6 +1432,26 @@ impl<'u> Least<'u> {
         };
         room >= least
     }
+}
+
+/// The box `r`, `open` at its right where its end isn't known.
+fn outline(r: Rect, stroke: Stroke, open: bool) -> Shape {
+    if !open {
+        return Shape::rect_stroke(r, CORNER, stroke, egui::StrokeKind::Inside);
+    }
+    let edge = r.shrink((stroke.width / 2.0).min(r.width() / 2.0));
+    let mid = edge.right_center();
+    Shape::line(
+        vec![
+            mid - vec2(0., PAD),
+            edge.right_top(),
+            edge.left_top(),
+            edge.left_bottom(),
+            edge.right_bottom(),
+            mid + vec2(0., PAD),
+        ],
+        stroke,
+    )
 }
 
 /// `decoded`, a track's items or density, into `out` as a provisional window's: each outline
