@@ -1021,11 +1021,7 @@ impl Shaping {
     /// The row of the capture's own channel that `row` is worked out from first; `row`, where it's one.
     fn first_from<'a>(&'a self, row: &'a Row) -> &'a Row {
         let mut on = row;
-        while let Some(d) = &on.derived {
-            let from = d.operands().first();
-            let Some(next) = self.rows.iter().find(|r| Some(&r.source) == from) else {
-                break;
-            };
+        while let Some(next) = self.from(on).next() {
             on = next;
         }
         on

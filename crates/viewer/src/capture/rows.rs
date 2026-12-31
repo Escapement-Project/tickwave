@@ -81,7 +81,7 @@ impl Rows {
         self.traces.is_empty() && self.lanes.is_empty()
     }
 
-    /// Shows or hides `channel`'s row, the rest as they are.
+    /// Shows or hides `channel`'s row, the rest as they are, in their places in `order`.
     pub fn set(&mut self, channel: usize, shown: bool) {
         let new = shown && !self.shows(channel);
         let place = |c: usize| self.order.iter().position(|&o| o == c);
@@ -128,9 +128,6 @@ impl Rows {
         for &channel in &stand.order {
             self.set(channel, !stand.hidden.contains(&channel));
         }
-        let place = |c: usize| self.order.iter().position(|&o| o == c);
-        self.traces.sort_by_key(|t| place(t.channel));
-        self.lanes.sort_by_key(|&c| place(c));
     }
 
     /// Puts the rows of `first` first, in that order, the rest after them as they were.
