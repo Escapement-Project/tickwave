@@ -102,11 +102,6 @@ impl View {
         !has
     }
 
-    /// The reader has asked for all its rows.
-    pub fn whole(&self) -> bool {
-        self.whole
-    }
-
     /// Lets go of what was read, and of what is asked for.
     pub fn let_go(&mut self) {
         *self = Self {

@@ -17,12 +17,14 @@ contract alone, as a decoder loaded at run time would be.
 | `smbus` | I2C's transfers | SMBus messages by protocol, with each one's command, data and packet error code; whether the code is right; what refuses a message; alerts and host notifications; clock lows past the time-out and clocks stretched for too long |
 | `can` | a CAN bus on one line, as a transceiver gives it | classic CAN and CAN FD frames: identifier, format, length, data, CRC and acknowledge, their bits with the stuffed ones marked, and each data byte; stuff and form errors, a wrong CRC and a missing acknowledge; error and overload flags |
 | `spi` | SCK, a select or none, and 1 to 8 data lines | SPI transactions with the words on MOSI and on MISO, or on several lines together, and their bits; bits left over, short clocks and pauses inside a word; the clock mode, as given or measured from the data |
+| `flash` | SPI's transactions | a serial NOR flash's commands, each with its address, its data and what a status it reads says; how long the flash is busy; commands it ignores, and programs past a page's end |
 | `clock` | any clock line | a clock's sessions, its bursts grouped by median period with each group's share, and an example run of each group |
 
 So the stacks are SWD, ADIv5 and MEM-AP; JTAG, JTAG-DP, ADIv5 and MEM-AP; and cJTAG with the same
-stack on its JTAG. SWD's sessions stack on SWD beside ADIv5, and SMBus stacks on I2C. The clock
-reads any channel, I2C and SPI a whole bus, CAN one line, and a UART one line, so a port's two
-directions are two analyses side by side. Nothing here stacks on the clock, the UART, CAN or SPI.
+stack on its JTAG. SWD's sessions stack on SWD beside ADIv5, SMBus stacks on I2C, and a serial
+flash on SPI. The clock reads any channel, I2C and SPI a whole bus, CAN one line, and a UART one line,
+so a port's two directions are two analyses side by side. Nothing here stacks on the clock, the UART
+or CAN.
 Each module's doc says what its decoder follows and what it leaves unknown, with the reason.
 
 ## SWD's parts, paint, errors and runs of WAITs
@@ -457,6 +459,42 @@ A word's bits have to come out even on the lines, so with several of them 9 bits
   addresses of 4 bytes are read as if of 3, but for those with a number of their own.
 - Several selects at once: each device's select is an analysis of its own.
 
+## A serial flash's commands, busy times and notes
+
+`flash` reads SPI's transactions as the commands of a serial NOR flash. The commands are from two parts'
+documents, the W25Q128JV's, revision F, and the MX25U51245G's, revision 1.1. We have no capture of a real
+flash, so nothing here has been tried on one. SPI has to read the lines as the flash does: give it
+`together = "flash commands"` where reads come on several lines, as the preset does.
+
+| Kind | Row | Span | Anchor | Parent |
+| --- | --- | --- | --- | --- |
+| `command` | commands | its transaction's | where that starts | none |
+| `address`, `mode`, `dummy`, `data`, `status` | parts | the bytes it is | the edge that samples its first bit | its command |
+| `busy` | busy | from the end of a program, an erase or a write of a status to the first status that says it's done | where it starts | none |
+| `not-enabled`, `wrong-end`, `while-busy`, `wrapped` | notes | its command's | its command's | its command |
+
+- **Which command.** The first byte says, and three of them stand for two commands: 0xAB, 0x35 and 0x38.
+  Whether anything follows tells which. A byte that's no command here has its code and how many bytes
+  follow.
+- **Addresses** have 3 bytes until 0xB7 sets the flash to 4, or 4 by the command itself. A flash set to 4
+  before the recording began reads wrong until its first erase, whose length shows it, unless the setting
+  says so.
+- **Dummy clocks** are counted by the command, as both parts have them at power-up. A flash set to others
+  has its data begin too early or too late.
+- **Busy** is what the reads of the status bound: `127 µs to 158.75 µs` is from the last that said busy
+  to the first that didn't. Where nobody asks again before the next command, it ends there, incomplete,
+  with how long it was busy at least.
+- **The notes that are errors** are a write with no Write Enable before it, one whose select doesn't end
+  with its last byte, and a command sent though the last status said busy. The flash ignores the first two.
+  The third it may have taken, if it was done by then: a driver that asks once and then waits a fixed time
+  has this note after each write. One that never asks has none. `wrapped` is no error, since some drivers mean it.
+- **What makers disagree on** goes by what follows, where that tells. 0x15 is named `Read Status 3`, as
+  Winbond has it. It reads Macronix's configuration register, and nothing on the wire says which.
+
+Not read: commands on four lines at once, after 0x35 or 0x38 alone; continuous read, which has no command;
+data on both edges of the clock, which `spi` doesn't read either; and NAND flash, whose commands have
+other meanings.
+
 ## Summaries
 
 `swd-sessions` and `clock` summarise many transfers or periods in a few items, whose fields are the
@@ -546,6 +584,8 @@ its label, "Turnaround cycles" for `turnaround`:
   `"flash commands"` or `"always"`; `bits`, a word's, from 4 to 32 and 8 by default; `lsb_first`,
   whether a word's lowest bit comes first; and `active_high`, whether the select is high while it's
   on.
+- `flash`: `address`, how long an address is: `"by the commands"`, the default, `"3 bytes"` or
+  `"4 bytes"`; and `page`, how many bytes a page has, 256 by default.
 - `swd-sessions` and `clock`: their times and `share`, as Summaries says.
 
 A time is given with its unit, as `"50 ns"` or `"5 us"`, and binds to the nearest whole number of
@@ -555,8 +595,8 @@ the UART's `baud` are each a whole number or a number with up to 2 decimal place
 
 ## State as data
 
-SWD has output version 6 and state version 6, the clock 3 and 3, JTAG-DP and MEM-AP 2 and 2, the UART,
-I2C, SMBus, CAN and SPI 1 and 1, and every other decoder here 3 and 2.
+SWD has output version 6 and state version 6, the clock 3 and 3, MEM-AP 2 and 2, SMBus and SPI 2 and 1, the
+UART, CAN and the flash 1 and 1, and every other decoder here 3 and 2.
 
 The host writes the type each decoder names as its `State`, in postcard's encoding, with maps in key
 order. It holds each tick to 2^60 from 0 and each count to 2^62. A decoder's `restore` refuses only
@@ -585,15 +625,16 @@ holds and how to write it again). The fixtures and what they exercise:
 | `testdata/decoders/smbus.tickwave` | `smbus`, as it comes and told which device sends codes and which command moves a block, and `i2c` under it |
 | `testdata/decoders/can.tickwave` | `can` |
 | `testdata/decoders/spi.tickwave` | `spi` on four lines, measured and by the flash's commands, and MOSI with no select |
+| `testdata/decoders/flash.tickwave` | `flash`, and `spi` under it by the flash's commands |
 
 The clock's state isn't held, since the decode record takes no checkpoints of its chain.
 
 ## Recipes
 
 With the `recipe` feature, `recipe::registry()` holds these decoders for a host binding a recipe
-(`escapement-tickwave-decode`'s README describes recipes), and offers five of the recipes in
-`recipes/` as presets. `swd.toml`, `jtag-adi.toml`, `cjtag-adi.toml` and `smbus.toml` are each a
-whole stack.
+(`escapement-tickwave-decode`'s README describes recipes), and offers six of the recipes in
+`recipes/` as presets. `swd.toml`, `jtag-adi.toml`, `cjtag-adi.toml`, `smbus.toml` and `flash.toml` are
+each a whole stack.
 `uart.toml` is two UARTs side by side, `uart-tx` on the channel TX and `uart-rx` on RX, both at the
 settings' defaults. `jtag.toml` and `cjtag.toml` there are JTAG alone and cJTAG with JTAG, for a
 chain the presets don't fit.
@@ -624,5 +665,5 @@ cargo run --release -p escapement-tickwave-decoders --example cjtag_check -- cap
 
 The tests run every stack, the UART, I2C, CAN and SPI on seeded random wires and through the host,
 and `fuzz/` has a target for each stack and one each for the UART, I2C with SMBus on it, CAN and SPI.
-I2C's, SMBus's, CAN's and SPI's wires are all synthetic: their tests hold them to what the nodes, or a
+SPI's has a serial flash on it. I2C's, SMBus's, CAN's, SPI's and the flash's wires are all synthetic: their tests hold them to what the nodes, or a
 controller and devices, were told to send. CAN rests on ISO 11898-1 alone, and has read no real bus.

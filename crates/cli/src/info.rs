@@ -7,12 +7,13 @@ use std::path::Path;
 use anyhow::Result;
 use escapement_tickwave_format::decode::{DecodeError, Footer, Index};
 use escapement_tickwave_format::header::{
-    AnalogCoding, ChannelKind, Derived, Exact, Header, Kept, Op,
+    AnalogCoding, ChannelHeader, ChannelKind, Derived, Exact, Header, Kept, Levels, Op,
 };
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::samples::coding_name;
 use escapement_tickwave_import::convert::Settings;
+use escapement_tickwave_import::derive::{Derive, Rule};
 use escapement_tickwave_import::drift;
 
 use crate::words::{describe_drift, number_of, origins, seconds, source_seconds};
@@ -338,7 +339,7 @@ fn write_info(
                     out,
                     "  {:<12} digital, {}, starts {starts}, known to {known}{} ({}{from}){}",
                     c.name,
-                    number_of(*edges, "edge", "edges"),
+                    edges_of(h, c, *edges),
                     unknown_for(h, i, gaps),
                     c.source_name,
                     unavailable(i)
@@ -470,6 +471,28 @@ fn write_info(
         (None, None) => {}
     }
     Ok(())
+}
+
+/// The `edges` of digital channel `c`, and what it was worked out from where it says so.
+fn edges_of(h: &Header, c: &ChannelHeader, edges: u64) -> String {
+    let edges = number_of(edges, "edge", "edges");
+    let Some(Levels { of, low, high }) = &c.shaping.levels else {
+        return edges;
+    };
+    let analog = h.channels.iter().filter_map(|c| match &c.data {
+        ChannelKind::Analog { unit, .. } => Some((&c.name, unit)),
+        _ => None,
+    });
+    let unit = (analog.chain(h.derived.iter().map(|d| (&d.name, &d.unit))))
+        .find(|(name, _)| *name == of)
+        .map_or("", |(_, unit)| unit);
+    let rule = Rule::Levels {
+        from: of.clone(),
+        low: format!("{low}{unit}"),
+        high: format!("{high}{unit}"),
+    };
+    let name = c.name.clone();
+    format!("{edges}, {}", Derive { name, rule }.about())
 }
 
 /// How long the gaps `gaps` of channel `i` last together, in the recording's ticks: their lengths in
@@ -757,7 +780,7 @@ mod tests {
             &mut edited,
             0,
             &new,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
         let input = Counted {
             bytes: edited,
@@ -1108,7 +1131,7 @@ mod tests {
             &mut edited,
             0,
             &new,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
 
         let input = Counted {
@@ -1239,7 +1262,7 @@ mod tests {
             &mut edited,
             0,
             &new,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
         let input = Counted {
             bytes: edited,

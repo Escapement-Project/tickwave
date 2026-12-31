@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use escapement_tickwave_format::decode::{DecodeError, Footer, Index, from_memory};
 use escapement_tickwave_format::encode::{Options, encode};
 use escapement_tickwave_format::header::{
-    AnalogCoding, Exact, IntCoding, PREAMBLE_LEN, TRAILER_LEN,
+    AnalogCoding, Exact, IntCoding, MINOR, PREAMBLE_LEN, TRAILER_LEN,
 };
 use escapement_tickwave_format::model::{
     Analog, Break, Channel, ChannelData, Digital, Gap, Ratio, Recording, Samples, Source,
@@ -1152,6 +1152,26 @@ fn cases(b: &[u8]) -> Vec<Case> {
         "Moved and trimmed channels: a reader refuses a recording where only some channels state `kept`",
         reheadered(b, |h| channel(h, "A")["kept"] = json!([0, LENGTH])),
     ));
+    for (id, levels, rule) in [
+        (
+            "HD34-levels-of-digital",
+            json!({"of": "G", "low": "1", "high": "2"}),
+            "Header: the `of` of a digital channel's `levels` names a channel that is analog or derived",
+        ),
+        (
+            "HD35-level-not-decimal",
+            json!({"of": "V", "low": "1e0", "high": "2"}),
+            "Header: each of a digital channel's `levels` is a decimal",
+        ),
+        (
+            "HD36-low-over-high",
+            json!({"of": "V", "low": "2.1", "high": "2"}),
+            "Header: the `low` of a digital channel's `levels` is at most its `high`",
+        ),
+    ] {
+        let file = reheadered(b, |h| channel(h, "A")["levels"] = levels);
+        out.push(case(id, Footer, "channel A's levels", rule, file));
+    }
     out.push(case(
         "HD24-lost-before-below-0",
         Footer,
@@ -2018,8 +2038,9 @@ fn later_files(p: &[u8]) -> Vec<Later> {
             rule: "Preamble: a reader takes a later minor version of its major version, reading what its own version defines",
             file: {
                 let mut f = p.to_vec();
-                f[10..12].copy_from_slice(&1u16.to_le_bytes());
-                trailer_edited(&f, |t| t[14..16].copy_from_slice(&1u16.to_le_bytes()))
+                let later = (MINOR + 1).to_le_bytes();
+                f[10..12].copy_from_slice(&later);
+                trailer_edited(&f, |t| t[14..16].copy_from_slice(&later))
             },
             unavailable: vec![],
         },
@@ -2219,7 +2240,7 @@ fn verify_names_each_way_a_file_and_its_recording_differ() {
             recording_with(|r| r.channels[0].source = 1),
         ),
         (
-            "channel A: the offset or the kept span differs".into(),
+            "channel A: the offset, the kept span or the levels differ".into(),
             base_file(),
             recording_with(|r| {
                 r.channels[0].shaping.offset = Some(Offset::new(5, "delay".into()));

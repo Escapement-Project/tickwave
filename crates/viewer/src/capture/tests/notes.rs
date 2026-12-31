@@ -93,6 +93,8 @@ fn the_list_keeps_its_scroll_through_a_reload() {
     let ctx = scene.ctx.clone();
     let document = scene.annotating.editing.document_mut().unwrap();
     document.reorder(&ctx, "attach", false);
+    // Closing the window asks about it before it has landed.
+    assert!(scene.unsaved() && scene.editing_lost(true));
     scene.landed();
     scene.until("the catalog read again", |s| {
         let navigation = &s.navigating.navigation;

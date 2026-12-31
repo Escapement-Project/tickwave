@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use escapement_tickwave_import::thresholds::Thresholds;
 use escapement_tickwave_look::{Lengths, pieces};
 use escapement_tickwave_view::cursor::{AnalogCursor, DigitalCursor};
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Error, Recording as View, time};
@@ -359,9 +360,9 @@ impl Recording {
         let span = self.span(start, stop)?;
         let refused = |why: String| Err(PyValueError::new_err(format!("{channel} {why}")));
         let levels = match (kind(info), low, high) {
-            ("analog", Some(low), Some(high)) if low <= high => self
-                .held
-                .read(py, |view| Ok(thresholds::read(view, c, span, low, high)?)),
+            ("analog", Some(low), Some(high)) if low <= high => self.held.read(py, |view| {
+                Ok(thresholds::read(view, c, span, Thresholds { low, high })?)
+            }),
             ("analog", Some(low), Some(high)) => refused(format!(
                 "can't rise at {high} and fall at {low}: low is above high"
             )),

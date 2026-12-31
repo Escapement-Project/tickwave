@@ -278,6 +278,9 @@ pub(crate) struct Facts {
     /// The recording's length: a measured pulse that runs to the end of what is known is
     /// measured again once it grows.
     pub length: i64,
+    /// What the recording covers by its footer, the annotations aside, which costs no read
+    /// (`covers`). None while it has nothing in it.
+    pub extent: Option<Range<i64>>,
     /// The paint roles the sidecar declares, in order: the graph keeps room for their key
     /// whenever there are any.
     pub roles: Arc<[Role]>,
@@ -296,6 +299,11 @@ impl Facts {
     /// Channel `c`'s unit, empty where it has none or there is no such channel.
     pub(crate) fn unit(&self, c: usize) -> &str {
         self.channels.get(c).map_or("", |c| c.unit.as_str())
+    }
+
+    /// What the recording covers: as `held` has it, or before the first answer by the footer.
+    pub(crate) fn covers(&self, held: Option<&Held>) -> Option<Range<i64>> {
+        (held.and_then(|h| h.answer.extent.clone())).or_else(|| self.extent.clone())
     }
 
     /// What a frame reads of `r`, and of `notes` whose annotations show beside those of a live one
@@ -330,6 +338,8 @@ impl Facts {
             markers: annotated,
             live,
             length: r.length(),
+            extent: (r.sketch(&Query::default(), &AtomicBool::new(false)).ok())
+                .and_then(|a| a.extent),
             roles: notes.roles().unwrap_or_default().into(),
             stored: notes.stored_view().ok().flatten().and_then(|v| v.colour),
             overlays: notes.overlays().unwrap_or_default().into(),
@@ -1815,6 +1825,7 @@ mod tests {
                 markers: false,
                 live: true,
                 length: 0,
+                extent: None,
                 roles: Arc::new([]),
                 stored: None,
                 overlays: Arc::new([]),

@@ -7,6 +7,7 @@ use std::fmt;
 
 use escapement_tickwave_format::annotations::{self, ExactTicks};
 use escapement_tickwave_format::header::{Header, JSON_SAFE};
+use escapement_tickwave_format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_format::model::{
     Analog, Break, Channel, ChannelData, Digital, Gap, Grid, Kept, Offset, Ratio, Recording,
     Shaping, Wrap,
@@ -440,6 +441,30 @@ impl Plan {
     }
 }
 
+/// A channel's mapping on its recording's axis.
+pub(crate) fn input_mapping(r: &Recording, c: &Channel) -> Option<Mapping> {
+    let source = r.sources.get(c.source as usize)?;
+    let m = axis_ratio(
+        source.stretch.unwrap_or(Ratio::ONE),
+        r.timebase,
+        source.timebase,
+    )?;
+    Some(Mapping::new(
+        source.origin,
+        c.shaping.offset.as_ref().map_or(0, |o| o.ticks),
+        m,
+    ))
+}
+
+/// A channel's own span, in its source's ticks: its `kept`, or, where it states none, from the source
+/// tick at its recording's start to the one at its end.
+pub(crate) fn own_span(r: &Recording, c: &Channel, map: &Mapping) -> (i64, i64) {
+    c.shaping.kept.map_or_else(
+        || (map.first_at(0), map.first_at(r.length)),
+        |k| (k.from, k.to),
+    )
+}
+
 impl ChannelPlan {
     /// The channel moved and cut. Once anything in the recording is, every channel states its
     /// kept span, so a reader can tell the ticks outside a channel's source data from ticks the
@@ -449,7 +474,8 @@ impl ChannelPlan {
         let (from, to) = (self.from.unwrap_or(0), self.to.unwrap_or(length));
         let shaping = Shaping::default()
             .with_offset((self.offset != 0).then(|| Offset::new(self.offset, Offset::DELAY.into())))
-            .with_kept(Some(Kept { from, to }));
+            .with_kept(Some(Kept { from, to }))
+            .with_levels(channel.shaping.levels);
         let data = if !cut {
             channel.data
         } else {

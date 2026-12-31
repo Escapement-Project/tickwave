@@ -30,7 +30,7 @@ use escapement_tickwave_format::header::{
 };
 use escapement_tickwave_format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_format::model::{
-    Channel, ChannelData, Grid, Kept, Offset, Ratio, Recording, Shaping, Source,
+    Channel, ChannelData, Grid, Kept, Levels, Offset, Ratio, Recording, Shaping, Source,
 };
 use escapement_tickwave_format::parts::line_span;
 use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
@@ -40,7 +40,8 @@ use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::derive;
 use crate::recording::{Check, Opened};
 use crate::shape::{
-    self, AnalogCut, Keep, KeepAll, Span, bare_ticks, check_time, exact, off_grid, rounded,
+    self, AnalogCut, Keep, KeepAll, Span, bare_ticks, check_time, exact, input_mapping, off_grid,
+    own_span, rounded,
 };
 
 pub mod trim;
@@ -1098,30 +1099,6 @@ fn within(name: impl FnOnce() -> String, ticks: i128) -> Result<i64, Error> {
     }
 }
 
-/// An input channel's mapping on its input's axis, from its input's model.
-fn input_mapping(r: &Recording, c: &Channel) -> Option<Mapping> {
-    let source = r.sources.get(c.source as usize)?;
-    let m = axis_ratio(
-        source.stretch.unwrap_or(Ratio::ONE),
-        r.timebase,
-        source.timebase,
-    )?;
-    Some(Mapping::new(
-        source.origin,
-        c.shaping.offset.as_ref().map_or(0, |o| o.ticks),
-        m,
-    ))
-}
-
-/// An input channel's own span, in its source's ticks: its `kept`, or, where it states none, from
-/// the source tick at its input's start to the one at its input's end.
-fn own_span(r: &Recording, c: &Channel, map: &Mapping) -> (i64, i64) {
-    c.shaping.kept.map_or_else(
-        || (map.first_at(0), map.first_at(r.length)),
-        |k| (k.from, k.to),
-    )
-}
-
 /// `stretch × more`, in lowest terms, where both terms stay below 2^53.
 fn compose(stretch: Option<Ratio>, more: Ratio) -> Option<Ratio> {
     let s = stretch.unwrap_or(Ratio::ONE);
@@ -1345,7 +1322,7 @@ fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
             Error::Stretch { .. } | Error::Length(_) | Error::Range { .. }
         )
     };
-    let layout = match merged_timebase(&rates) {
+    let mut layout = match merged_timebase(&rates) {
         Ok(lcm) => match place(inputs, &chosen, lcm) {
             Err(e) if past_2_53(&e) && reduced(lcm) != reduced(fastest) => {
                 place(inputs, &chosen, fastest)
@@ -1360,16 +1337,35 @@ fn plan(inputs: &[Input], settings: &Settings) -> Result<Plan, Error> {
     } else {
         Vec::new()
     };
-    let derived = (chosen.derived.iter())
+    let derived: Vec<_> = (chosen.derived.iter())
         .filter(|(_, d, _)| layout.derived.iter().any(|e| e.name == d.name))
         .map(|(j, d, own)| (*j, own.name.clone(), d.name.clone()))
         .collect();
+    name_levels(inputs, &mut layout, &derived);
     Ok(Plan {
         layout,
         derived,
         notes,
         overlays,
     })
+}
+
+/// Gives each digital channel worked out from another its input's levels of that channel, by its name
+/// in the merge: none where the merge leaves it out. `derived` is as `Plan` has it.
+fn name_levels(inputs: &[Input], layout: &mut Layout, derived: &[(usize, String, String)]) {
+    let own = |c: &ChannelMap| &inputs[c.input].recording.channels[c.channel];
+    let stored = |c: &ChannelMap| (c.input, own(c).name.clone(), c.name.clone());
+    let mut named: Vec<_> = layout.channels.iter().map(stored).collect();
+    named.extend_from_slice(derived);
+    for c in &mut layout.channels {
+        c.shaping.levels = own(c).shaping.levels.as_ref().and_then(|levels| {
+            let (.., of) = (named.iter()).find(|(j, of, _)| (*j, of) == (c.input, &levels.of))?;
+            Some(Levels {
+                of: of.clone(),
+                ..levels.clone()
+            })
+        });
+    }
 }
 
 /// The channels a merge takes and the settings resolved to them.
@@ -3271,11 +3267,22 @@ pub fn expected(header: &Header, against: Vec<Recording>) -> Result<Recording, E
             .expect("the first input's sources start at 0");
         let s = (c.source - offsets[j]) as usize;
         let r = &against[j];
-        let mut found = r
-            .channels
-            .iter()
-            .enumerate()
-            .filter(|(_, ic)| ic.source as usize == s && ic.source_name == c.source_name);
+        let (unit, edges) = match &c.data {
+            ChannelKind::Analog { unit, .. } => (Some(unit.clone()), None),
+            ChannelKind::Digital { edges, .. } => (None, Some(*edges)),
+            ChannelKind::Other { kind } => {
+                return Err(Error::UnknownKind {
+                    name: c.name.clone(),
+                    kind: kind.clone(),
+                });
+            }
+        };
+        // A digital channel worked out can have the source name of an analog one.
+        let mut found = r.channels.iter().enumerate().filter(|(_, ic)| {
+            ic.source as usize == s
+                && ic.source_name == c.source_name
+                && matches!(ic.data, ChannelData::Digital(_)) == edges.is_some()
+        });
         let (ic, input_channel) = found.next().ok_or_else(|| Error::NoInputChannel {
             name: c.name.clone(),
             input: j + 1,
@@ -3324,21 +3331,6 @@ pub fn expected(header: &Header, against: Vec<Recording>) -> Result<Recording, E
                 Some((cut.skip, cut.keep))
             }
         };
-        let (unit, edges) = match &c.data {
-            ChannelKind::Analog { unit, .. } => (Some(unit.clone()), None),
-            ChannelKind::Digital { edges, .. } => (None, Some(*edges)),
-            ChannelKind::Other { kind } => {
-                return Err(Error::UnknownKind {
-                    name: c.name.clone(),
-                    kind: kind.clone(),
-                });
-            }
-        };
-        // A digital input channel takes its count from the header, which states none for one it
-        // calls analog.
-        if unit.is_some() && matches!(input_channel.data, ChannelData::Digital(_)) {
-            return Err(Error::UnitOnDigital(c.name.clone()));
-        }
         let end_cut = to < own.1;
         // The channel's end on the merged axis, by the header's own mapping.
         let map = header.mapping(channels.len());
