@@ -10,7 +10,7 @@ import { chosen, dropped, inFolder } from "./chosen.ts";
 import { linesOf, splitMenu } from "./corner.ts";
 import { pickTitle } from "./files.ts";
 import { forget, recents } from "./recent.ts";
-import { brief, ink, sketch } from "./small.ts";
+import { brief, ink, saidOf, sketch } from "./small.ts";
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const root = document.documentElement;
@@ -165,9 +165,9 @@ export class Start {
   /** Lists the recordings opened by their addresses before, but not the one that is open. */
   #recents(): void {
     const open = this.#host.open() && new URLSearchParams(location.search).get("src");
-    const rows = recents(open).map(({ src, annotations, name, facts, picture }) => {
-      const { li, small, facts: said } = rowOf(name, () => this.#host.address(src, annotations));
-      said.textContent = facts;
+    const rows = recents(open).map(({ src, annotations, name, picture, ...is }) => {
+      const { li, small, facts } = rowOf(name, () => this.#host.address(src, annotations));
+      facts.textContent = saidOf(is);
       if (picture) ink(small, picture);
       return li;
     });
