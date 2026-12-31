@@ -383,7 +383,7 @@ impl Pairs {
         let (_, unit) = self.read()?;
         let limit = self.limit.as_ref()?;
         let ticks = self.side.ticks(unit.limit(&limit.time, timebase));
-        (ticks.contains(&pair.ticks)).then(|| format!("{} {}", self.side.word(), limit.says))
+        (ticks.contains(&pair.ticks)).then(|| self.side.of_limit(&limit.says))
     }
 
     /// Takes in what was read, and what the graph shows: before any of a frame is drawn. Whether

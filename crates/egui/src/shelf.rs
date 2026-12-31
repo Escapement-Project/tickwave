@@ -52,6 +52,7 @@ use escapement_tickwave_present::{self as present, Index, persistence};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::ChannelShape;
+use escapement_tickwave_words::{in_english, tr};
 
 use crate::decode::about::Of;
 use crate::decode::{
@@ -979,12 +980,12 @@ impl<'a> Shelf<'a> {
     fn lays_entry(&self) -> Option<foot::LaysEntry> {
         let lays = self.lays.as_ref().filter(|l| l.any(self.viewer))?;
         let does = match lays.views().latest() {
-            _ if self.state.aside => "Back to the timeline".to_owned(),
+            _ if self.state.aside => tr!("Back to the timeline").to_owned(),
             Some(view) => lays.every(&view.table.anchor, persistence::By::Whole),
             None => match lays.holds().first() {
-                Some(at) => format!(
-                    "Lay {} over the others",
-                    lays.every(&at, persistence::By::Whole)
+                Some(at) => tr!(
+                    "Lay {every} over the others",
+                    every = lays.every(&at, persistence::By::Whole)
                 ),
                 None => String::new(),
             },
@@ -1312,7 +1313,7 @@ impl<'a> Shelf<'a> {
         }
         grip::splitter(
             &response,
-            "Height of the shelf",
+            tr!("Height of the shelf"),
             shelf.height(),
             LEAST..=most,
         );
@@ -1638,7 +1639,7 @@ impl Standing<'_> {
         }
         let shape = self.shape.unwrap_or_default();
         state.figures.follow(viewer, shape, ui.input(|i| i.time));
-        if let Some(file) = state.figures.written(scene) {
+        if let Some(file) = in_english(|| state.figures.written(scene)) {
             state.puts(ui.ctx(), file);
         }
         match open {
@@ -1877,7 +1878,7 @@ fn shut(ui: &mut Ui, p: &Palette, at: Rect) -> bool {
     let side = button_height(ui).max(26.0);
     let corner = pos2(at.right() - SHUTS + 28.0 - side, at.top());
     let ui = &mut within(ui, Rect::from_min_size(corner, Vec2::splat(side)), "shut");
-    icons::button(ui, p, icons::Mark::Shut, "Shut what's selected").clicked()
+    icons::button(ui, p, icons::Mark::Shut, tr!("Shut what's selected")).clicked()
 }
 
 /// `ui`'s child at `at`, which it doesn't draw past, what it lays out touching.

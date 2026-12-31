@@ -10,6 +10,7 @@ use escapement_tickwave_view::format::annotations::roles::Colour;
 use escapement_tickwave_view::format::annotations::{OverlayScale, overlays};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_words::{tr, tr_n};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -262,16 +263,23 @@ impl Holds {
                 let decoder = self.decoders.iter().find(|d| d.id == *analysis);
                 format!("{} {kind}", decoder.map_or(analysis, |d| &d.shown))
             }
-            Anchor::Kind { kind } => format!("\u{201c}{kind}\u{201d} note"),
+            Anchor::Kind { kind } => tr!("\u{201c}{kind}\u{201d} note", kind),
             _ => at.to_string(),
         }
     }
 
     /// What a view taken at `at` is at: "every rise of SCL", "every console byte".
     pub fn every(&self, at: &Anchor, by: By) -> String {
+        let one = self.one(at, by);
         match at {
-            Anchor::Edge { edge, .. } => format!("{} of {}", every(*edge), self.one(at, by)),
-            _ => format!("every {}", self.one(at, by)),
+            Anchor::Edge {
+                edge: Edge::Rise, ..
+            } => tr!("every rise of {wire}", wire = one),
+            Anchor::Edge {
+                edge: Edge::Fall, ..
+            } => tr!("every fall of {wire}", wire = one),
+            Anchor::Edge { .. } => tr!("every change of {wire}", wire = one),
+            _ => tr!("every {one}", one),
         }
     }
 
@@ -279,7 +287,19 @@ impl Holds {
     pub fn many(&self, at: &Anchor, n: u64, by: By) -> String {
         let one = self.one(at, by);
         match at {
-            Anchor::Edge { edge, .. } => format!("{one} {}", edges(*edge, n)),
+            Anchor::Edge { edge, .. } => match edge {
+                Edge::Rise => tr_n!(n, "{wire} rise", "{wire} rises", wire = one),
+                Edge::Fall => tr_n!(n, "{wire} fall", "{wire} falls", wire = one),
+                _ => tr_n!(n, "{wire} change", "{wire} changes", wire = one),
+            },
+            Anchor::Kind { kind } if n != 1 => {
+                tr_n!(
+                    n,
+                    "\u{201c}{kind}\u{201d} note",
+                    "\u{201c}{kind}\u{201d} notes",
+                    kind
+                )
+            }
             _ if n == 1 => one,
             Anchor::Decoded { .. } => several(&one),
             _ => format!("{one}s"),
@@ -295,15 +315,18 @@ impl Holds {
     /// each trace under an anchor of its own.
     pub fn besides(&self, table: &Persistence, by: By) -> Option<String> {
         let paint = table.paint.as_ref();
-        let paint =
-            paint.map(|p| format!("where {} is painted {}", self.shown(&p.channel, by), p.role));
+        let paint = paint.map(|p| {
+            let channel = self.shown(&p.channel, by);
+            tr!("where {channel} is painted {role}", channel, role = p.role)
+        });
         let within = match &table.span {
-            Some(SpanOf::Annotation { id }) => Some(format!("within \u{201c}{id}\u{201d}")),
+            Some(SpanOf::Annotation { id }) => Some(tr!("within \u{201c}{id}\u{201d}", id)),
             _ => None,
         };
         let own = table.traces.iter().filter_map(|t| {
-            let at = self.every(t.anchor.as_ref()?, by);
-            Some(format!("{} at {at}", self.shown(&t.channel, by)))
+            let every = self.every(t.anchor.as_ref()?, by);
+            let channel = self.shown(&t.channel, by);
+            Some(tr!("{channel} at {every}", channel, every))
         });
         let says: Vec<String> = paint.into_iter().chain(within).chain(own).collect();
         (!says.is_empty()).then(|| says.join(", "))
@@ -314,8 +337,8 @@ impl Holds {
     pub fn said(&self, table: &Persistence, by: By) -> String {
         let every = self.every(&table.anchor, by);
         let at = match &table.label {
-            Some(label) => format!("{label}, at {every}"),
-            None => format!("At {every}"),
+            Some(label) => tr!("{label}, at {every}", label, every),
+            None => tr!("At {every}", every),
         };
         let besides = self.besides(table, by).map(|says| format!(", {says}"));
         at + &besides.unwrap_or_default()
@@ -426,12 +449,13 @@ impl Holds {
 /// "every rise".
 pub fn every(edge: Edge) -> &'static str {
     match edge {
-        Edge::Rise => "every rise",
-        Edge::Fall => "every fall",
-        _ => "every change",
+        Edge::Rise => tr!("every rise"),
+        Edge::Fall => tr!("every fall"),
+        _ => tr!("every change"),
     }
 }
 
+/// The edges' word in an id, which the file holds: English.
 fn edges(edge: Edge, n: u64) -> &'static str {
     match (edge, n == 1) {
         (Edge::Rise, false) => "rises",

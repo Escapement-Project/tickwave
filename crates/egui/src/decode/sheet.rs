@@ -5,6 +5,7 @@
 use egui::{Context, Response};
 use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_present::decoding::{Change, Lane};
+use escapement_tickwave_words::tr;
 
 use super::{
     Decode, DecodeState, Inner, Phase, Reselect, Running, carry, tab_added, why_none_shown,
@@ -295,11 +296,11 @@ impl Decode {
         let theirs = || !g.recorded.analyses.is_empty() && r.recipe_differs(&g.recorded, &g.recipe);
         Some(match g.mine.is_some() {
             true => Settings {
-                switch: "Use my settings",
+                switch: tr!("Use my settings"),
                 can_switch: true,
             },
             false => Settings {
-                switch: "Use the recording's settings",
+                switch: tr!("Use the recording's settings"),
                 can_switch: theirs(),
             },
         })

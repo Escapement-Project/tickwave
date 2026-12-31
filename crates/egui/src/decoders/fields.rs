@@ -10,6 +10,7 @@ use egui::{
 use escapement_tickwave_decode::{LinesDecl, PortDecl, SettingDecl, SettingType, grouped};
 use escapement_tickwave_present::decoding::Running;
 use escapement_tickwave_present::decoding::settings::{self, Typed, default_of};
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::{Stack, quiet};
 use crate::cells::cut_name;
@@ -185,7 +186,7 @@ impl<'a> Wires<'a> {
     /// How many of the lines `l` of the form's table `t` there are.
     pub fn count(&self, ui: &mut Ui, (t, l): (usize, &LinesDecl), count: &mut u8) {
         let says = |n: u8| match n {
-            0 => "none".to_owned(),
+            0 => tr!("none").to_owned(),
             n => n.to_string(),
         };
         row(ui, self.name(&l.name), |ui, label| {
@@ -283,8 +284,13 @@ impl<'a> Wires<'a> {
 /// A channel as a wire's chooser names it: with its edges in all where they are known.
 fn channel_named(running: &Running, c: &str, shown: &str) -> String {
     match running.edges_of(c) {
-        Some(1) => format!("{shown} (1 edge)"),
-        Some(n) => format!("{shown} ({} edges)", grouped(n)),
+        Some(n) => tr_n!(
+            n,
+            "{name} ({n} edge)",
+            "{name} ({n} edges)",
+            name = shown,
+            n = grouped(n)
+        ),
         None => shown.to_owned(),
     }
 }
@@ -358,11 +364,11 @@ pub(super) fn setting(
         *control = control.clone().on_hover_text(about.to_string());
     }
     if let Some(d) = default_of(decl) {
-        let words = format!("default {}", settings::said(decl, &d));
+        let words = tr!("default {value}", value = settings::said(decl, &d));
         ui.add(Label::new(small(ui, quiet(p, words))).wrap());
     }
     if let Some(v) = &says.recorded {
-        let words = format!("recording's: {v}");
+        let words = tr!("recording's: {value}", value = v);
         ui.add(Label::new(small(ui, quiet(p, words))).wrap());
     }
     (did, control)
@@ -417,7 +423,7 @@ fn control(
             (did, Some(r))
         }
         _ => {
-            ui.label(quiet(p, "not shown here"));
+            ui.label(quiet(p, tr!("not shown here")));
             (Did::default(), None)
         }
     }
@@ -443,11 +449,11 @@ fn list(
         row(ui, (which, numbers), |ui, _| {
             let wide = ui.available_width() - icons::SQUARE - ACROSS;
             let edit = TextEdit::singleline(text).font(p.figures.clone());
-            let edit = edit.hint_text(if new && r == last { "new" } else { "" });
+            let edit = edit.hint_text(if new && r == last { tr!("new") } else { "" });
             let (one, field) = typed(ui, edit, wide, &format!("{name}: {entry} {r}"));
             did |= one;
             first.get_or_insert(field);
-            let remove = format!("{name}: remove {entry} {r}");
+            let remove = tr!("{name}: remove {entry} {number}", name, entry, number = r);
             if !new && icons::plain(ui, p, Mark::Shut, &remove).clicked() {
                 gone = Some(r);
             }

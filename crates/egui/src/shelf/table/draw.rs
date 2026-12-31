@@ -10,6 +10,7 @@ use egui::{
 };
 use escapement_tickwave_present::levels::Level;
 use escapement_tickwave_view::scale::rounded;
+use escapement_tickwave_words::{of, tr};
 
 use super::cells::{COLUMNS, Cell, Goes, Read, said};
 use super::columns::{AFTER, ARROW, Fonts, PAD, width};
@@ -89,7 +90,7 @@ impl Table {
         let from = ui.cursor().top() - at.top();
         let tall = self.tall();
         let focus = std::mem::take(&mut self.view.focus);
-        let name = "What each channel does";
+        let name = tr!("What each channel does");
         let pressed = region(ui, "the table", (Role::Region, name), |ui, id, focused| {
             if focused {
                 let filter = EventFilter {
@@ -214,7 +215,11 @@ impl Table {
         let p = on.scene.p;
         let (_, at) = ui.allocate_space(vec2(icons::ROOM, button_height(ui)));
         icons::draw(ui.painter(), Mark::Ruler, at.center(), p.ink_2);
-        let name = if self.both() { "A to B" } else { "At A" };
+        let name = if self.both() {
+            tr!("A to B")
+        } else {
+            tr!("At A")
+        };
         ui.add(Label::new(RichText::new(name).color(p.ink).strong()));
         let Some(ends) = self.ends(on) else { return };
         let (length, rate) = match (ends.length, ends.rate) {
@@ -232,7 +237,7 @@ impl Table {
             ui.add_space(short.max(0.0));
             says(ui, rate);
         }
-        if self.stopped && ui.button("Read on").clicked() {
+        if self.stopped && ui.button(tr!("Read on")).clicked() {
             self.stopped = false;
             ui.ctx().request_repaint();
         }
@@ -242,11 +247,12 @@ impl Table {
     fn output(&mut self, ui: &mut Ui, on: &On<'_>) {
         let p = on.scene.p;
         ui.add_enabled_ui(!self.lines.is_empty() && !self.stopped, |ui| {
-            if on.scene.exports && icons::button(ui, p, Mark::Save, "Save what it shows…").clicked()
+            if on.scene.exports
+                && icons::button(ui, p, Mark::Save, tr!("Save what it shows…")).clicked()
             {
                 self.wants = Some(Wants::Save);
             }
-            if icons::button(ui, p, Mark::Copy, "Copy what it shows").clicked() {
+            if icons::button(ui, p, Mark::Copy, tr!("Copy what it shows")).clicked() {
                 self.wants = Some(Wants::Copy);
             }
         });
@@ -311,26 +317,29 @@ impl Table {
             let turns = matches!(&**head, "rises" | "falls") && self.both();
             if !turns {
                 let text = Align2::RIGHT_CENTER;
-                (paint.rest).text(at, text, head, font.clone(), p.ink_2);
+                (paint.rest).text(at, text, of(head), font.clone(), p.ink_2);
                 continue;
             }
-            let wide = width(ui.painter(), head, font) + ARROW + 4.0;
-            let (is, other) = if self.falls {
-                ("fall", "rise")
+            let wide = width(ui.painter(), of(head), font) + ARROW + 4.0;
+            let (says, press) = if self.falls {
+                (
+                    tr!("falls, the periods from fall to fall"),
+                    tr!("Periods from fall to fall. Press to count them from rise to rise"),
+                )
             } else {
-                ("rise", "fall")
+                (
+                    tr!("rises, the periods from rise to rise"),
+                    tr!("Periods from rise to rise. Press to count them from fall to fall"),
+                )
             };
             let r = paint.button(ui, (at, wide), "turn", false);
             let arrow = pos2(right - wide + ARROW / 2.0, row.center().y);
             let mark = if self.falls { Mark::Fall } else { Mark::Up };
             icons::sized(&paint.rest, (mark, ARROW), arrow, p.ink_2);
-            (paint.rest).text(at, Align2::RIGHT_CENTER, head, font.clone(), p.ink_2);
-            let says = format!("{is}s, the periods from {is} to {is}");
-            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &says));
+            (paint.rest).text(at, Align2::RIGHT_CENTER, of(head), font.clone(), p.ink_2);
+            r.widget_info(|| WidgetInfo::labeled(Role::Button, true, says));
             turned = r.clicked();
-            r.on_hover_text(format!(
-                "Periods from {is} to {is}. Press to count them from {other} to {other}"
-            ));
+            r.on_hover_text(press);
         }
         turned
     }
@@ -446,7 +455,7 @@ impl Line {
 }
 
 fn shut(ui: &mut Ui, on: &On<'_>, did: &mut Did) {
-    if icons::button(ui, on.scene.p, Mark::Shut, "Shut the list").clicked() {
+    if icons::button(ui, on.scene.p, Mark::Shut, tr!("Shut the list")).clicked() {
         did.acts.push(Act::Toggle(List::Cursors));
     }
 }
@@ -546,11 +555,11 @@ impl<'p> Paint<'p> {
             pos2(ground.left() + PAD / 2.0 - 0.5, y),
             ink,
         );
-        let says = format!("Rise and fall times of {}", name.whole);
+        let says = tr!("Rise and fall times of {name}", name = name.whole);
         r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &says));
         let pressed = r.clicked();
         r.on_hover_text(match on {
-            true => "Shut the rise and fall times".to_owned(),
+            true => tr!("Shut the rise and fall times").to_owned(),
             false => says,
         });
         pressed
@@ -564,13 +573,13 @@ impl<'p> Paint<'p> {
         let mut title = cell.title.as_deref();
         if cell.wide > 1 {
             let style = (&self.fonts.names, self.p.ink_2);
-            if self.cut(ui, &cell.says, style, at) {
-                title = title.or(Some(&cell.says));
+            if self.cut(ui, of(&cell.says), style, at) {
+                title = title.or(Some(of(&cell.says)));
             }
         } else {
             let font = self.fonts.figures.clone();
             let text = Align2::RIGHT_CENTER;
-            (self.rest).text(at.right_center(), text, &cell.says, font, self.p.ink);
+            (self.rest).text(at.right_center(), text, of(&cell.says), font, self.p.ink);
         }
         if let Some(title) = title {
             let at = Rect::from_center_size(at.center(), vec2(at.width(), PRESSED));
@@ -615,23 +624,27 @@ impl<'p> Paint<'p> {
         (at, id): (Rect, (Id, usize)),
         (cell, goes, on): (&Cell, Goes, bool),
     ) -> bool {
-        let wide = width(ui.painter(), &cell.says, &self.fonts.figures);
+        let wide = width(ui.painter(), of(&cell.says), &self.fonts.figures);
         let r = self.button(ui, (at.right_center(), wide), id, on);
         let font = self.fonts.figures.clone();
         let text = Align2::RIGHT_CENTER;
-        let says = (self.rest).text(at.right_center(), text, &cell.says, font, self.p.ink);
+        let says = (self.rest).text(at.right_center(), text, of(&cell.says), font, self.p.ink);
         let under = if on { self.p.ink } else { self.p.rule };
         let y = says.bottom() - 1.0;
         (self.rest).hline(says.x_range(), y, Stroke::new(1.0, under));
         let what = goes.what();
         r.widget_info(|| {
-            let says = format!("{}, the {what}", cell.says);
+            let says = tr!(
+                "{figure}, the {what}",
+                figure = of(&cell.says),
+                what = of(what)
+            );
             WidgetInfo::selected(Role::Button, true, on, says)
         });
         let pressed = r.clicked();
         r.on_hover_text(match on {
-            true => "Go back to where you were".to_owned(),
-            false => format!("Show the {what}"),
+            true => tr!("Go back to where you were"),
+            false => goes.shows(),
         });
         pressed
     }

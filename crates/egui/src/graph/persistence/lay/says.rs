@@ -5,6 +5,7 @@ use egui::{Align, FontId, Rect, Response, RichText, Shape, Ui, UiBuilder, Widget
 use escapement_tickwave_decode::grouped;
 use escapement_tickwave_present::persistence::{Anchor, By, every};
 use escapement_tickwave_view::format::annotations::persistence::Edge;
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::super::{line_words, swatch};
 use super::Drawing;
@@ -30,10 +31,10 @@ const KEY_END: f32 = 13.0;
 const SHADES: f32 = 110.0;
 
 const EDGES: [Edge; 3] = [Edge::Rise, Edge::Fall, Edge::Either];
-const WIRES: &str = "Wires";
-const KINDS: &str = "What was decoded or noted";
+const WIRES: &str = tr_mark!("Wires");
+const KINDS: &str = tr_mark!("What was decoded or noted");
 /// The bin's name.
-const AWAY: &str = "Take this view away";
+const AWAY: &str = tr_mark!("Take this view away");
 
 /// Where it is said: the line over the rows, and what the wash between the cursors takes of the plot.
 pub(super) struct Over<'p> {
@@ -147,7 +148,7 @@ pub(super) fn height(ui: &Ui, p: &Palette, lays: &Lays, across: f32) -> f32 {
     let label = |text: &str| wide(ui, text, &p.labels) + GAP;
     let which = words.views.as_ref();
     let mut takes = which.map_or(0.0, |(all, at)| pick::width(ui, &all[*at][..1]) + 2.0 * GAP);
-    takes += label("At") + pick::width(ui, &words.of[..1]) + GAP;
+    takes += label(tr!("At")) + pick::width(ui, &words.of[..1]) + GAP;
     if words.edge.is_some() {
         takes += pick::width(ui, &edges) + GAP + label("of");
     }
@@ -205,24 +206,32 @@ pub(super) fn sentence(ui: &mut Ui, over: &Over<'_>, lays: &Lays) -> Option<Says
         let choices: Vec<Choice<'_>> = choices.collect();
         let id = ui.scope_id().with("which");
         let [name, whole] = &names[*now];
-        let pick = Pick::new(id, &**name, "Persistence view", &choices).current(*now);
+        let pick = Pick::new(id, &**name, tr!("Persistence view"), &choices).current(*now);
         let (button, taken) = pick::pick(&mut ui, p, &pick);
-        icons::named(&button, &format!("Which persistence view: {whole}"));
+        icons::named(
+            &button,
+            &tr!("Which persistence view: {name}", name = whole),
+        );
         let to = taken.and_then(|k| lays.views().list().get(k));
         asks = to.map(|v| Says::Show(v.table.id.clone()));
         ui.add_space(GAP);
     }
-    quiet(&mut ui, "At");
+    quiet(&mut ui, tr!("At"));
     if let Some(now) = words.edge {
         let edges = EDGES.map(|e| every(e).to_owned());
         let choices: Vec<Choice<'_>> = edges.iter().map(|e| Choice::new(e)).collect();
         // It holds its place whichever it says.
-        let pick = Pick::new(ui.scope_id().with("edge"), &*edges[now], "Edges", &choices);
+        let pick = Pick::new(
+            ui.scope_id().with("edge"),
+            &*edges[now],
+            tr!("Edges"),
+            &choices,
+        );
         let pick = pick.width(pick::width(&ui, &edges)).current(now);
         let (button, taken) = pick::pick(&mut ui, p, &pick);
-        icons::named(&button, &format!("At what: {}", edges[now]));
+        icons::named(&button, &tr!("At what: {edge}", edge = edges[now]));
         asks = (taken.and_then(|k| at_edge(lays, EDGES[k]))).or(asks);
-        quiet(&mut ui, "of");
+        quiet(&mut ui, tr!("of"));
     }
     asks = of_what(&mut ui, p, lays, &words).or(asks);
     if let Some([besides, whole]) = &words.besides {
@@ -233,7 +242,7 @@ pub(super) fn sentence(ui: &mut Ui, over: &Over<'_>, lays: &Lays) -> Option<Says
             r.on_hover_text(whole);
         }
     }
-    if icons::button(&mut ui, p, Mark::Bin, AWAY).clicked() {
+    if icons::button(&mut ui, p, Mark::Bin, of(AWAY)).clicked() {
         asks = Some(Says::TakeAway);
     }
     asks
@@ -269,18 +278,18 @@ fn of_what(ui: &mut Ui, p: &Palette, lays: &Lays, words: &Words) -> Option<Says>
     let choices = says.iter().enumerate().map(|(k, [says, whole])| {
         let choice = Choice::new(says).whole(whole);
         match k {
-            k if k == wires.len() => choice.heading(KINDS),
-            0 => choice.heading(WIRES),
+            k if k == wires.len() => choice.heading(of(KINDS)),
+            0 => choice.heading(of(WIRES)),
             _ => choice,
         }
     });
     let choices: Vec<Choice<'_>> = choices.collect();
     let now = &lays.views().shown()?.table.anchor;
-    let [of, whole] = &words.of;
-    let pick = Pick::new(ui.scope_id().with("of"), &**of, "Of what", &choices)
+    let [shown, whole] = &words.of;
+    let pick = Pick::new(ui.scope_id().with("of"), &**shown, tr!("Of what"), &choices)
         .current(takes.iter().position(|at| at == now));
     let (button, taken) = pick::pick(ui, p, &pick);
-    icons::named(&button, &format!("Of what: {whole}"));
+    icons::named(&button, &tr!("Of what: {what}", what = whole));
     Some(Says::At(takes.swap_remove(taken?)))
 }
 
@@ -359,7 +368,7 @@ impl Key {
         let shades = count_at - GAP - SHADES;
         let one_at = shades - GAP - one.size().x;
         let far = (!self.complete)
-            .then(|| painter.layout_no_wrap("so far".into(), p.labels.clone(), p.ink_2));
+            .then(|| painter.layout_no_wrap(tr!("so far").into(), p.labels.clone(), p.ink_2));
         let (wide, high) = far.as_ref().map_or((0.0, 0.0), |far| {
             let size = far.size();
             (2.0 * GAP + size.x, size.y)

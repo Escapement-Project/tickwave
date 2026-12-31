@@ -15,6 +15,7 @@ use escapement_tickwave_view::persistence::{
     Anchor, Given, PaintFrom, PaintSpan, Persistence, SpanOf, unbound_analysis_words,
     undeclared_kind_words, undeclared_role_words,
 };
+use escapement_tickwave_words::tr;
 
 /// A decoded anchor's place among the table's anchors, and the lane and kind the walk looks for.
 type Looked = (usize, (usize, KindId));
@@ -110,7 +111,7 @@ impl Feed {
             },
             Walk::Walking(looked) => match r.walked() {
                 None => {
-                    self.failed = Some("a chain it walked was decoded again".into());
+                    self.failed = Some(tr!("a chain it walked was decoded again").into());
                     Some(ended())
                 }
                 Some(mut w) => {

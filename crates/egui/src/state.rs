@@ -637,11 +637,4 @@ impl Step {
             Step::Next => 1,
         }
     }
-
-    pub(crate) fn word(self) -> &'static str {
-        match self {
-            Step::Previous => "previous",
-            Step::Next => "next",
-        }
-    }
 }

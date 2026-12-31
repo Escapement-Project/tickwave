@@ -12,6 +12,7 @@ use egui::{
 };
 use escapement_tickwave_decode::{Id, Span};
 use escapement_tickwave_present::{self as present, Line, wrapped};
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::act::Act;
 use super::list::{Boxed, View};
@@ -95,20 +96,25 @@ pub(super) fn show(
     }
     let focus = std::mem::take(&mut view.focus);
     let salt = ("the text", lane);
-    let viewed = region(ui, salt, (Role::ScrollView, "Lines"), |ui, _, focused| {
-        if let Some(by) = focused.then(|| scrolled(ui, view.height)).flatten() {
-            scroll = scroll.vertical_scroll_offset((view.offset + by).clamp(0.0, most));
-        }
-        let mut pressed = focus;
-        let out = scroll.show_rows(ui, LINE, wraps.len(), |ui, range| {
-            for &(k, from) in &wraps[range] {
-                let part = from..from + columns;
-                pressed |= line(ui, (lane, &lines[k], part), words, scene, did);
+    let viewed = region(
+        ui,
+        salt,
+        (Role::ScrollView, tr!("Lines")),
+        |ui, _, focused| {
+            if let Some(by) = focused.then(|| scrolled(ui, view.height)).flatten() {
+                scroll = scroll.vertical_scroll_offset((view.offset + by).clamp(0.0, most));
             }
-        });
-        let viewed = (out.state.clamped_offset().y, out.inner_rect.height());
-        (pressed, viewed)
-    });
+            let mut pressed = focus;
+            let out = scroll.show_rows(ui, LINE, wraps.len(), |ui, range| {
+                for &(k, from) in &wraps[range] {
+                    let part = from..from + columns;
+                    pressed |= line(ui, (lane, &lines[k], part), words, scene, did);
+                }
+            });
+            let viewed = (out.state.clamped_offset().y, out.inner_rect.height());
+            (pressed, viewed)
+        },
+    );
     (view.offset, view.height) = viewed;
     wraps.len() as f32 * LINE
 }
@@ -144,31 +150,36 @@ fn rolls(
         },
     };
     let salt = ("the text", lane);
-    region(ui, salt, (Role::ScrollView, "Lines"), |ui, _, focused| {
-        let tall = ui.available_height();
-        match focused.then(|| scrolled(ui, tall)).flatten() {
-            Some(f32::INFINITY) => reel.goal = Some(Goal::Last),
-            Some(f32::NEG_INFINITY) => reel.goal = Some(Goal::First),
-            Some(by) => reel.by(f64::from(by / LINE)),
-            None => {}
-        }
-        let mut pressed = focus;
-        reel.roll(
-            ui,
-            scene,
-            (long, part),
-            &units,
-            &mut |ui, rolled| match rolled {
-                Rolled::There(k) => {
-                    let (at, from) = wraps[k];
-                    let part = from..from + columns;
-                    pressed |= line(ui, (lane, &lines[at], part), words, scene, did);
-                }
-                Rolled::Counted(time) => long::counted(ui, scene, SIDE, time),
-            },
-        );
-        (pressed, ())
-    });
+    region(
+        ui,
+        salt,
+        (Role::ScrollView, tr!("Lines")),
+        |ui, _, focused| {
+            let tall = ui.available_height();
+            match focused.then(|| scrolled(ui, tall)).flatten() {
+                Some(f32::INFINITY) => reel.goal = Some(Goal::Last),
+                Some(f32::NEG_INFINITY) => reel.goal = Some(Goal::First),
+                Some(by) => reel.by(f64::from(by / LINE)),
+                None => {}
+            }
+            let mut pressed = focus;
+            reel.roll(
+                ui,
+                scene,
+                (long, part),
+                &units,
+                &mut |ui, rolled| match rolled {
+                    Rolled::There(k) => {
+                        let (at, from) = wraps[k];
+                        let part = from..from + columns;
+                        pressed |= line(ui, (lane, &lines[at], part), words, scene, did);
+                    }
+                    Rolled::Counted(time) => long::counted(ui, scene, SIDE, time),
+                },
+            );
+            (pressed, ())
+        },
+    );
     view.reel = reel;
     f32::MAX
 }
@@ -372,7 +383,11 @@ pub(super) fn legend(ui: &mut Ui, scene: &Scene<'_>, [doubted, astray]: [usize; 
             .font(p.figures.clone())
             .color(p.attention_ink);
         ui.label(ab.underline());
-        ui.label(quiet(format!("in doubt {}", grouped(doubted as u64))));
+        ui.label(quiet(tr_n!(
+            doubted,
+            "in doubt {n}",
+            n = grouped(doubted as u64)
+        )));
     }
     if astray > 0 {
         let r = ui.label(
@@ -383,6 +398,10 @@ pub(super) fn legend(ui: &mut Ui, scene: &Scene<'_>, [doubted, astray]: [usize; 
         let edge = Stroke::new(1.0, p.hair);
         ui.painter()
             .rect_stroke(r.rect.expand(1.0), 2.0, edge, StrokeKind::Inside);
-        ui.label(quiet(format!("not text {}", grouped(astray as u64))));
+        ui.label(quiet(tr_n!(
+            astray,
+            "not text {n}",
+            n = grouped(astray as u64)
+        )));
     }
 }

@@ -11,6 +11,7 @@ use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe};
 use escapement_tickwave_decode::{Definition, LinesDecl, Setting, SettingDecl};
 use escapement_tickwave_present::decoding::settings::{self, Given, Typed, default_of, typed};
 use escapement_tickwave_present::decoding::{Change, held, named};
+use escapement_tickwave_words::tr;
 
 use super::fields::{self, Did, Wire};
 use super::list::Taken;
@@ -159,7 +160,7 @@ impl Form {
 
     pub fn title(&mut self, stack: Option<&Stack<'_>>) -> String {
         match &mut self.of {
-            Of::Adds(says, _) => format!("Add {says}"),
+            Of::Adds(says, _) => tr!("Add {name}", name = says),
             Of::There(id, called) => {
                 if let Some((_, a)) = stack.and_then(|stack| stack.analysis(id)) {
                     a.label.clone_into(called);
@@ -232,7 +233,7 @@ impl Form {
         }
         let from = (tables.iter()).find_map(|t| kept.modules.get(&t.table.decoder));
         if let Some(from) = from {
-            ui.add(Label::new(quiet(p, format!("from {from}"))).truncate());
+            ui.add(Label::new(quiet(p, tr!("from {from}", from))).truncate());
         }
         if let Some(a) = there {
             passed(ui, p, a);
@@ -245,7 +246,7 @@ impl Form {
         }
         more(ui, p, stack, &tables, there);
         if let Some(why) = self.refused() {
-            let why = RichText::new(format!("Not done: {why}")).color(p.ink);
+            let why = RichText::new(tr!("Not done: {why}", why)).color(p.ink);
             ui.add(Label::new(why).wrap());
         }
         if there.is_some() {
@@ -259,7 +260,7 @@ impl Form {
                 _ => Act::Keep,
             },
             None => {
-                let put = modal::primary(ui, p, ready, "Put it on");
+                let put = modal::primary(ui, p, ready, tr!("Put it on"));
                 // With no wire and no setting, it asks for nothing.
                 self.focus_on(Some(&put), None);
                 self.takes |= put.clicked() || (did.entered && ready);
@@ -283,8 +284,8 @@ impl Form {
         };
         let was = self.name.as_deref().or(given).unwrap_or_default();
         let mut text = was.to_owned();
-        let did = fields::beside(ui, p, "Name", |ui| {
-            fields::words(ui, &mut text, own, "Name").0
+        let did = fields::beside(ui, p, tr!("Name"), |ui| {
+            fields::words(ui, &mut text, own, tr!("Name")).0
         });
         if did.changed {
             self.name = Some(text);
@@ -318,16 +319,16 @@ impl Form {
         let theirs = differing.is_empty();
         let mut gives = None;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Settings").color(p.ink));
+            ui.label(RichText::new(tr!("Settings")).color(p.ink));
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
                 controls::joined(ui, |ui| {
                     let can = !theirs || kept.yours.contains_key(a.id);
-                    let own = fields::way(ui, "yours", (!theirs, can), false);
+                    let own = fields::way(ui, tr!("yours"), (!theirs, can), false);
                     if own.clicked() && theirs {
                         gives = kept.yours.remove(a.id);
                     }
-                    let own = fields::way(ui, "the recording's", (theirs, true), true);
+                    let own = fields::way(ui, tr!("the recording's"), (theirs, true), true);
                     if own.clicked() && !theirs {
                         kept.yours.insert(a.id.to_owned(), of(&bound));
                         gives = Some(of(recorded));
@@ -356,7 +357,7 @@ impl Form {
         }
         if let Some(read) = read_by(&of.table) {
             let read = self.called(stack, read);
-            ui.add(Label::new(quiet(p, format!("reads {read}"))).truncate());
+            ui.add(Label::new(quiet(p, tr!("reads {read}", read))).truncate());
         } else if of.def.wire_input().is_some() {
             did |= self.wires(ui, p, stack, of, seen);
         }
@@ -766,14 +767,25 @@ fn more(
     if there.is_none() && told.peek().is_none() {
         return;
     }
-    let words = WidgetText::from(RichText::new("More").color(p.ink));
+    let words = WidgetText::from(RichText::new(tr!("More")).color(p.ink));
     CollapsingHeader::new(words).show_unindented(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         if let Some(a) = there {
             let def = a.definition;
             let on = a.reads.and_then(|r| stack.analyses.get(r));
-            let on = on.map_or_else(String::new, |on| format!(", reading {}", on.label));
-            let what = format!("{} decoder, version {}{on}", def.name, def.version);
+            let what = match on {
+                Some(on) => tr!(
+                    "{name} decoder, version {version}, reading {input}",
+                    name = def.name,
+                    version = def.version,
+                    input = on.label
+                ),
+                None => tr!(
+                    "{name} decoder, version {version}",
+                    name = def.name,
+                    version = def.version
+                ),
+            };
             ui.add(Label::new(quiet(p, what)).wrap())
                 .on_hover_text(format!("{} {}", def.name, def.version));
             // In plain words, the worker's on hover.

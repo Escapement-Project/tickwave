@@ -3,6 +3,7 @@
 //! doesn't run as the others' do.
 
 use egui::Shape;
+use escapement_tickwave_words::tr;
 
 use super::meets::Edges;
 use super::shaping::first_heads;
@@ -34,7 +35,7 @@ impl Stretched {
     pub fn words(&self) -> String {
         let drift = drift_text(self.clock.stretch);
         if drift.is_empty() {
-            return "Both clocks alike".to_owned();
+            return tr!("Both clocks alike").to_owned();
         }
         drift
     }
@@ -42,14 +43,21 @@ impl Stretched {
 
 /// What the band of a group held is, for a screen reader.
 pub(super) fn held_label(name: &str, clock: &Clock) -> String {
-    let drift = match (clock.pins.len(), drift_text(clock.stretch)) {
-        (..=1, _) => String::new(),
-        (_, drift) if drift.is_empty() => ", its clock alike".to_owned(),
-        (_, drift) => format!(", its clock {drift}"),
-    };
-    format!(
-        "Stretch {name}, held where it's pinned{drift}. Left and right stretch it, with Shift further."
-    )
+    match (clock.pins.len(), drift_text(clock.stretch)) {
+        (..=1, _) => tr!(
+            "Stretch {name}, held where it's pinned. Left and right stretch it, with Shift further.",
+            name
+        ),
+        (_, drift) if drift.is_empty() => tr!(
+            "Stretch {name}, held where it's pinned, its clock alike. Left and right stretch it, with Shift further.",
+            name
+        ),
+        (_, drift) => tr!(
+            "Stretch {name}, held where it's pinned, its clock {drift}. Left and right stretch it, with Shift further.",
+            name,
+            drift
+        ),
+    }
 }
 
 impl Graph<'_> {

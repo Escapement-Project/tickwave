@@ -12,6 +12,7 @@ use escapement_tickwave_view::scale::ValueRange;
 use escapement_tickwave_view::{
     ChannelInfo, ChannelKind, ChannelStatistics, statistics_names, total_name,
 };
+use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
 
 use super::cycles::Between;
 use super::slopes::Which;
@@ -34,22 +35,42 @@ pub(super) enum Goes {
 impl Goes {
     pub fn what(self) -> &'static str {
         match self {
-            Self::Least => "least value",
-            Self::Greatest => "greatest value",
-            Self::Shortest => "shortest period",
-            Self::Longest => "longest period",
+            Self::Least => tr_mark!("least value"),
+            Self::Greatest => tr_mark!("greatest value"),
+            Self::Shortest => tr_mark!("shortest period"),
+            Self::Longest => tr_mark!("longest period"),
             Self::Swing { falls, which } => {
                 let either = |rise, fall| if falls { fall } else { rise };
                 match which {
-                    Which::Shortest => either("shortest rise", "shortest fall"),
-                    Which::Median => either("median rise", "median fall"),
-                    Which::Longest => either("longest rise", "longest fall"),
+                    Which::Shortest => either(tr_mark!("shortest rise"), tr_mark!("shortest fall")),
+                    Which::Median => either(tr_mark!("median rise"), tr_mark!("median fall")),
+                    Which::Longest => either(tr_mark!("longest rise"), tr_mark!("longest fall")),
                     Which::Turned => either(
-                        "rise that turned back the farthest",
-                        "fall that turned back the farthest",
+                        tr_mark!("rise that turned back the farthest"),
+                        tr_mark!("fall that turned back the farthest"),
                     ),
                 }
             }
+        }
+    }
+
+    /// What a press on its figure does.
+    pub fn shows(self) -> &'static str {
+        match self {
+            Self::Least => tr!("Show the least value"),
+            Self::Greatest => tr!("Show the greatest value"),
+            Self::Shortest => tr!("Show the shortest period"),
+            Self::Longest => tr!("Show the longest period"),
+            Self::Swing { falls, which } => match (which, falls) {
+                (Which::Shortest, false) => tr!("Show the shortest rise"),
+                (Which::Shortest, true) => tr!("Show the shortest fall"),
+                (Which::Median, false) => tr!("Show the median rise"),
+                (Which::Median, true) => tr!("Show the median fall"),
+                (Which::Longest, false) => tr!("Show the longest rise"),
+                (Which::Longest, true) => tr!("Show the longest fall"),
+                (Which::Turned, false) => tr!("Show the rise that turned back the farthest"),
+                (Which::Turned, true) => tr!("Show the fall that turned back the farthest"),
+            },
         }
     }
 }
@@ -71,8 +92,14 @@ pub(super) const COLUMNS: usize = 6;
 pub(in crate::shelf) const WAITS: &str = "\u{2026}";
 pub(in crate::shelf) const NONE: &str = "\u{2013}";
 
-pub(super) const PULSE_HEADS: [&str; COLUMNS] =
-    ["level", "width", "1/width", "period", "frequency", "duty"];
+pub(super) const PULSE_HEADS: [&str; COLUMNS] = [
+    tr_mark!("level"),
+    tr_mark!("width"),
+    tr_mark!("1/width"),
+    tr_mark!("period"),
+    tr_mark!("frequency"),
+    tr_mark!("duty"),
+];
 
 /// An analog channel's figures over a stretch.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,7 +166,7 @@ pub(super) fn analog_heads<'c>(
     both: bool,
 ) -> Vec<String> {
     if !both {
-        return vec!["at A".into()];
+        return vec![tr_mark!("at A").into()];
     }
     let mut totals: Vec<&str> = Vec::new();
     for (name, _) in of.into_iter().filter_map(|c| total_name(&c.unit)) {
@@ -147,15 +174,32 @@ pub(super) fn analog_heads<'c>(
             totals.push(name);
         }
     }
-    let heads = ["at A", "at B", "least", "greatest", "mean"];
+    let heads = [
+        tr_mark!("at A"),
+        tr_mark!("at B"),
+        tr_mark!("least"),
+        tr_mark!("greatest"),
+        tr_mark!("mean"),
+    ];
     let mut heads: Vec<String> = heads.map(Into::into).into();
     heads.push(totals.join(", "));
     heads
 }
 
 pub(super) fn digital_heads(falls: bool) -> [&'static str; COLUMNS] {
-    let turns = if falls { "falls" } else { "rises" };
-    ["edges", turns, "shortest", "median", "longest", "clock"]
+    let turns = if falls {
+        tr_mark!("falls")
+    } else {
+        tr_mark!("rises")
+    };
+    [
+        tr_mark!("edges"),
+        turns,
+        tr_mark!("shortest"),
+        tr_mark!("median"),
+        tr_mark!("longest"),
+        tr_mark!("clock"),
+    ]
 }
 
 /// The cells of channel `c`, from A to B where `both`, the periods of a wire from fall to fall
@@ -213,7 +257,8 @@ fn analog_cells(
     }
     if let Some(&[Some(a), Some(b)]) = at.map(Vec::as_slice) {
         let by = format_difference(a, b, step(c), &c.unit, digits);
-        cells[1].title = by.map(|by| format!("\u{394} {} from A", by.trim_end()));
+        cells[1].title =
+            by.map(|by| tr!("\u{394} {difference} from A", difference = by.trim_end()));
     }
     let totalled = total_name(&c.unit);
     match totals {
@@ -229,10 +274,11 @@ fn analog_cells(
                 Cell { goes, ..cell }
             };
             cells.extend([placed(s.min, Goes::Least), placed(s.max, Goes::Greatest)]);
-            let of = format!(
-                "of {} sample{}",
-                format_count(s.samples as i64),
-                plural(s.samples)
+            let of = tr_n!(
+                s.samples,
+                "of {n} sample",
+                "of {n} samples",
+                n = format_count(s.samples as i64)
             );
             cells.push(Cell {
                 title: Some(of),
@@ -247,22 +293,26 @@ fn analog_cells(
     cells
 }
 
-pub(super) fn plural(n: u64) -> &'static str {
-    if n == 1 { "" } else { "s" }
-}
-
 fn between_cells(read: &Between, falls: bool, timebase: Ratio) -> Vec<Cell> {
     if let Some(high) = read.stays {
-        let level = if high { "high" } else { "low" };
-        return vec![wide(format!("stays {level}"), COLUMNS)];
+        let stays = if high {
+            tr_mark!("stays high")
+        } else {
+            tr_mark!("stays low")
+        };
+        return vec![wide(stays, COLUMNS)];
     }
     let mut cells = vec![
         cell(format_count(read.edges as i64)),
         cell(format_count(read.starts as i64)),
     ];
     let Some(periods) = &read.periods else {
-        let turns = if falls { "falling" } else { "rising" };
-        cells.push(wide(format!("fewer than two {turns} edges"), 4));
+        let few = if falls {
+            tr_mark!("fewer than two falling edges")
+        } else {
+            tr_mark!("fewer than two rising edges")
+        };
+        cells.push(wide(few, 4));
         return cells;
     };
     let interval = |ticks| cell(format_source_interval(ticks, timebase, read.m));
@@ -295,7 +345,7 @@ fn between_cells(read: &Between, falls: bool, timebase: Ratio) -> Vec<Cell> {
 
 fn pulse_cells(p: Option<&PulseFigures>) -> Vec<Cell> {
     let Some(p) = p else {
-        return vec![wide("not recorded here", COLUMNS)];
+        return vec![wide(tr_mark!("not recorded here"), COLUMNS)];
     };
     let mut cells = vec![cell(p.level)];
     let Some(inverse) = &p.inverse_width else {
@@ -317,9 +367,14 @@ pub(super) fn note(c: &ChannelInfo, read: Option<&Read>) -> String {
     match read {
         Some(Read::Between(Some(Between { gaps, .. }))) if *gaps > 0 => {
             let n = *gaps as u64;
-            format!("{} gap{} in span", format_count(n as i64), plural(n))
+            tr_n!(
+                n,
+                "{n} gap in span",
+                "{n} gaps in span",
+                n = format_count(n as i64)
+            )
         }
-        _ if !is_wire(c) && c.unit.is_empty() => "no unit".into(),
+        _ if !is_wire(c) && c.unit.is_empty() => tr!("no unit").into(),
         _ => String::new(),
     }
 }
@@ -345,8 +400,8 @@ pub(super) fn said(
             continue;
         }
         parts.push(match head {
-            Some(head) => format!("{head} {}", cell.says),
-            None => cell.says.clone(),
+            Some(head) => format!("{} {}", of(head), of(&cell.says)),
+            None => of(&cell.says).to_owned(),
         });
         parts.extend(cell.title.clone());
     }
@@ -444,7 +499,7 @@ pub(super) fn widest_wire(long: i64, timebase: Ratio, m: Ratio, both: bool) -> V
     }
     let duty = format_duty((own - 1).max(1), own.max(2));
     vec![
-        "high".into(),
+        tr!("high").into(),
         period.clone(),
         rate.clone(),
         period,

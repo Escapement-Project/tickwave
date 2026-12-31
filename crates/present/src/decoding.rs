@@ -59,6 +59,7 @@ use escapement_tickwave_view::format::annotations::analyses::generator_named;
 use escapement_tickwave_view::format::decode_record::{self as rec, Expect};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::{ChannelKind, Error, Recording};
+use escapement_tickwave_words::{tr, tr_in, tr_n};
 use reads::{Apart, Blocks, NotYet};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -109,15 +110,22 @@ pub enum Listing {
 
 /// A pass that nothing stopped as `Running::pass_says` has it, `done` the share settled while it
 /// runs.
-fn pass_says(items: u64, done: Option<f64>) -> String {
-    let items = grouped(items);
+fn pass_says(count: u64, done: Option<f64>) -> String {
+    let items = grouped(count);
     match done {
-        None => format!("decoded: {items} items"),
-        Some(done) => format!(
-            "decoding, {:.0} %: {items} items so far",
-            (done * 100.0).floor()
+        None => tr_n!(count, "decoded: {items} items", items),
+        Some(done) => tr_n!(
+            count,
+            "decoding, {percent} %: {items} items so far",
+            percent = percent(done),
+            items
         ),
     }
+}
+
+/// The share `done` of a pass in whole percent.
+fn percent(done: f64) -> String {
+    format!("{:.0}", (done * 100.0).floor())
 }
 
 /// A span the List decodes for itself, over lane `lane`'s chain: exactly `axis`, which is `span`
@@ -272,18 +280,21 @@ enum Short {
 fn plainly(why: &Short) -> String {
     match why {
         Short::Stale(made, _) => (*made).into(),
-        Short::Broken(_) => "part of the decode record doesn't read".into(),
-        Short::Apart(other) => format!("the decode record doesn't give {other}, of the same chain"),
-        Short::Ran => "the decode record isn't taken once the pass has run".into(),
+        Short::Broken(_) => tr!("part of the decode record doesn't read").into(),
+        Short::Apart(other) => tr!(
+            "the decode record doesn't give {other}, of the same chain",
+            other
+        ),
+        Short::Ran => tr!("the decode record isn't taken once the pass has run").into(),
     }
 }
 
 /// Why an analysis comes from the pass, as a clause.
 fn use_plainly(u: &RecordUse) -> String {
     match u {
-        RecordUse::None => "the recording has no decode record".into(),
-        RecordUse::Ignored(_) => "its decode record doesn't read".into(),
-        RecordUse::InUse => "the decode record gives it".into(),
+        RecordUse::None => tr!("the recording has no decode record").into(),
+        RecordUse::Ignored(_) => tr!("its decode record doesn't read").into(),
+        RecordUse::InUse => tr!("the decode record gives it").into(),
         RecordUse::Overview(why) | RecordUse::Checkpoints(why) | RecordUse::NotUsed(why) => {
             plainly(why)
         }
@@ -991,35 +1002,61 @@ impl Running {
         let Some(stop) = self.host.stopped(self.lanes[k].id) else {
             return pass_says(items, self.done(k));
         };
-        let (when, items) = (self.stopped_when(k, stop), grouped(items));
+        let (when, count) = (self.stopped_when(k, stop), items);
+        let items = grouped(count);
         match self.stopped_why(k, stop) {
-            Ok(why) => format!("stopped at {when}, {items} items: {why}"),
-            Err(up) => format!("stopped at {when}, {items} items, with {up}, which it reads"),
+            Ok(why) => tr_n!(
+                count,
+                "stopped at {when}, {items} items: {why}",
+                when,
+                items,
+                why
+            ),
+            Err(up) => tr_n!(
+                count,
+                "stopped at {when}, {items} items, with {up}, which it reads",
+                when,
+                items,
+                up
+            ),
         }
     }
 
     /// What a reader is told where lane `k`'s decoder stopped at `stop`: when, and why.
     pub fn stop_says(&self, k: usize, stop: &StoppedAt) -> String {
-        self.stop_said(k, stop, ": ")
+        self.stop_said(k, stop, false)
     }
 
     /// The same as a tip has it, its reason on a line of its own.
     pub fn stop_tip(&self, k: usize, stop: &StoppedAt) -> String {
-        self.stop_said(k, stop, "\n")
+        self.stop_said(k, stop, true)
     }
 
-    fn stop_said(&self, k: usize, stop: &StoppedAt, between: &str) -> String {
+    fn stop_said(&self, k: usize, stop: &StoppedAt, tip: bool) -> String {
         let (name, when) = (&self.lanes[k].name, self.stopped_when(k, stop));
         match self.stopped_why(k, stop) {
-            Ok(why) => format!("{name} stopped at {when}{between}{why}"),
-            Err(up) => format!("{name} stopped at {when} with {up}, which it reads"),
+            Ok(why) if tip => {
+                let stopped = tr!("{name} stopped at {when}", name, when);
+                format!("{stopped}\n{why}")
+            }
+            Ok(why) => tr!("{name} stopped at {when}: {why}", name, when, why),
+            Err(up) => tr!(
+                "{name} stopped at {when} with {up}, which it reads",
+                name,
+                when,
+                up
+            ),
         }
     }
 
     /// What a reader is told where a decoder's input doesn't read.
     pub fn unread_says(&self, e: &ReadError) -> String {
         match self.lanes.iter().find(|l| l.id == e.run.analysis) {
-            Some(lane) => format!("{}'s input doesn't read: {}", lane.name, e.why.inner()),
+            Some(lane) => tr!(
+                "{name}'s input doesn't read: {why}",
+                name = lane.name,
+                why = e.why.inner()
+            ),
             None => e.to_string(),
         }
     }
@@ -1105,8 +1142,8 @@ impl Running {
             .filter_map(|&k| self.done(k))
             .reduce(f64::min);
         Some(match done {
-            Some(d) => format!("{why}; decoding, {:.0} %", (d * 100.0).floor()),
-            None => format!("{why}; decoded"),
+            Some(d) => tr!("{why}; decoding, {percent} %", why, percent = percent(d)),
+            None => tr!("{why}; decoded", why),
         })
     }
 
@@ -1114,7 +1151,8 @@ impl Running {
     /// the decode record doesn't give it; and where a decoder stopped.
     pub fn record_line_plainly(&self) -> Option<String> {
         let stopped = |r: &Self, k: usize, stop: &StoppedAt| {
-            format!("{} stopped at {}", r.lanes[k].name, r.stopped_when(k, stop))
+            let (name, when) = (&r.lanes[k].name, r.stopped_when(k, stop));
+            tr!("{name} stopped at {when}", name, when)
         };
         self.with_stops(stopped, |passed, starts| {
             self.passes_plainly(passed, starts)
@@ -1127,20 +1165,21 @@ impl Running {
         let done = (passed.iter())
             .filter_map(|&k| self.done(k))
             .reduce(f64::min);
-        let doing = match done {
-            Some(d) => format!("decoding from the start, {:.0} %", (d * 100.0).floor()),
-            None => "decoded from the start".into(),
+        let named = matches!(self.record, Record::Read { .. });
+        let doing = match (done.map(percent), starts && !named) {
+            (Some(percent), true) => tr!("Decoding from the start, {percent} %", percent),
+            (Some(percent), false) => tr!("decoding from the start, {percent} %", percent),
+            (None, true) => tr!("Decoded from the start").into(),
+            (None, false) => tr!("decoded from the start").into(),
         };
-        Some(match &self.record {
-            Record::Read { .. } => format!("{}: {doing}, as {why}", self.lanes[first].name),
-            _ => {
-                let mut doing = doing;
-                if starts {
-                    // Its first letter a capital, an ASCII one.
-                    doing[..1].make_ascii_uppercase();
-                }
-                format!("{doing}, as {why}")
-            }
+        Some(match named {
+            true => tr!(
+                "{name}: {doing}, as {why}",
+                name = self.lanes[first].name,
+                doing,
+                why
+            ),
+            false => tr!("{doing}, as {why}", doing, why),
         })
     }
 
@@ -1165,13 +1204,13 @@ impl Running {
                 continue;
             };
             if then.decoder != now.recorded() {
-                return "the decode record was made with another build of a decoder";
+                return tr!("the decode record was made with another build of a decoder");
             }
             other_version |= then.output != now.output || checkpoints && then.state != now.state;
         }
         match other_version {
-            true => "the decode record was made by another version of tickwave",
-            false => "the decode record was made for other settings",
+            true => tr!("the decode record was made by another version of tickwave"),
+            false => tr!("the decode record was made for other settings"),
         }
     }
 
@@ -1193,20 +1232,21 @@ impl Running {
         }))
         .or_else(|| {
             (reading.density_read(l.id).err())
-                .map(|w| Short::Broken(format!("its density overview: {w}")))
+                .map(|w| Short::Broken(tr!("its density overview: {why}", why = w)))
         })
         .or_else(|| {
-            (reading.summaries(l.id).err()).map(|w| Short::Broken(format!("its summaries: {w}")))
+            (reading.summaries(l.id).err())
+                .map(|w| Short::Broken(tr!("its summaries: {why}", why = w)))
         })
         .or_else(|| {
             (self.broken.get(self.host.name(root)))
-                .map(|w| Short::Broken(format!("a checkpoint of its chain: {w}")))
+                .map(|w| Short::Broken(tr!("a checkpoint of its chain: {why}", why = w)))
         })
         .or_else(|| {
             (reading.checkpoints(root).err()).map(|w| {
                 let chain = self.lanes.iter().filter(|o| o.root == l.root);
                 let made = self.made(head, chain, true);
-                Short::Stale(made, format!("its chain's checkpoints: {w}"))
+                Short::Stale(made, tr!("its chain's checkpoints: {why}", why = w))
             })
         })
         .or_else(|| {
@@ -1227,21 +1267,26 @@ impl Running {
     /// What lane `k` takes from the decode record, as the decoder dialog says it to the curious:
     /// `recorded_plainly` says it to the rest.
     pub fn recorded(&self, k: usize) -> String {
+        tr!("decode record: {state}", state = self.record_state(k))
+    }
+
+    /// `recorded` without what it is about.
+    fn record_state(&self, k: usize) -> String {
         let short = |why: &Short| match why {
-            Short::Stale(_, w) => format!("stale, {w}"),
-            Short::Broken(w) => format!("broken, {w}"),
-            Short::Apart(other) => format!("another analysis of its chain isn't taken: {other}"),
-            Short::Ran => "its chain's pass had run".into(),
+            Short::Stale(_, why) => tr!("stale, {why}", why),
+            Short::Broken(why) => tr!("broken, {why}", why),
+            Short::Apart(other) => {
+                tr!("another analysis of its chain isn't taken: {other}", other)
+            }
+            Short::Ran => tr!("its chain's pass had run").into(),
         };
         match self.record_use(k) {
-            RecordUse::None => "decode record: none".into(),
-            RecordUse::Ignored(why) => format!("decode record: ignored, {why}"),
-            RecordUse::InUse => "decode record: in use".into(),
-            RecordUse::Overview(why) => format!("decode record: overview only, {}", short(&why)),
-            RecordUse::Checkpoints(why) => {
-                format!("decode record: checkpoints only, {}", short(&why))
-            }
-            RecordUse::NotUsed(why) => format!("decode record: not used, {}", short(&why)),
+            RecordUse::None => tr_in!("the decode record's state", "none").into(),
+            RecordUse::Ignored(why) => tr!("ignored, {why}", why),
+            RecordUse::InUse => tr_in!("the decode record's state", "in use").into(),
+            RecordUse::Overview(why) => tr!("overview only, {why}", why = short(&why)),
+            RecordUse::Checkpoints(why) => tr!("checkpoints only, {why}", why = short(&why)),
+            RecordUse::NotUsed(why) => tr!("not used, {why}", why = short(&why)),
         }
     }
 
@@ -1254,16 +1299,16 @@ impl Running {
     /// `recorded` in plain words.
     pub fn recorded_plainly(&self, k: usize) -> String {
         match self.record_use(k) {
-            RecordUse::InUse => "From the recording's decode record.".into(),
-            RecordUse::Overview(why) => format!(
-                "Its counts from the decode record, its items from the pass, as {}.",
-                plainly(&why)
+            RecordUse::InUse => tr!("From the recording's decode record.").into(),
+            RecordUse::Overview(why) => tr!(
+                "Its counts from the decode record, its items from the pass, as {why}.",
+                why = plainly(&why)
             ),
-            RecordUse::Checkpoints(why) => format!(
-                "Its items from the decode record, its counts from the pass, as {}.",
-                plainly(&why)
+            RecordUse::Checkpoints(why) => tr!(
+                "Its items from the decode record, its counts from the pass, as {why}.",
+                why = plainly(&why)
             ),
-            other => format!("From the pass, as {}.", use_plainly(&other)),
+            other => tr!("From the pass, as {why}.", why = use_plainly(&other)),
         }
     }
 
@@ -2507,12 +2552,24 @@ fn why_none_named<'a>(
     for (k, &(p, c)) in wired.iter().enumerate() {
         if let Some((q, _)) = wired[..k].iter().find(|(_, d)| *d == c) {
             let c = named(c);
-            return Some(format!("{q} and {p} are on the same channel, {c}."));
+            return Some(tr!(
+                "{first} and {second} are on the same channel, {channel}.",
+                first = q,
+                second = p,
+                channel = c
+            ));
         }
     }
     let silent: Vec<String> = (wired.iter())
         .filter(|(_, c)| edges(c) == Some(0))
-        .map(|&(p, c)| format!("{p}'s channel, {}, has no edges.", named(c)))
+        .map(|&(p, c)| {
+            let channel = named(c);
+            tr!(
+                "{port}'s channel, {channel}, has no edges.",
+                port = p,
+                channel
+            )
+        })
         .collect();
     (!silent.is_empty()).then(|| silent.join(" "))
 }
@@ -2556,9 +2613,8 @@ pub fn preset_says(preset: &Recipe) -> String {
     let reads = |i: &recipe::Input| matches!(i, recipe::Input::Analysis(_));
     let mut inputs = preset.analyses.iter().flat_map(|a| &a.inputs);
     match (inputs.any(|(_, i)| reads(i)), preset.analyses.len()) {
-        (true, _) => "a stack".to_owned(),
-        (false, 1) => "1 decoder".to_owned(),
-        (false, n) => format!("{n} decoders"),
+        (true, _) => tr!("a stack").to_owned(),
+        (false, n) => tr_n!(n, "{n} decoder", "{n} decoders", n),
     }
 }
 
@@ -3069,7 +3125,7 @@ pub fn not_bound(now: &Recipe, added: &Recipe, registry: &Registry) -> Result<Re
         return Ok(Recipe { analyses: rest });
     }
     let [one] = &added.analyses[..] else {
-        return Err("each decoder of it is here already".into());
+        return Err(tr!("each decoder of it is here already").into());
     };
     let label =
         (registry.find(&one.decoder, one.version)).map_or(one.decoder.as_str(), |e| &e.label);
@@ -3089,7 +3145,14 @@ pub fn not_bound(now: &Recipe, added: &Recipe, registry: &Registry) -> Result<Re
             }
         })
         .collect();
-    Err(format!("{label} on {} is here already", on.join(" and ")))
+    let on = (on.into_iter())
+        .reduce(|first, second| tr!("{first} and {second}", first, second))
+        .unwrap_or_default();
+    Err(tr!(
+        "{label} on {channels} is here already",
+        label,
+        channels = on
+    ))
 }
 
 /// The table a form starts decoder `d` from, reading `inputs`. Its id is the decoder's name, without
@@ -3354,12 +3417,12 @@ impl Running {
         let def = self.host.definition(self.lanes[k].id);
         for (port, channel) in &inputs {
             let decl = (def.ports.iter().find(|p| p.name == port.as_str()))
-                .ok_or_else(|| format!("{} has no port {port}", def.name))?;
+                .ok_or_else(|| tr!("{name} has no port {port}", name = def.name, port))?;
             match channel {
                 Some(c) if !self.channels.contains(c) => {
-                    return Err(format!("the recording has no channel {c}"));
+                    return Err(tr!("the recording has no channel {channel}", channel = c));
                 }
-                None if !decl.optional => return Err(format!("{port} needs a channel")),
+                None if !decl.optional => return Err(tr!("{port} needs a channel", port)),
                 _ => {}
             }
         }

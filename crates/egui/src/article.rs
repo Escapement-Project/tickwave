@@ -11,6 +11,7 @@ use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_view::format::annotations::{Included, View};
 use escapement_tickwave_view::readouts::format_brief;
 use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Error, Recording};
+use escapement_tickwave_words::tr_n;
 
 use crate::decode::{Decode, DecodeOptions, DecodeState, Expected};
 use crate::shelf::alone::Alone;
@@ -275,11 +276,17 @@ impl Article {
         let named = order.iter().map(|&c| facts.channels[c].name.as_str());
         let names = named.collect::<Vec<_>>().join(", ");
         let long = format_brief(facts.length, facts.timebase, facts.step);
-        let one = |n: usize| if n == 1 { "" } else { "s" };
         let count = order.len();
-        let mut says = format!("{long}; {count} channel{}: {names}", one(count));
+        let mut says = tr_n!(
+            count,
+            "{time}; {n} channel: {names}",
+            "{time}; {n} channels: {names}",
+            time = long,
+            n = count,
+            names
+        );
         if let Some(n @ 1..) = self.notes.count() {
-            says += &format!("; {n} note{}", one(n));
+            says += &tr_n!(n, "; {n} note", "; {n} notes", n);
         }
         says
     }

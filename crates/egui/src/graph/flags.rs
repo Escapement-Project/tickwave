@@ -4,12 +4,13 @@ use egui::accesskit::Invalid;
 use egui::{Align2, FontSelection, Frame as Around, Margin, TextEdit, UiBuilder, Widget};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::time::{to_ticks, typed_time};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::*;
 use crate::cursors::FLAG_PAD;
 
 /// What is said of text that isn't a time, as the web view says it.
-pub(super) const HOW: &str = "Write a time as \"12.4 ms\"";
+pub(super) const HOW: &str = tr_mark!("Write a time as \"12.4 ms\"");
 /// The field's least width, in points.
 const FIELD: f32 = 120.0;
 
@@ -22,14 +23,14 @@ pub fn typed_tick(
     extent: &Range<i64>,
 ) -> Result<i64, String> {
     let (timebase, step) = clock;
-    let spec = typed_time(text, shown).ok_or(HOW)?;
+    let spec = typed_time(text, shown).ok_or(of(HOW))?;
     let at = |t| format_interval(t, timebase, step);
     (to_ticks(&spec, timebase).filter(|t| (extent.start..=extent.end).contains(t))).ok_or_else(
         || {
-            format!(
-                "The capture goes from {} to {}",
-                at(extent.start),
-                at(extent.end)
+            tr!(
+                "The capture goes from {from} to {to}",
+                from = at(extent.start),
+                to = at(extent.end)
             )
         },
     )
@@ -88,7 +89,7 @@ impl Graph<'_> {
             let r = ui.interact(flag.rect, id.with(("flag", which)), Sense::click());
             let name = ["A", "B"][which];
             r.widget_info(|| {
-                let said = format!("Cursor {name}, {time}");
+                let said = tr!("Cursor {name}, {time}", name, time);
                 WidgetInfo::labeled(egui::Role::Button, true, said)
             });
             if !r.clicked() {
@@ -217,7 +218,7 @@ impl Graph<'_> {
         }
         let wrong = typing.wrong.clone();
         ui.ctx().accesskit_node_builder(field.id, |node| {
-            node.set_label(format!("Time of cursor {name}"));
+            node.set_label(tr!("Time of cursor {name}", name));
             if let Some(why) = wrong {
                 node.set_invalid(Invalid::True);
                 node.set_description(why);

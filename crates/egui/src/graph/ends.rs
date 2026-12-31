@@ -10,6 +10,7 @@ use escapement_tickwave_view::Drawn;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::time::{to_ticks, typed_time};
+use escapement_tickwave_words::{of, tr};
 
 use super::flags::{HOW, put_over, says_wrong, select_all};
 use super::overview::Lies;
@@ -98,13 +99,6 @@ impl Span {
 }
 
 const ENDS: [End; 2] = [End::Start, End::End];
-
-fn named(end: End) -> &'static str {
-    match end {
-        End::Start => "start",
-        End::End => "end",
-    }
-}
 
 /// What one channel keeps, `keep` on the axis, once the end `end` of all that is kept has gone from
 /// `edge` to `to`: in, it is held to the end; out, a part that stood at the end goes with it, and
@@ -337,8 +331,11 @@ impl Graph<'_> {
         let rect = bar_rect(lies, end, edge);
         let r = ui.interact(rect, id.with(("kept", end as u8)), Sense::drag());
         r.widget_info(|| {
-            let which = if end == End::Start { "Start" } else { "End" };
-            WidgetInfo::slider(true, edge as f64, format!("{which} of what is kept"))
+            let says = match end {
+                End::Start => tr!("Start of what is kept"),
+                End::End => tr!("End of what is kept"),
+            };
+            WidgetInfo::slider(true, edge as f64, says)
         });
         ui.ctx().accesskit_node_builder(r.id, |node| {
             node.set_value(format_interval(
@@ -350,7 +347,10 @@ impl Graph<'_> {
         if r.hovered() || r.dragged() {
             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
         }
-        r.on_hover_text(format!("Drag to cut the {} off", named(end)))
+        r.on_hover_text(match end {
+            End::Start => tr!("Drag to cut the start off"),
+            End::End => tr!("Drag to cut the end off"),
+        })
     }
 
     /// The drag of the bar of `end`, at `edge`, with the pointer at `x`: how the channels stood as it
@@ -414,10 +414,10 @@ impl Graph<'_> {
             let typed = self.end_field(ui, id, (rect, end, &font), &shown, memory);
             let Some(typed) = typed else { continue };
             let wrong = match (&span, typed_time(&typed, &shown)) {
-                (_, None) => HOW,
-                (None, _) => "Take a channel first",
+                (_, None) => of(HOW),
+                (None, _) => tr!("Take a channel first"),
                 (Some(span), Some(time)) => match to_ticks(&time, clock.0) {
-                    None => HOW,
+                    None => of(HOW),
                     Some(tick) => {
                         let stood = self.stood(frame.facts, (end, span.edge(end)), None);
                         let to = span.able(end, tick);
@@ -529,7 +529,10 @@ impl Graph<'_> {
             says_wrong(&painter, p, (rect, painter.clip_rect().x_range()), why);
         }
         ui.ctx().accesskit_node_builder(field.id, |node| {
-            node.set_label(format!("Time of the {} of what is kept", named(end)));
+            node.set_label(match end {
+                End::Start => tr!("Time of the start of what is kept"),
+                End::End => tr!("Time of the end of what is kept"),
+            });
             if let Some(why) = typing.wrong {
                 node.set_invalid(Invalid::True);
                 node.set_description(why);

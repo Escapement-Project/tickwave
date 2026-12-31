@@ -12,6 +12,7 @@ use escapement_tickwave_decode::grouped;
 use escapement_tickwave_present::persistence::{By, Channel};
 use escapement_tickwave_view::format::annotations::persistence::TRACES_AT_MOST;
 use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::super::{Laid, Table, TableTrace, TraceRow, draw_marks};
 use super::{Kept, On, Reads};
@@ -242,8 +243,12 @@ impl Graph<'_> {
             .cloned()
             .collect();
         let off = match (table.traces.len() >= TRACES_AT_MOST, without.is_empty()) {
-            (true, _) => Some(format!("A view holds at most {TRACES_AT_MOST} rows")),
-            (_, true) => Some("Every channel has a row".to_owned()),
+            (true, _) => Some(tr_n!(
+                TRACES_AT_MOST,
+                "A view holds at most {n} rows",
+                n = TRACES_AT_MOST
+            )),
+            (_, true) => Some(tr!("Every channel has a row").to_owned()),
             _ => None,
         };
         let (names, foot) = on;
@@ -251,13 +256,13 @@ impl Graph<'_> {
         let room = Rect::from_min_size(at, vec2(names.width() - LEFT, TALL));
         let build = UiBuilder::new().id_salt("a view's rows").max_rect(room);
         let mut ui = ui.new_child(build);
-        let words = RichText::new("+ Row").font(p.labels.clone());
+        let words = RichText::new(tr!("+ Row")).font(p.labels.clone());
         let button = Button::new(words.color(p.ink_2)).frame_when_inactive(false);
         let button = button.min_size(vec2(0.0, TALL));
         let button = ui.add_enabled(off.is_none(), button);
         let button = match &off {
             Some(why) => button.on_disabled_hover_text(why),
-            None => button.on_hover_text("Lay another channel under these"),
+            None => button.on_hover_text(tr!("Lay another channel under these")),
         };
         let popup = egui::Popup::from_toggle_button_response(&button)
             .align(RectAlign::TOP_START)
@@ -279,9 +284,9 @@ impl Graph<'_> {
         ui.set_width(WIDE);
         ui.horizontal(|ui| {
             ui.add_space(PAD);
-            ui.label(RichText::new("Add a row").color(p.ink).strong());
+            ui.label(RichText::new(tr!("Add a row")).color(p.ink).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::button(ui, p, Mark::Shut, "Close").clicked() {
+                if icons::button(ui, p, Mark::Shut, tr!("Close")).clicked() {
                     ui.close();
                 }
             });
@@ -369,7 +374,7 @@ fn away(ui: &Ui, p: &Palette, k: usize, at: Pos2, name: &str) -> bool {
     let rect = Rect::from_center_size(at, vec2(CROSS, CROSS));
     let id = ui.make_persistent_id(("away", k));
     let r = ui.interact(rect, id, Sense::click());
-    let says = format!("Take the row of {name} away");
+    let says = tr!("Take the row of {name} away", name);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, &says));
     lit(ui, p, &r, rect);
     let ink = if r.hovered() { p.ink } else { p.ink_2 };

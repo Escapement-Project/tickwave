@@ -7,6 +7,7 @@ use egui::{Rect, Role, Sense, Ui, WidgetInfo, vec2};
 use escapement_tickwave_decode::citation;
 use escapement_tickwave_present::decoding::{Hit, SearchFor};
 use escapement_tickwave_present::rows::{Row, Top};
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::rows::Of;
 use super::{Decode, DecodeState, Phase};
@@ -108,15 +109,15 @@ pub(super) fn more(
     let decoders = analyses.iter().map(|&k| of.r.lanes[k].name.as_str());
     let names: Vec<&str> = wires.chain(decoders).collect();
     let says = match cited.all {
-        true => "Fewer".to_owned(),
-        false => format!("{} more", names.len()),
+        true => tr!("Fewer").to_owned(),
+        false => tr_n!(names.len(), "{n} more", n = names.len()),
     };
     let r = ui.interact(
         cell,
         ui.make_persistent_id("tickwave every row"),
         Sense::click(),
     );
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Every row"));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr!("Every row")));
     (ui.ctx()).accesskit_node_builder(r.id, |node| node.set_expanded(cited.all));
     if r.hovered() {
         ui.painter().rect_filled(cell, 4.0, p.wash);
@@ -144,8 +145,8 @@ pub(super) fn more(
         ui.ctx().request_repaint();
     }
     r.on_hover_text(match state.reading.cited.as_ref().is_some_and(|c| c.all) {
-        true => "Put the others away",
-        false => "Show them all",
+        true => tr!("Put the others away"),
+        false => tr!("Show them all"),
     });
 }
 

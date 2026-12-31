@@ -18,6 +18,7 @@ use escapement_tickwave_view::probe::{
 use escapement_tickwave_view::readouts::format_value;
 use escapement_tickwave_view::spans::Tick;
 use escapement_tickwave_view::{ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use crate::draw::{
     Frame, Mark, Read, SPOT, Spot, Swatch, TraceRow, overlay_pen, swatch, text_width,
@@ -31,12 +32,12 @@ use crate::viewer::{Facts, Held, Measure, Measured};
 /// this long, in seconds.
 pub(crate) const REST: f64 = 0.15;
 /// The reading where one pixel holds several edges, after its edges and its share of time high.
-const ZOOM_IN: &str = "zoom in to measure";
-const UNMEASURED: &str = "unmeasured";
+const ZOOM_IN: &str = tr_mark!("zoom in to measure");
+const UNMEASURED: &str = tr_mark!("unmeasured");
 /// An overlaid row's line for a trace that holds no value at the pointer.
 const NONE_READ: &str = "–";
-const EDGES_LOST: &str = "edges lost";
-const MEASURING: &str = "measuring…";
+const EDGES_LOST: &str = tr_mark!("edges lost");
+const MEASURING: &str = tr_mark!("measuring…");
 /// Room between the reading and what it sits beside, and inside its box, in points.
 const GAP: f32 = 4.0;
 const PAD: f32 = 4.0;
@@ -188,20 +189,25 @@ fn pulse_lines(
     lost: (bool, bool),
 ) -> Vec<String> {
     let f = pulse_figures(p, timebase, known, step);
-    let mut lines = vec![format!("{} {}", f.level, f.width)];
+    let level = if f.level == "high" {
+        tr!("high")
+    } else {
+        tr!("low")
+    };
+    let mut lines = vec![format!("{level} {}", f.width)];
     if let Some(period) = &f.period {
-        lines.push(format!("period {period}"));
-        lines.push(format!("duty {}", f.duty.as_deref().unwrap_or("–")));
+        lines.push(tr!("period {period}", period));
+        lines.push(tr!("duty {duty}", duty = f.duty.as_deref().unwrap_or("–")));
         lines.push(f.frequency.clone().unwrap_or_else(|| "–".into()));
     }
     if let Some(w) = &f.inverse_width {
-        lines.push(format!("1/width {w}"));
+        lines.push(tr!("1/width {inverse}", inverse = w));
     }
     if lost.0 && p.start == EdgeAt::Open {
-        lines.push("edges lost before".into());
+        lines.push(tr!("edges lost before").into());
     }
     if lost.1 && p.end == EdgeAt::Open {
-        lines.push("edges lost after".into());
+        lines.push(tr!("edges lost after").into());
     }
     lines
 }
@@ -209,7 +215,7 @@ fn pulse_lines(
 /// A crowded pixel's lines: its figures, then the ask to zoom in.
 fn dense_lines(d: Option<&Dense>, timebase: Ratio, step: Ratio) -> Vec<String> {
     let mut lines = d.map_or_else(Vec::new, |d| dense_figures(d, timebase, step));
-    lines.push(ZOOM_IN.into());
+    lines.push(of(ZOOM_IN).into());
     lines
 }
 
@@ -330,7 +336,7 @@ pub(crate) fn said_at(f: &Frame<'_>, c: usize, tick: i64) -> Option<Vec<String>>
     match held.drawn(c)? {
         Drawn::Digital { columns, gaps, .. } => {
             let high = level_in(columns, grid, k, tick).filter(|_| !gone(gaps))?;
-            Some(vec![if high { "high" } else { "low" }.to_owned()])
+            Some(vec![if high { tr!("high") } else { tr!("low") }.to_owned()])
         }
         Drawn::Analog {
             columns,
@@ -424,7 +430,7 @@ fn read_trace(
     } = *head;
     let flag = Flag::of(flags, channel);
     if lost.iter().any(|l| l.start <= tick && tick < l.end) {
-        probed.reading.lines = vec![UNMEASURED.into()];
+        probed.reading.lines = vec![of(UNMEASURED).into()];
         return Some(probed);
     }
     let (value, flagged) = match samples {
@@ -448,7 +454,10 @@ fn read_trace(
         // can't tell them apart.
         AnalogAt::Range { min, max } => match (v(min)?, v(max)?) {
             (a, b) if a == b => (vec![a], Spot::Value((min + max) / 2.0)),
-            (a, b) => (vec![format!("{a} to {b}")], Spot::Range(min, max)),
+            (a, b) => (
+                vec![tr!("{first} to {second}", first = a, second = b)],
+                Spot::Range(min, max),
+            ),
         },
         AnalogAt::None => return None,
     };
@@ -488,7 +497,7 @@ fn read_lane(
     let (grid, around) = (held.answer.grid, &held.answer.around);
     let timebase = facts.timebase;
     if gaps.iter().any(|g| g.start <= tick && tick < g.end) {
-        probed.reading.lines = vec![EDGES_LOST.into()];
+        probed.reading.lines = vec![of(EDGES_LOST).into()];
         return Some(probed);
     }
     let state = columns.state[k];
@@ -599,8 +608,8 @@ fn read_lane(
         _ => (pulse, known),
     };
     if !probe::complete(&pulse) {
-        let level = if pulse.level { "high" } else { "low" };
-        probed.reading.lines = vec![level.into(), MEASURING.into()];
+        let level = if pulse.level { tr!("high") } else { tr!("low") };
+        probed.reading.lines = vec![level.into(), of(MEASURING).into()];
         probed.reading.measuring = true;
         probed.wants = Some(Measure {
             channel,
@@ -890,9 +899,10 @@ pub(crate) fn lay_out(
             Some(i) => text.split_at(i),
             None => (text, ""),
         };
-        let pad = match word {
-            "low" => (width("high") - width("low")).max(0.0),
-            _ => 0.0,
+        let levels = [tr!("high"), tr!("low")];
+        let pad = match levels.contains(&word) {
+            true => width(levels[0]).max(width(levels[1])) - width(word),
+            false => 0.0,
         };
         job.append(word, 0.0, format.clone());
         if !rest.is_empty() || pad > 0.0 {

@@ -5,6 +5,7 @@
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_count, format_interval};
 use escapement_tickwave_view::time::{parse_time, to_ticks};
+use escapement_tickwave_words::{tr, tr_in, tr_n};
 
 /// The first count of edges that a row shortens.
 const SHORTENED: u64 = 1_000_000;
@@ -16,17 +17,23 @@ const MOVED: char = '\u{2194}';
 /// never more than there are.
 pub fn edges_said(count: u64) -> String {
     match count {
-        0 => "still".into(),
-        1 => "1 edge".into(),
-        n if n < SHORTENED => format!("{} edges", format_count(n as i64)),
-        n => format!("{}.{}M edges", n / SHORTENED, n % SHORTENED / 100_000),
+        0 => tr_in!("a channel with no edges", "still").into(),
+        n => tr_n!(n, "{n} edge", "{n} edges", n = figure(n)),
+    }
+}
+
+/// The figure of `edges_said`.
+fn figure(count: u64) -> String {
+    match count {
+        n if n < SHORTENED => format_count(n as i64),
+        n => format!("{}.{}M", n / SHORTENED, n % SHORTENED / 100_000),
     }
 }
 
 /// How many of a capture's channels are kept, over its rows.
 pub fn kept_said(taken: usize, of: usize) -> String {
     let [taken, of] = [taken, of].map(|n| format_count(n as i64));
-    format!("{taken} of {of} kept")
+    tr!("{taken} of {of} kept", taken, of)
 }
 
 /// How far a channel is moved, `ticks` later, at its row: four figures, which it has room for. Its
@@ -39,13 +46,19 @@ pub fn moved_said(ticks: i64, timebase: Ratio) -> String {
     format!("{MOVED} {sign}{far}")
 }
 
-/// `words` as `edges_said` or `moved_said` gives them, then the same in ever less room, with whole
-/// figures alone: a count without its word, a move without its sign for one, and that sign alone.
-pub fn in_less_room(words: String) -> Vec<String> {
-    let mut all = Vec::new();
-    if let Some(count) = words.strip_suffix(" edges") {
-        all.push(count.to_owned());
+/// `edges_said` of `count`, then in less room the figure alone, where it counts more than one.
+pub fn edges_in_less_room(count: u64) -> Vec<String> {
+    let mut all = vec![edges_said(count)];
+    if count > 1 {
+        all.push(figure(count));
     }
+    all
+}
+
+/// `words` as `moved_said` gives them, then the same in ever less room: without the sign for a
+/// move, and that sign alone.
+pub fn moved_in_less_room(words: String) -> Vec<String> {
+    let mut all = Vec::new();
     if let Some(far) = words.strip_prefix(MOVED) {
         all.extend([far.trim_start().to_owned(), MOVED.into()]);
     }
@@ -114,10 +127,12 @@ mod tests {
 
     #[test]
     fn less_room_has_whole_figures() {
-        let of = |words: &str| in_less_room(words.into());
-        assert_eq!(of("15,286 edges"), ["15,286 edges", "15,286"]);
-        assert_eq!(of("still"), ["still"]);
+        assert_eq!(edges_in_less_room(15_286), ["15,286 edges", "15,286"]);
+        assert_eq!(edges_in_less_room(0), ["still"]);
         let moved = "\u{2194} +2.857 ms";
-        assert_eq!(of(moved), [moved, "+2.857 ms", "\u{2194}"]);
+        assert_eq!(
+            moved_in_less_room(moved.into()),
+            [moved, "+2.857 ms", "\u{2194}"]
+        );
     }
 }

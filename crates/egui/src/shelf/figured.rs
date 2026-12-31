@@ -17,6 +17,7 @@ use egui::Ui;
 use escapement_tickwave_present::figures::{self, Figure, SAMPLES_AT_MOST, STARTS, Totals};
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{Error, Recording, statistics_names};
+use escapement_tickwave_words::{of, tr};
 
 pub(super) use self::sum::Of;
 use self::sum::Sum;
@@ -203,7 +204,7 @@ fn figured(facts: &Facts, c: usize) -> bool {
 pub(super) fn words(facts: &Facts, channel: Option<usize>) -> Option<[&'static str; 5]> {
     let unit = facts.unit(channel.filter(|&c| figured(facts, c))?);
     let [a, b, c, d] = Figure::ALL.map(|figure| figure.word(unit));
-    Some([STARTS, a, b, c, d])
+    Some([of(STARTS), a, b, c, d])
 }
 
 #[derive(Default)]
@@ -336,9 +337,10 @@ impl Figures {
         let (figure, channel) = self.on.filter(|_| self.adds)?;
         let word = figure.word(scene.facts.unit(channel));
         let of = || {
-            format!(
-                "The {word} of {} over each, added up",
-                scene.named(channel).whole
+            tr!(
+                "The {figure} of {name} over each, added up",
+                figure = word,
+                name = scene.named(channel).whole
             )
         };
         let Some(sum) = &self.sum else {
@@ -346,13 +348,13 @@ impl Figures {
         };
         Some(match &sum.totals {
             None => (WAITS.to_owned(), sum.unread.clone().unwrap_or_else(of)),
-            Some(None) => (NONE.to_owned(), "It can't be read".to_owned()),
+            Some(None) => (NONE.to_owned(), tr!("It can't be read").to_owned()),
             Some(Some(totals)) => {
                 let is = totals.sum();
                 let why = match is {
-                    None => "None of them holds a sample".to_owned(),
+                    None => tr!("None of them holds a sample").to_owned(),
                     Some(is) if is.is_finite() => of(),
-                    Some(_) => "One of them holds too many samples to read".to_owned(),
+                    Some(_) => tr!("One of them holds too many samples to read").to_owned(),
                 };
                 (self.says(is, scene.facts), why)
             }

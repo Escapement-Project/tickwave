@@ -273,7 +273,7 @@ impl Chosen {
         let timebase = of.r.recording.timebase();
         let mut sel = selected::selected(&panelled, &found, a, item, timebase);
         if present::unknown_end(item, of.r.source(a, of.window).provisional) {
-            sel.status = present::END_UNKNOWN.to_owned();
+            sel.end_unknown();
         }
         KeptItem {
             at,

@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use egui::text::LayoutJob;
 use egui::{FontId, Label, Rect, Response, Ui};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::sheet::{Parts, Sheet};
 use super::{Beam, Focus, HEADING, How, View, ZOOM, note_on};
@@ -14,9 +15,9 @@ use crate::shelf::act::Act;
 use crate::shelf::icons::{self, Mark};
 use crate::shelf::rows::Key as RowKey;
 use crate::shelf::{By, Did, NoteCard, Scene, Writes};
-const ABOUT: &str = "Write one of your own about it";
+const ABOUT: &str = tr_mark!("Write one of your own about it");
 const AGAIN: &str =
-    "Write one of your own about it: its program writes this one again each time it runs";
+    tr_mark!("Write one of your own about it: its program writes this one again each time it runs");
 
 /// The card of note `n`, which says `note`.
 pub(in crate::shelf) struct NoteOn<'s> {
@@ -129,7 +130,7 @@ impl One<'_> {
             ui.label(self.sheet.text(start, &p.figures, p.ink_2));
         } else if self
             .sheet
-            .when(ui, (start, long.as_deref().unwrap_or("")), ZOOM)
+            .when(ui, (start, long.as_deref().unwrap_or("")), of(ZOOM))
         {
             did.acts.push(self.zoom());
         }
@@ -142,18 +143,22 @@ impl One<'_> {
             if self.sheet.scene.notes.may_write.is_some() {
                 let tip = match note.by {
                     By::Reader => None,
-                    By::Program => Some(AGAIN),
-                    By::Agent => Some(ABOUT),
+                    By::Program => Some(of(AGAIN)),
+                    By::Agent => Some(of(ABOUT)),
                 };
                 match tip {
                     Some(tip) => {
                         let may = note.off.map_or(Ok(()), Err);
                         note_on(ui, may, tip, Writes::AboutNote, did);
                     }
-                    None => self.act(ui, (Mark::Pencil, "Change the note", Writes::Change), did),
+                    None => self.act(
+                        ui,
+                        (Mark::Pencil, tr!("Change the note"), Writes::Change),
+                        did,
+                    ),
                 }
                 if note.by != By::Program {
-                    self.act(ui, (Mark::Bin, "Remove the note", Writes::Remove), did);
+                    self.act(ui, (Mark::Bin, tr!("Remove the note"), Writes::Remove), did);
                 }
             }
             if let Some(at) = self.at() {

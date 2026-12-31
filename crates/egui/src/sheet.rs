@@ -10,6 +10,7 @@ use egui::{
     Modifiers, Order, Popup, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Stroke,
     StrokeKind, TextStyle, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
+use escapement_tickwave_words::tr;
 
 use crate::Palette;
 use crate::icons::{self, Mark};
@@ -352,7 +353,7 @@ impl<'a> Sheet<'a> {
                 }
                 let end = ui.max_rect().right() - icons::SQUARE;
                 ui.add_space(end - ui.cursor().left());
-                if icons::plain(ui, p, Mark::Shut, "Shut").clicked() {
+                if icons::plain(ui, p, Mark::Shut, tr!("Shut")).clicked() {
                     ui.close();
                 }
             })

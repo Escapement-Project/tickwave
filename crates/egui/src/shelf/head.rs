@@ -13,6 +13,7 @@ use escapement_tickwave_present::decoding::{Common, Group};
 use escapement_tickwave_present::text_file;
 use escapement_tickwave_view::readouts::format_marks;
 use escapement_tickwave_view::scale::Rounded;
+use escapement_tickwave_words::{in_english, of, tr, tr_mark, tr_n};
 
 use super::act::Act;
 use super::figured::{Figures, Of};
@@ -62,9 +63,11 @@ const MARKED: f32 = 27.0;
 /// What the find takes, as its field and its tip say.
 /// In how many columns of the recording the counts say whether a long list has a row.
 const COUNTED: i64 = 1 << 10;
-const FIND_HINT: &str = "Find anything, or a time: 260.3 ms";
-const FIND_TAKES: &str = "Words of an item, a note or a channel. Values side by side, such as \
-                          0x1A 0x20. \"Text\" in quotes is its bytes. A time with its unit.";
+const FIND_HINT: &str = tr_mark!("Find anything, or a time: 260.3 ms");
+const FIND_TAKES: &str = tr_mark!(
+    "Words of an item, a note or a channel. Values side by side, such as \
+     0x1A 0x20. \"Text\" in quotes is its bytes. A time with its unit."
+);
 
 /// Draws the list `open` in `at` where it `draws`, and goes to the row `step` says, after the
 /// selected one or before it. How tall what it holds is.
@@ -273,11 +276,11 @@ struct Head<'s> {
 impl Head<'_> {
     fn name(&self) -> &str {
         match self.open {
-            List::Find => "found",
-            List::Errors => "errors",
-            List::Notes => "notes",
-            List::Cursors => "A to B",
-            List::Pairs => "pairs",
+            List::Find => tr!("found"),
+            List::Errors => tr!("errors"),
+            List::Notes => tr!("notes"),
+            List::Cursors => tr!("A to B"),
+            List::Pairs => tr!("pairs"),
             List::Decoder(_) => self.lane.map_or("", |k| self.scene.analyses[k].name),
         }
     }
@@ -354,7 +357,8 @@ impl Head<'_> {
         if let (Some(narrow), Some(lane)) = (self.narrow(), self.lane) {
             self.narrowed(ui, narrow, lane, did);
             if narrow.lines.is_some() {
-                let on = Button::selectable(narrow.as_text, "As text").frame_when_inactive(true);
+                let on =
+                    Button::selectable(narrow.as_text, tr!("As text")).frame_when_inactive(true);
                 if ui.add(on).clicked() {
                     did.acts.push(Act::Narrow(Narrow {
                         as_text: !narrow.as_text,
@@ -364,7 +368,7 @@ impl Head<'_> {
             }
         }
         if let (List::Notes, Some(may)) = (self.open, self.scene.notes.may_write) {
-            let new = ui.add_enabled(may.is_ok(), Button::new("New…"));
+            let new = ui.add_enabled(may.is_ok(), Button::new(tr!("New…")));
             if new.clicked() {
                 did.acts.push(Act::Write(Writes::New));
             }
@@ -384,14 +388,14 @@ impl Head<'_> {
     fn ends(&self, ui: &mut Ui, from_right: bool, figures: &Figures, did: &mut Did) {
         let p = self.scene.p;
         let shut = |ui: &mut Ui, did: &mut Did| {
-            if icons::button(ui, p, Mark::Shut, "Shut the list").clicked() {
+            if icons::button(ui, p, Mark::Shut, tr!("Shut the list")).clicked() {
                 did.acts.push(Act::Toggle(self.open.clone()));
             }
         };
         let rest = |ui: &mut Ui, did: &mut Did| {
             self.output(ui, figures, did);
             if let (List::Decoder(id), Some(_)) = (self.open, self.lane) {
-                let set = ui.add(Button::new("Set up"));
+                let set = ui.add(Button::new(tr!("Set up")));
                 if set.clicked() {
                     did.acts.push(Act::SetUp(id.clone(), set));
                 }
@@ -418,16 +422,16 @@ impl Head<'_> {
         let s = self.scene;
         let mut spans = Vec::new();
         if s.cursors.is_some() {
-            spans.push((Over::Cursors, "from A to B".to_owned()));
+            spans.push((Over::Cursors, tr!("from A to B").to_owned()));
         }
         if let Some((kind, span)) = &s.session {
             let over = Over::Item(kind.clone(), span.clone());
-            spans.push((over, format!("in the {kind}")));
+            spans.push((over, tr!("in the {kind}", kind)));
         }
         match &self.state.over {
             Over::Item(kind, span) if s.session.as_ref().is_none_or(|(_, at)| at != span) => {
                 let over = Over::Item(kind.clone(), span.clone());
-                spans.push((over, format!("in the {kind}")));
+                spans.push((over, tr!("in the {kind}", kind)));
             }
             _ => {}
         }
@@ -443,7 +447,7 @@ impl Head<'_> {
             None if spans.is_empty() => 0.0,
             None => wide("▾"),
         };
-        wide("all") + wide("this window") + third + 4.0
+        wide(tr!("all")) + wide(tr!("this window")) + third + 4.0
     }
 
     /// `all | this window`, and where there are others to keep it to, a menu of them.
@@ -456,7 +460,7 @@ impl Head<'_> {
             _ => egui::CornerRadius::ZERO,
         };
         joined(ui, |ui| {
-            for (over, words) in [(Over::All, "all"), (Over::Window, "this window")] {
+            for (over, words) in [(Over::All, tr!("all")), (Over::Window, tr!("this window"))] {
                 let (first, on) = (over == Over::All, over == *now);
                 let last = !first && spans.is_empty();
                 let button = Button::selectable(on, words)
@@ -483,8 +487,8 @@ impl Head<'_> {
                     }
                 }
             });
-            let named = on.map_or("Other spans".to_owned(), |(_, words)| {
-                format!("Other spans: {words}")
+            let named = on.map_or(tr!("Other spans").to_owned(), |(_, words)| {
+                tr!("Other spans: {span}", span = words)
             });
             icons::named(&menu.0, &named);
         });
@@ -498,7 +502,7 @@ impl Head<'_> {
                 text_file(an.id, an.schema, kind) + ".txt"
             }
             (List::Decoder(id), ..) => format!("{id}.tsv"),
-            _ => format!("{}.tsv", self.name()),
+            _ => in_english(|| format!("{}.tsv", self.name())),
         }
     }
 
@@ -521,7 +525,7 @@ impl Head<'_> {
             let of = (*long, narrow, self.kinds);
             let whole = Whole::new(to, of, (self.filename(), figures.on()), self.scene);
             did.acts.push(Act::Whole(Box::new(whole)));
-        } else if let Some((file, spans)) = self.written(figures) {
+        } else if let Some((file, spans)) = in_english(|| self.written(figures)) {
             puts(ui, (to, file), spans, did);
         }
     }
@@ -617,22 +621,31 @@ impl Head<'_> {
             (name, shows(k), Pressed::Kind(kind(k)))
         }));
         let all = narrow.lines.is_none() && narrow.hidden.is_empty();
-        choices.push(("all kinds".to_owned(), all, Pressed::All));
-        choices.push(("marked only".to_owned(), narrow.marked, Pressed::Marked));
+        choices.push((tr!("all kinds").to_owned(), all, Pressed::All));
+        choices.push((
+            tr!("marked only").to_owned(),
+            narrow.marked,
+            Pressed::Marked,
+        ));
         let said = said(narrow, &choices, (0..count).filter(|&k| shows(k)).count());
         let listed: Vec<Choice<'_>> = (choices.iter())
             .map(|(name, on, _)| Choice::new(name).ticked(*on))
             .collect();
         let widest: Vec<String> = (choices.iter())
             .map(|(name, ..)| name.clone())
-            .chain([format!("{count} of {count} kinds")])
+            .chain([tr_n!(
+                count,
+                "{shows} of {kinds} kinds",
+                shows = count,
+                kinds = count
+            )])
             .collect();
-        let choose = Pick::new(ui.scope_id().with("kinds"), &*said, "Kinds", &listed)
+        let choose = Pick::new(ui.scope_id().with("kinds"), &*said, tr!("Kinds"), &listed)
             .width(pick::width(ui, &widest))
             .multi(true);
         let (button, taken) = pick::pick(ui, self.scene.p, &choose);
-        icons::named(&button, &format!("Kinds: {said}"));
-        button.on_hover_text("What the list shows");
+        icons::named(&button, &tr!("Kinds: {kinds}", kinds = said));
+        button.on_hover_text(tr!("What the list shows"));
         if let Some((_, _, pressed)) = taken.map(|k| &choices[k]) {
             did.acts.push(Act::Narrow(pressed.on(narrow, count)));
         }
@@ -674,7 +687,7 @@ impl Head<'_> {
         (spacing.interact_size.y, spacing.button_padding.y) = (CHIP, 2.0);
         if groups {
             // The way back is there however many groups come and however far they scroll.
-            let all = ("all", self.body.of);
+            let all = (tr!("all"), self.body.of);
             self.chip(ui, all, (None, 12.0.into()), did);
         }
         ScrollArea::horizontal()
@@ -799,14 +812,20 @@ impl Head<'_> {
             _ => p.ink_2,
         };
         icons::sized(ui.painter(), (Mark::Expected, 14.0), r.rect.center(), ink);
-        let name = format!("Expect these: {says}");
+        let name = tr!("Expect these: {what}", what = says);
         r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
         in_sight(ui, &r);
         let tip = match on {
             true => {
-                format!("You expect these: {says}. Press to count them as errors again.")
+                tr!(
+                    "You expect these: {what}. Press to count them as errors again.",
+                    what = says
+                )
             }
-            false => format!("{name}. They are no errors then."),
+            false => tr!(
+                "Expect these: {what}. They are no errors then.",
+                what = says
+            ),
         };
         if r.on_hover_text(tip).clicked() {
             did.acts.push(Act::Expect(group.of.clone(), !on));
@@ -830,7 +849,7 @@ impl Head<'_> {
         let long = self.body.long.as_ref().map(|(long, _)| *long);
         let bytes = long.is_some_and(|long| long.text);
         let figure = |n: usize| match bytes {
-            true => format!("{} bytes", grouped(n as u64)),
+            true => tr_n!(n, "{n} bytes", n = grouped(n as u64)),
             false => grouped(n as u64),
         };
         let known = long.is_none_or(|long| long.text || long.apart);
@@ -840,7 +859,7 @@ impl Head<'_> {
         let said = chosen.is_some_and(|g| g.count == n);
         let says = match self.body.rows.is_some() && known && !said {
             false => String::new(),
-            true if n < of => format!("{} of {}", figure(n), figure(of)),
+            true if n < of => tr!("{n} of {all}", n = figure(n), all = figure(of)),
             true if self.body.groups.is_empty() && of > 0 => figure(of),
             true => String::new(),
         };
@@ -959,12 +978,12 @@ fn said(narrow: &Narrow, choices: &[(String, bool, Pressed)], shows: usize) -> S
         .count();
     let one = (choices.iter()).find(|(_, on, p)| *on && !matches!(p, Pressed::Marked));
     let says = match one {
-        _ if shows == kinds => "all kinds".to_owned(),
+        _ if shows == kinds => tr!("all kinds").to_owned(),
         Some((name, ..)) if shows <= 1 => name.clone(),
-        _ => format!("{shows} of {kinds} kinds"),
+        _ => tr_n!(kinds, "{shows} of {kinds} kinds", shows, kinds),
     };
     match narrow.marked {
-        true => format!("marked, {says}"),
+        true => tr!("marked, {kinds}", kinds = says),
         false => says,
     }
 }
@@ -979,11 +998,14 @@ fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
         .collect();
     let choices: Vec<Choice<'_>> = read.iter().map(|&c| scene.choice(c)).collect();
     let id = ui.scope_id().with("trace");
-    let choose = Pick::new(id, scene.channel(now), "Channel", &choices)
+    let choose = Pick::new(id, scene.channel(now), tr!("Channel"), &choices)
         .current(read.iter().position(|&c| c == now));
     let (button, taken) = pick::pick(ui, p, &choose);
-    icons::named(&button, &format!("Channel: {}", scene.whole(now)));
-    button.on_hover_text("The channel of the small traces");
+    icons::named(
+        &button,
+        &tr!("Channel: {channel}", channel = scene.whole(now)),
+    );
+    button.on_hover_text(tr!("The channel of the small traces"));
     if let Some(k) = taken {
         did.acts.push(Act::Trace(read[k]));
     }
@@ -1018,13 +1040,13 @@ fn field(ui: &mut Ui, typed: &mut String, focused: &mut bool, focus: bool) {
     }
     let edit = TextEdit::singleline(typed)
         .id(id)
-        .hint_text(FIND_HINT)
+        .hint_text(of(FIND_HINT))
         .desired_width(ui.available_width().min(FIELD))
         .return_key(None);
-    let field: Response = ui.add(edit).on_hover_text(FIND_TAKES);
+    let field: Response = ui.add(edit).on_hover_text(of(FIND_TAKES));
     (ui.ctx()).accesskit_node_builder(field.id, |n| {
-        n.set_label("Find");
-        n.set_description(FIND_TAKES);
+        n.set_label(tr!("Find"));
+        n.set_description(of(FIND_TAKES));
     });
     *focused = field.has_focus();
 }

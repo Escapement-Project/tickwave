@@ -2,6 +2,7 @@
 
 use egui::accesskit::Invalid;
 use egui::{Align2, Id, Response, RichText, TextEdit, Ui, vec2};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::One;
 use crate::shelf::Did;
@@ -10,8 +11,8 @@ use crate::shelf::writing::{At, Line, Part};
 
 const TALL: f32 = 30.0;
 const BETWEEN: f32 = 5.0;
-const NAMES: &str = "Lower-case letters, digits and _, starting with a letter";
-const FIGURES: &str = "A number, then a space and its unit where it has one";
+const NAMES: &str = tr_mark!("Lower-case letters, digits and _, starting with a letter");
+const FIGURES: &str = tr_mark!("A number, then a space and its unit where it has one");
 
 /// What the reader did in one line.
 #[derive(Default)]
@@ -59,8 +60,8 @@ impl One<'_, '_> {
         let row = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = BETWEEN;
             let parts = [
-                (Part::Name, "name", "The figure's name", NAMES),
-                (Part::Is, "50 MHz", "What it is", FIGURES),
+                (Part::Name, tr!("name"), tr!("The figure's name"), of(NAMES)),
+                (Part::Is, "50 MHz", tr!("What it is"), of(FIGURES)),
             ];
             for (part, such, called, tip) in parts {
                 let id = field((key, part), self.id);
@@ -87,7 +88,7 @@ impl One<'_, '_> {
             if last {
                 ui.add_space(icons::SQUARE);
             } else {
-                got.taken = icons::plain(ui, p, Mark::Shut, "Take the figure out").clicked();
+                got.taken = icons::plain(ui, p, Mark::Shut, tr!("Take the figure out")).clicked();
             }
         });
         let line = &self.form.stated.lines()[k];

@@ -13,6 +13,7 @@ use escapement_tickwave_decode::{
     FieldId, Id, Item, KindId, LinkId, Ref, Revision, Schema, Store, Tick, Value,
 };
 use escapement_tickwave_view::format::mapping::Mapping;
+use escapement_tickwave_words::tr_n;
 use indexset::BTreeSet as Ranked;
 
 use crate::{condition, doubted};
@@ -936,7 +937,7 @@ impl Found {
     /// How many more items read it than `readers` lists, where it lists fewer.
     pub fn more_readers(&self) -> Option<String> {
         let more = self.read_by.checked_sub(self.readers.len())?;
-        (more > 0).then(|| format!("and {more} more that read it"))
+        (more > 0).then(|| tr_n!(more, "and {more} more that read it", more))
     }
 }
 
