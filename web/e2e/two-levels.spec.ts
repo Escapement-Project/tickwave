@@ -317,6 +317,38 @@ test("a capture is saved with one as the command line makes it, and a change kee
   expect(edges(cli)[0]).toContain(`${4 * PERIODS} edges, from V: high from 1.5 V, low from 1.1 V`);
 });
 
+test("one in a capture has no grip of its own: it moves and is trimmed with its trace, as Save writes it", async ({ page, browserName }) => {
+  test.setTimeout(120_000);
+  const view = await open(page, "scope.csv");
+  await expect(page.locator("#save")).toBeFocused({ timeout: 30_000 });
+  const grips = () => view.locator(".grip").evaluateAll((all) => all.map((g) => /^Move (\w+)/.exec(g.getAttribute("aria-label")!)![1]));
+  await fromRow(view, ADDING);
+  await page.locator("#derive").getByRole("button", { name: "Digital" }).click();
+  await page.locator("#derive").getByRole("button", { name: "Set its levels" }).click();
+  await counts(view, 2 * PERIODS);
+  await form(view).getByLabel("Name").fill("RX");
+  await add(view).click();
+  await expect.poll(() => rowOrder(page), { timeout: 30_000 }).toEqual(["V", "RX", "REF", "FLAT"]);
+  await expect.poll(grips).toEqual(["V", "REF", "FLAT"]);
+  await openTimes(page, "V");
+  await page.getByLabel("Move V by", { exact: true }).fill("100 us");
+  await page.getByLabel("Keep V from", { exact: true }).fill("1 ms");
+  await page.keyboard.press("Tab");
+  const lies = () => view.evaluate((v) => (v as unknown as { shape: Record<string, { offset: number; keep: { from: number } | null }> }).shape);
+  await expect.poll(async () => (await lies()).V).toMatchObject({ offset: 100, keep: { from: 1000 } });
+  expect((await lies()).RX).toEqual((await lies()).V);
+  await expect(view.locator(".hint.shown")).toContainText("Trimmed: V");
+  await page.keyboard.press("Escape");
+
+  const [d] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), page.locator("#save").click()]);
+  const [saved, cli] = [at(`moved-${browserName}.tickwave`), at(`moved-cli-${browserName}.tickwave`)];
+  await d.saveAs(saved);
+  command("convert", "csv", at("scope.csv"), "-o", cli, "--digital", "RX=V:1.1V..2.2V", "--offset", "V=100us", "--keep", "V=1ms..", "--keep", "RX=1ms..");
+  const rx = (path: string) => command("info", path).split("\n").filter((l) => /^ {2}RX /.test(l));
+  expect(rx(cli)[0]).toContain(`${2 * (PERIODS - 5)} edges`);
+  expect(rx(saved)).toEqual(rx(cli));
+});
+
 test("with one analog channel the sheet goes straight to its levels", async ({ page }) => {
   const view = await open(page, "alone.tickwave");
   await fromRow(view, ADDING);

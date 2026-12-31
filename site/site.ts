@@ -1454,13 +1454,15 @@ function openPage(): void {
     const tb = recordingTimebase;
     const shape = shapedView?.shape ?? {};
     const named = new Map(chosen.channels);
+    // A digital channel made from an analog one moves with it as Save writes it, but is cut by its own name.
+    const made = new Map(taking.taken.flatMap(({ key, derive }) => (derive?.rule === "levels" ? [[key, taking.nameOf(key)]] : [])));
     const offsets: [string, string][] = [];
     const keeps: [string, string | null, string | null][] = [];
     for (const [source, s] of Object.entries(shape)) {
-      const name = named.get(source);
-      if (!name || !tb) continue;
-      if (s.offset !== 0) offsets.push([name, settingTime(s.offset, tb)]);
-      if (s.keep) keeps.push([name, settingTime(s.keep.from, tb), settingTime(s.keep.to, tb)]);
+      const [name, cut] = [named.get(source), named.get(source) ?? made.get(source)];
+      if (!cut || !tb) continue;
+      if (name && s.offset !== 0) offsets.push([name, settingTime(s.offset, tb)]);
+      if (s.keep) keeps.push([cut, settingTime(s.keep.from, tb), settingTime(s.keep.to, tb)]);
     }
     const keepsBeginS = keeps.length > 0 ? (captureInfo?.sources?.[0]?.begin_s ?? null) : null;
     return { ...chosen, offsets, keeps, keepsBeginS };

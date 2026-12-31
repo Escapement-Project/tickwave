@@ -172,7 +172,8 @@ export class ShapingEditor {
     const channels = this.#asLoaded?.info.channels;
     if (!this.#on || !s || !channels) return [];
     return channels.flatMap(({ name }, i) => {
-      const [by, k] = [s.offsets[i], this.#derived(i) ? undefined : this.#keep.get(i)];
+      const derived = channels[i].kind === "analog" && channels[i].derived !== undefined;
+      const [by, k] = [s.offsets[i], derived ? undefined : this.#keep.get(i)];
       return by === 0 && !k ? [] : [{ channel: name, by, keep: k ? ([k.from, k.to] as const) : null }];
     });
   }
@@ -250,9 +251,9 @@ export class ShapingEditor {
     this.#host.shapeSettled();
   }
 
-  /** The channels that are none other's. */
+  /** The channels that lie by themselves. */
   get #owned(): number[] {
-    return [...(this.#asLoaded?.info.channels.keys() ?? [])].filter((i) => !this.#derived(i));
+    return [...(this.#asLoaded?.info.channels.keys() ?? [])].filter((i) => this.#leader(i) === null);
   }
 
   #data(i: number): Span {
@@ -530,18 +531,25 @@ export class ShapingEditor {
     return (this.#shaped?.offsets[i] ?? 0) - this.#alignOf(i);
   }
 
-  /** Whether channel `i` is derived from others: it has no grip or trim handles, and moves and
-   * trims with its first operand, whose samples it sits on. */
-  #derived(i: number): boolean {
-    const c = this.#asLoaded?.info.channels[i];
-    return c?.kind === "analog" && c.derived !== undefined;
+  /** The channel that channel `i` moves and is trimmed with, having no grip or trim handles: the first it
+   * is worked out from, of those recorded. Null for one that lies by itself, as in a merge a digital one
+   * made from an analog one does. */
+  #leader(i: number): number | null {
+    const channels = this.#asLoaded?.info.channels ?? [];
+    let at = i;
+    for (const _ of channels) {
+      const c = channels[at];
+      const of = c?.kind === "analog" ? c.derived?.operands[0] : c?.kind === "digital" && !this.#groupOf.has(at) ? c.levels?.of : undefined;
+      const next = of === undefined ? -1 : channels.findIndex((c) => c.name === of);
+      if (next < 0) break;
+      at = next;
+    }
+    return at === i ? null : at;
   }
 
-  /** The derived channels whose first operand is channel `i`. */
+  /** The channels that channel `i` leads. */
   #followers(i: number): number[] {
-    const channels = this.#asLoaded?.info.channels ?? [];
-    const name = channels[i]?.name;
-    return channels.flatMap((c, j) => (c.kind === "analog" && c.derived?.operands[0] === name ? [j] : []));
+    return [...(this.#asLoaded?.info.channels.keys() ?? [])].filter((j) => this.#leader(j) === i);
   }
 
   /** Another recording is asked for: what waited was for the last one, and only what the page gave
@@ -573,7 +581,7 @@ export class ShapingEditor {
     }
   }
 
-  /** Moves channel `i`, and the channels derived from it, by `by` ticks more, wherever they are, each
+  /** Moves channel `i`, and the channels it leads, by `by` ticks more, wherever they are, each
    * tick `stretch` as long as it was recorded. */
   #shift(i: number, by: number, stretch = this.#shaped?.lie(i).stretch ?? ALIKE): void {
     const s = this.#shaped;
@@ -596,7 +604,7 @@ export class ShapingEditor {
    * ticks of its source as Save rounds a move (`onSourceTicks`). */
   #moveChannel(i: number, to: number): void {
     const info = this.#asLoaded?.info;
-    if (!this.#shaped || !info || !Number.isFinite(to) || this.#derived(i)) return;
+    if (!this.#shaped || !info || !Number.isFinite(to) || this.#leader(i) !== null) return;
     this.#shift(i, onSourceTicks(Math.round(to), readingStep(info, [i])) - this.#own(i));
   }
 
@@ -609,7 +617,7 @@ export class ShapingEditor {
     if (!this.#shaped) return;
     const by = align - (this.#aligns.get(name) ?? 0);
     this.#aligns.set(name, align);
-    for (const [i, g] of this.#groupOf) if (g === name && !this.#derived(i)) this.#shift(i, by, stretch);
+    for (const [i, g] of this.#groupOf) if (g === name && this.#leader(i) === null) this.#shift(i, by, stretch);
   }
 
   /** Has group `name`, which lay at `from`, stretch about its pin so that its tick `at` comes to `to`:
@@ -644,7 +652,7 @@ export class ShapingEditor {
   /** Keeps `keep` of channel `i`'s own data, within it and at least a tick long; null keeps all. */
   #setKeep(i: number, keep: Keep | null): void {
     const c = this.#asLoaded?.info.channels[i];
-    if (!c || this.#derived(i)) return;
+    if (!c || this.#leader(i) !== null) return;
     const kept = keep && heldKeep({ from: Math.round(keep.from), to: Math.round(keep.to) }, { from: channelStart(c), to: c.end });
     for (const j of [i, ...this.#followers(i)]) {
       if (kept) this.#keep.set(j, kept);
@@ -746,7 +754,7 @@ export class ShapingEditor {
     }
     const l = this.#host.plot.layout;
     const rows = this.#on && l ? l.rows : [];
-    const shown = new Set(rows.map((r) => r.track.index).filter((i) => !this.#derived(i)));
+    const shown = new Set(rows.map((r) => r.track.index).filter((i) => this.#leader(i) === null));
     for (const [i, g] of this.#grips) {
       if (shown.has(i)) continue;
       g.remove();
@@ -760,7 +768,7 @@ export class ShapingEditor {
     }
     for (const r of rows) {
       const i = r.track.index;
-      if (this.#derived(i)) continue;
+      if (this.#leader(i) !== null) continue;
       let g = this.#grips.get(i);
       if (!g) {
         g = this.#grip(i);
