@@ -22,8 +22,8 @@ use tracing::{info, info_span};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::question::{
-    self, Last, Opened, Span, Ticks, Unknown, WRITING, Which, bytes, digital, known, past, picked,
-    without,
+    self, Last, Named, Opened, Span, Ticks, Unknown, WRITING, Which, bytes, digital, known, past,
+    picked, without,
 };
 use crate::window::within;
 use crate::words::{Values, json};
@@ -168,7 +168,10 @@ impl<W: Write> Form for Json<W> {
 
 /// Runs `tickwave edges`.
 pub fn run(asked: &EdgesArgs) -> Result<()> {
-    let of = Opened::open(&asked.recording, info_span!("edges"), 1)?;
+    let edges = asked.channels.iter().map(|c| Named::Edges(c));
+    let level_of = asked.level_of.iter().map(|c| Named::Channel(c));
+    let named: Vec<Named> = edges.chain(level_of).collect();
+    let of = Opened::of_channels(&asked.recording, info_span!("edges"), &named, &asked.window)?;
     let window = of.window(&asked.window)?;
     let span = within(window.clone(), of.rec.length());
     let wants = wants(&of, asked)?;

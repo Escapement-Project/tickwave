@@ -196,6 +196,34 @@ fn every_capture_fixture_offers_what_described_json_says() {
     report(wrong, cases.len());
 }
 
+/// What `every` reads converts as the capture does unasked, whichever way that was opened.
+#[test]
+fn every_channel_reads_as_a_conversion_of_all_reads_it() {
+    let id = |converted: Result<convert::Converted, convert::Error>| match converted {
+        Ok(c) => c.header.content_id.to_string(),
+        Err(e) => e.to_string(),
+    };
+    let settings = Settings::default();
+    let cases: Vec<Described> = cases("described.json");
+    let mut wrong = Vec::new();
+    for case in &cases {
+        let capture = capture(&case.source);
+        let named = capture.describe().unwrap().as_named();
+        let mut out = Cursor::new(Vec::new());
+        let whole = id(capture.convert(&named, None, &settings, &Quiet, &mut out));
+        for all in [true, false] {
+            let opened = capture.open(all).unwrap();
+            let mut out = Cursor::new(Vec::new());
+            let read = opened.every(&Quiet);
+            let read = id(read.and_then(|e| convert::convert(&e, &settings, &Quiet, &mut out)));
+            if read != whole {
+                wrong.push(format!("{}: {read}, expected {whole}", case.source.name));
+            }
+        }
+    }
+    report(wrong, 2 * cases.len());
+}
+
 /// The converter's settings a case asks for.
 fn settings(a: &Asked) -> Settings {
     let defaults = Settings::default();

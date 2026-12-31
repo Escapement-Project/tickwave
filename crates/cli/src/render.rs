@@ -5,6 +5,7 @@
 //! the bundled one. The drawing is the render crate's.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::io::{IsTerminal, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::{Context, Result, bail};
-use escapement_tickwave_decode::recipe::Registry;
+use escapement_tickwave_decode::recipe::{Recipe, Registry};
 use escapement_tickwave_format::annotations;
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::Header;
@@ -26,7 +27,9 @@ use tracing::{info, info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::RenderArgs;
-use crate::question::{called, digital, no_channel};
+use crate::decoders::Made;
+use crate::input::Data;
+use crate::question::{Named, called, digital, needed, no_channel};
 use crate::sidecar::{self, Note, SidecarFiles};
 use crate::words::{complain, number_of, seconds};
 
@@ -441,6 +444,43 @@ fn beside(path: &Path, sidecar: &Path, footer: &Footer) -> Option<SidecarFiles> 
     Some(files)
 }
 
+/// The recording `asked` names and its footer. Of a capture, only the channels `asked` names are converted
+/// and those its -d reads, and the last is what that makes over them all.
+fn opened(registry: &Registry, asked: &RenderArgs) -> Result<(Data, Footer, Option<Made>)> {
+    let path = &asked.recording;
+    let mut made = None;
+    let (file, _, footer, _) = crate::input::open_some(path, &mut |channels| {
+        // A sidecar is held against the whole recording.
+        if asked.sidecar.is_some() || asked.channels.is_empty() {
+            return Ok(None);
+        }
+        let mut reads = HashSet::new();
+        if !asked.decoders.is_empty() {
+            let made = made.insert(Made::over(registry, channels, &asked.decoders)?);
+            reads = made.reads();
+        }
+        let named = asked.channels.iter().chain(&asked.lengths);
+        let named: Vec<Named> = named.map(|c| Named::Channel(c)).collect();
+        reads.extend(needed(path, channels, &named)?);
+        Ok(Some(reads))
+    })?;
+    Ok((file, footer, made))
+}
+
+/// The recipe of the decoders `asked` names: `made`, where `opened` gave one.
+fn recipe(
+    registry: &Registry,
+    asked: &RenderArgs,
+    footer: &Footer,
+    made: Option<Made>,
+) -> Result<Option<Recipe>> {
+    Ok(match (made, &asked.decoders[..]) {
+        (Some(made), _) => Some(made.said()),
+        (None, []) => None,
+        (None, given) => Some(crate::decoders::recipe(registry, &footer.header, given)?),
+    })
+}
+
 /// The channels to draw, in order, and those whose pulse lengths go under them. They're the channels
 /// asked for, else the stored view's, else every one, as an inset takes them: an annotation's channels
 /// aren't the view's.
@@ -553,7 +593,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
         let reads = [Some(path), asked.sidecar.as_ref()];
         crate::output::check_or_standard(output, reads.into_iter().flatten().map(|p| &**p))?;
     }
-    let (mut file, _, footer) = crate::input::open(path)?;
+    let (mut file, footer, made) = opened(registry, &asked)?;
     let sidecar = match &asked.sidecar {
         Some(s) if found => beside(path, s, &footer).map(|files| (s.as_path(), files)),
         Some(s) => Some((
@@ -573,10 +613,7 @@ pub fn run(registry: &Registry, mut asked: RenderArgs) -> Result<()> {
             .with_context(|| format!("reading {}", s.display()))?,
         None => rec,
     };
-    let given = match &asked.decoders[..] {
-        [] => None,
-        given => Some(crate::decoders::recipe(registry, &footer.header, given)?),
-    };
+    let given = recipe(registry, &asked, &footer, made)?;
     let rec = match &given {
         Some(recipe) => rec.with_analyses(recipe.to_tables())?,
         None => rec,

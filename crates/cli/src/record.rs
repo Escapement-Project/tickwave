@@ -58,10 +58,7 @@ pub fn recipe_of(
     tables: Tables<'_>,
 ) -> Result<Recipe> {
     let (name, files): (PathBuf, SidecarFiles) = match tables {
-        Tables::Recipe(r) => {
-            let text = fs::read_to_string(r).with_context(|| format!("reading {}", r.display()))?;
-            return Recipe::parse(&text).with_context(|| format!("reading {}", r.display()));
-        }
+        Tables::Recipe(r) => return recipe_at(r),
         Tables::Given(registry, given) => {
             return crate::decoders::recipe(registry, &footer.header, given);
         }
@@ -87,6 +84,13 @@ pub fn recipe_of(
         bail!("{}: {p}", name.display());
     }
     Ok(Recipe::from_tables(&tables)?)
+}
+
+/// The recipe file at `path`.
+pub fn recipe_at(path: &Path) -> Result<Recipe> {
+    let reading = || format!("reading {}", path.display());
+    let text = fs::read_to_string(path).with_context(reading)?;
+    Recipe::parse(&text).with_context(reading)
 }
 
 /// The recording at `path`, open for decoding.

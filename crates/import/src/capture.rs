@@ -95,13 +95,26 @@ pub struct Opened<'a> {
     pub described: Described,
     capture: &'a Capture,
     /// None where the conversion reads the file itself.
-    every: Option<Box<Every>>,
+    every: Option<Box<Every<'static>>>,
 }
 
 /// Every channel, afresh each time, as `convert::convert` takes them.
-type Every = dyn Fn() -> Result<Recording, convert::Error>;
+type Every<'a> = dyn Fn() -> Result<Recording, convert::Error> + 'a;
 
 impl Opened<'_> {
+    /// Every channel under its own name, as `convert::convert` takes them. With some dropped, the
+    /// others stay on the axis of the whole capture: read by themselves, they may start and end
+    /// elsewhere.
+    pub fn every(&self, progress: &dyn Progress) -> Result<Box<Every<'_>>, convert::Error> {
+        match (&self.every, self.capture) {
+            (Some(every), _) => Ok(Box::new(every)),
+            (None, Capture::Saleae(files)) => {
+                export(files, &self.described.as_named(), None, progress)
+            }
+            (None, capture) => capture.opener(&[], None, progress),
+        }
+    }
+
     /// `Capture::convert`.
     pub fn convert<F: Write + Seek>(
         &self,
@@ -285,7 +298,7 @@ impl Capture {
     /// `describe` for a caller that converts it next. Where that takes `all` its channels, the file
     /// isn't read again; where it names some, it is, so that the others are never held.
     pub fn open(&self, all: bool) -> Result<Opened<'_>, convert::Error> {
-        let (described, every): (_, Option<Box<Every>>) = match self {
+        let (described, every): (_, Option<Box<Every<'static>>>) = match self {
             _ if !all => (self.describe()?, None),
             Self::Saleae(_) => (self.describe()?, None),
             Self::Sigrok { name, input } => {
@@ -385,13 +398,9 @@ impl Capture {
         channels: &'a [(String, String)],
         rate: Option<SampleRate>,
         progress: &dyn Progress,
-    ) -> Result<Box<dyn Fn() -> Result<Recording, convert::Error> + 'a>, convert::Error> {
+    ) -> Result<Box<Every<'a>>, convert::Error> {
         Ok(match self {
-            Self::Saleae(files) => {
-                let headers = saleae::Headers::read(files.clone(), channels, rate)?;
-                let export = convert::check_saleae(headers, progress)?;
-                Box::new(move || Ok(export.recording()))
-            }
+            Self::Saleae(files) => export(files, channels, rate, progress)?,
             Self::Sigrok { name, input } => {
                 let session = sigrok::Session::read(Arc::clone(input), name)?;
                 Box::new(move || select(session.recording(), channels))
@@ -437,6 +446,18 @@ impl Capture {
             }),
         }
     }
+}
+
+/// `Capture::opener` for a Saleae export's `files`.
+fn export(
+    files: &[saleae::ExportFile],
+    channels: &[(String, String)],
+    rate: Option<SampleRate>,
+    progress: &dyn Progress,
+) -> Result<Box<Every<'static>>, convert::Error> {
+    let headers = saleae::Headers::read(files.to_vec(), channels, rate)?;
+    let export = convert::check_saleae(headers, progress)?;
+    Ok(Box::new(move || Ok(export.recording())))
 }
 
 /// The note for a channel of `csv::Sheet::ended`.

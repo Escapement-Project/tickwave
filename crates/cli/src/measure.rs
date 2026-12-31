@@ -21,8 +21,8 @@ use tracing_indicatif::span_ext::IndicatifSpanExt;
 
 use crate::MeasureArgs;
 use crate::question::{
-    self, Class, Last, Opened, Span, Ticks, Unknown, WRITING, Which, bytes, class, factor, known,
-    not_told, past, picked, refused, without,
+    self, Class, Last, Named, Opened, Span, Ticks, Unknown, WRITING, Which, bytes, class, factor,
+    known, not_told, past, picked, refused, without,
 };
 use crate::window::within;
 use crate::words::{Values, json, shown};
@@ -162,7 +162,12 @@ struct Answer {
 
 /// Runs `tickwave measure`.
 pub fn run(asked: &MeasureArgs) -> Result<()> {
-    let of = Opened::open(&asked.recording, info_span!("measure"), 1)?;
+    let of = Opened::of_channels(
+        &asked.recording,
+        info_span!("measure"),
+        &named(asked),
+        &asked.window,
+    )?;
     let window = of.window(&asked.window)?;
     let span = within(window.clone(), of.rec.length());
     let what = What::of(&of, asked)?;
@@ -180,6 +185,16 @@ pub fn run(asked: &MeasureArgs) -> Result<()> {
     out.write_all(said.as_bytes())
         .and_then(|()| out.flush())
         .context(WRITING)
+}
+
+/// The channels `What::of` looks for, in its order.
+fn named(asked: &MeasureArgs) -> Vec<Named<'_>> {
+    if asked.between.is_some() {
+        return vec![Named::Channel(&asked.channel)];
+    }
+    let level_of = asked.level_of.iter().map(|c| Named::Channel(c));
+    let edges = [&asked.channel].into_iter().chain(&asked.after);
+    level_of.chain(edges.map(|c| Named::Edges(c))).collect()
 }
 
 /// What to measure, by the channels' indices.

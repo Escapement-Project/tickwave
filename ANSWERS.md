@@ -59,7 +59,7 @@ For `look` it's the start of the only object, and for `edges` and `measure` it's
 | `command` | `"look"`, `"edges"` or `"measure"` | the command. `look --against` says `"look"` too, and only its answer has the key `against` |
 | `recording` | object | the recording you asked about |
 | `recording.name` | string | its file's name. `look --against` puts folders in front if both files have the same name |
-| `recording.content_id` | string | what identifies its data. If you gave a capture, such as a VCD file, it's that of the recording `tickwave convert` makes of it |
+| `recording.content_id` | string or null | what identifies its data. If you gave a capture, such as a VCD file, it's that of the recording `tickwave convert` makes of it. `edges` and `measure` convert only the channels you name, and if the capture has others it's `null`, as the whole recording's isn't known |
 | `recording.ticks_per_second` | list of 2 integers | ticks per second as a fraction, the first number over the second. `[1000000000, 1]` is a tick of 1 ns |
 | `recording.length` | integer | how long it is, in ticks |
 | `asked` | object | what you asked. Each command adds keys of its own to it |

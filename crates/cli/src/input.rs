@@ -1,6 +1,7 @@
 //! What `info`, `decode`, `render` and `export` read: a recording, or a capture converted in memory
 //! for the one command.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -8,6 +9,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_format::decode::Footer;
+use escapement_tickwave_format::model::Channel;
 use escapement_tickwave_import::capture::{Capture, Described};
 use escapement_tickwave_import::convert::{self, Settings};
 use escapement_tickwave_import::input::{Input, map};
@@ -89,33 +91,57 @@ pub fn open(path: &Path) -> Result<(Data, u64, Footer)> {
 
 /// `open`, a capture converted at zstd's level `level`.
 pub fn open_at(path: &Path, level: i32) -> Result<(Data, u64, Footer)> {
+    let (data, len, footer, _) = read(path, level, &mut |_| Ok(None))?;
+    Ok((data, len, footer))
+}
+
+/// Told every channel of a capture, says which a command needs, by name: None for all of them.
+pub type Needs<'a> = dyn FnMut(&[Channel]) -> Result<Option<HashSet<String>>> + 'a;
+
+/// `open`, a capture converted without the channels that `needs` leaves out. The others are as they
+/// are among all of them. Last, whether it's partial: its content id is then no other recording's.
+pub fn open_some(path: &Path, needs: &mut Needs) -> Result<(Data, u64, Footer, bool)> {
+    read(path, LEVEL, needs)
+}
+
+fn read(path: &Path, level: i32, needs: &mut Needs) -> Result<(Data, u64, Footer, bool)> {
     if is_recording(path) {
         let (file, len, footer) = read_footer(path)?;
-        return Ok((Data::File(file), len, footer));
+        return Ok((Data::File(file), len, footer, false));
     }
     let capture = capture_at(path)?;
     let opened = capture.open(true).with_context(|| reading(path))?;
     let described = &opened.described;
     report_skipped(&described.skipped);
     let line = line(&capture, described, path);
-    let channels = match &capture {
-        Capture::Saleae(_) => described.as_named(),
-        _ => Vec::new(),
+    let failed = |e: convert::Error| {
+        let e = match e {
+            convert::Error::Saleae(saleae::Error::NoRate(_)) => {
+                anyhow::anyhow!("{e}, by converting it first: {line} --rate <RATE>")
+            }
+            e => e.into(),
+        };
+        e.context(reading(path))
+    };
+    let bars = Bars::default();
+    let every = opened.every(&bars).map_err(failed)?;
+    let channels = every().map_err(failed)?.channels;
+    // Where it names none that is there, what reads them says so.
+    let needed = needs(&channels)?.filter(|n| channels.iter().any(|c| n.contains(&c.name)));
+    let taken = |c: &Channel| needed.as_ref().is_none_or(|n| n.contains(&c.name));
+    let partial = !channels.iter().all(taken);
+    drop(channels);
+    let part = || {
+        let mut all = every()?;
+        all.channels.retain(taken);
+        Ok(all)
     };
     let mut out = Cursor::new(Vec::new());
     let settings = Settings {
         level,
         ..Settings::default()
     };
-    let converted = opened
-        .convert(&channels, None, &settings, &Bars::default(), &mut out)
-        .map_err(|e| match e {
-            convert::Error::Saleae(saleae::Error::NoRate(_)) => {
-                anyhow::anyhow!("{e}, by converting it first: {line} --rate <RATE>")
-            }
-            e => e.into(),
-        })
-        .with_context(|| reading(path))?;
+    let converted = convert::convert(&part, &settings, &bars, &mut out).map_err(failed)?;
     report_rate(&converted.header);
     report_notes(&described.notes);
     info!(
@@ -127,7 +153,7 @@ pub fn open_at(path: &Path, level: i32) -> Result<(Data, u64, Footer)> {
     let bytes: Arc<[u8]> = out.into_inner().into();
     let len = bytes.len() as u64;
     let footer = Footer::parse(&bytes, len).with_context(|| reading(path))?;
-    Ok((Data::Memory(Cursor::new(bytes)), len, footer))
+    Ok((Data::Memory(Cursor::new(bytes)), len, footer, partial))
 }
 
 /// The recording at `path`, open, its length, and its footer, read from its end. A capture there is

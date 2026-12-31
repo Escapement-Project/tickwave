@@ -1,5 +1,5 @@
-//! `tickwave info`, `decode`, `render` and `export` on a capture: what they give of the recording
-//! `tickwave convert` makes of it, with nothing written beside it.
+//! The commands that take a capture: what they give of the recording `tickwave convert` makes of it, with
+//! nothing written beside it, and of the channels a question names, which are all it converts.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -130,6 +130,8 @@ fn a_sidecar_names_the_recording_a_capture_converts_to() {
     };
     let (ok, out, err) = write("a.tickwave");
     assert!(ok && out.starts_with("clock/"), "{out}{err}");
+    let sidecar = ["--sidecar", sidecar.to_str().unwrap()];
+    succeeds(&[&["render", &capture, "--channel", "D1"], &sidecar[..]].concat());
     let (ok, _, err) = write("b.tickwave");
     assert!(!ok && err.contains("b.tickwave"), "{err}");
 }
@@ -235,5 +237,251 @@ fn a_name_the_capture_has_not_is_refused_with_those_it_has() {
         assert!(!ok, "{kind}");
         let said = format!("no channel \"CLOCK\"; the source has {has}");
         assert!(err.contains(&said), "{kind}: {err}");
+    }
+}
+
+/// A capture, the recording its `convert` line makes of it, and that one's content id.
+struct Kept {
+    dir: tempfile::TempDir,
+    capture: String,
+    recording: String,
+    id: String,
+}
+
+impl Kept {
+    fn of(name: &str, write: impl FnOnce(&Path) -> String) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let capture = write(dir.path());
+        let (_, said) = succeeds(&["info", &capture]);
+        let line = line(&said);
+        succeeds(&line);
+        let recording = line.last().unwrap().to_string();
+        let (info, _) = succeeds(&["info", "--json", &recording]);
+        let info: serde_json::Value = serde_json::from_str(&info).expect(name);
+        let id = info["header"]["content_id"].as_str().unwrap().to_owned();
+        Self {
+            dir,
+            capture,
+            recording,
+            id,
+        }
+    }
+
+    fn copied(from: &str, name: &str) -> Self {
+        Self::of(name, |dir| copied(from, dir, name))
+    }
+
+    /// What `args` gives of `file`, without its name and its content id: whether it succeeds, its answer,
+    /// and what it says after the line that a capture was converted.
+    fn told(&self, file: &str, args: &[&str]) -> (bool, String, String) {
+        let (ok, out, err) = tickwave(&[&args[..1], &[file], &args[1..]].concat());
+        let name = Path::new(file).file_name().unwrap().to_str().unwrap();
+        let out = (out.replace(name, "FILE"))
+            .replace(&format!("\"{}\"", self.id), "null")
+            .replace(&format!(", {}", self.id), "");
+        let after = err.rsplit_once(" To keep the recording: ");
+        let err = after.map_or(&*err, |(_, line)| line.split_once('\n').unwrap().1);
+        // Only a recording can hold a decode record, and is told of it.
+        let err = err.lines().filter(|l| !l.contains("decode record"));
+        let err: Vec<String> = err.map(|l| l.replace(file, "FILE")).collect();
+        (ok, out, err.join("\n"))
+    }
+
+    fn answers_as_kept(&self, args: &[&str]) {
+        let kept = self.told(&self.recording, args);
+        assert_eq!(self.told(&self.capture, args), kept, "{args:?}");
+    }
+}
+
+/// The recording's length and where its axis starts are the whole capture's: `digital_4_0` alone would
+/// start 30 ms later.
+#[test]
+fn the_channels_a_question_names_answer_as_they_do_among_all() {
+    for (from, name, [one, other]) in [
+        ("import/demo-mixed.sr", "a.sr", ["D1", "A0"]),
+        ("import/demo-mixed.sr", "a.sr", ["A1", "D3"]),
+        ("import/demo-logic.vcd", "a.vcd", ["D1", "libsigrok.D3"]),
+        ("import/empty-cells.csv", "a.csv", ["rst", "en"]),
+        ("import/empty-cells.csv", "a.csv", ["vdd", "clk"]),
+        (
+            "saleae/identify-swd",
+            "rig.v2",
+            ["digital_3_2", "digital_3_1"],
+        ),
+        (
+            "saleae/session50-cut",
+            "rig.v2",
+            ["analog_1", "digital_4_0"],
+        ),
+        (
+            "saleae/two-starts",
+            "rig.v2",
+            ["digital_4_0", "digital_3_0"],
+        ),
+    ] {
+        let k = Kept::copied(from, name);
+        let line = |c: &str| format!("uart:line={c},baud=9600");
+        for args in [
+            &["edges", one][..],
+            &["edges", &format!("{one}:rise"), "--json"],
+            &["edges", other, "--level-of", one, "--json"],
+            &["measure", one, "--json"],
+            &["measure", one, "--between", "0.5..1.5", "--json"],
+            &["measure", one, "--after", &format!("{other}:edge")],
+            &["measure", one, "--level-of", other],
+            &["decode", "-d", &line(one), "--json"],
+            &["decode", "-d", "uart:baud=9600", "--list"],
+            &["decode", "-d", &line(one), "-d", &line(other)],
+            &["render", "--channel", one, "-d", "uart:baud=9600"],
+            &["render", "--channel", one, "--lengths", other],
+        ] {
+            k.answers_as_kept(args);
+        }
+    }
+    let k = Kept::copied("saleae/two-starts", "rig.v2");
+    let alone = k.dir.path().join("alone.tickwave");
+    let alone = alone.to_str().unwrap();
+    let only = ["--channel", "digital_4_0=digital_4_0", "-o", alone];
+    succeeds(&[&["convert", "saleae", &k.capture], &only[..]].concat());
+    let edges = ["edges", "digital_4_0"];
+    assert_ne!(k.told(alone, &edges).1, k.told(&k.capture, &edges).1);
+}
+
+/// `$var` lines for each of `names`, with its scope before a dot, and an edge of each.
+fn scoped(names: &[&str]) -> String {
+    let mut text = "$timescale 1 ns $end\n".to_owned();
+    for (code, name) in ('!'..).zip(names) {
+        let (scope, name) = name.split_once('.').unwrap_or(("", name));
+        let var = format!("$var wire 1 {code} {name} $end\n");
+        text += &match scope {
+            "" => var,
+            _ => format!("$scope module {scope} $end\n{var}$upscope $end\n"),
+        };
+    }
+    text += "$enddefinitions $end\n#0\n";
+    for level in 0..2 {
+        for (k, code) in ('!'..).take(names.len()).enumerate() {
+            text += &format!("#{}\n{level}{code}\n", level * 10 + k);
+        }
+    }
+    text + "#30\n"
+}
+
+/// Of the channels taken alone, `X:rise` would be `a.X:rise`, and `a.CS` SPI's.
+#[test]
+fn a_name_means_the_channel_it_means_among_all() {
+    let k = Kept::of("a.vcd", |dir| {
+        let path = dir.join("a.vcd");
+        let names = [
+            "a.X:rise", "b.X:rise", "X", "a.SCL", "b.SCL", "a.TX", "TX", "a.CS", "b.CS",
+        ];
+        fs::write(&path, scoped(&names)).unwrap();
+        path.to_str().unwrap().to_owned()
+    });
+    for args in [
+        &["edges", "X:rise", "--level-of", "a.X:rise"][..],
+        &["edges", "TX", "--json"],
+        &["edges", "a.TX", "TX"],
+        &["edges", "a.SCL:fall"],
+        &["edges", "SCL"],
+        &["edges", "a.SCL", "--level-of", "SCL"],
+        &["edges", "a.X:rise"],
+        &["edges", "X", "--level-of", "X:fall"],
+        &["measure", "X:rise", "--level-of", "a.X:rise"],
+        &["measure", "SCL", "--between", "0..1"],
+        &["decode", "-d", "uart:line=a.CS", "-d", "spi:SCK=X,MOSI=TX"],
+        &[
+            "render",
+            "--channel",
+            "X",
+            "-d",
+            "uart:line=a.CS",
+            "-d",
+            "spi:SCK=X,MOSI=TX",
+        ],
+    ] {
+        k.answers_as_kept(args);
+    }
+}
+
+#[test]
+fn a_name_the_capture_has_not_is_refused_before_it_is_converted() {
+    let k = Kept::copied("import/demo-logic.sr", "a.sr");
+    for args in [
+        &["edges", "NOPE"][..],
+        &["edges", "D1", "NOPE:rise"],
+        &["edges", "D1", "--level-of", "D1:rise"],
+        &["measure", "NOPE"],
+        &["measure", "D1", "--after", "NOPE:rise"],
+        &["measure", "NOPE", "--between", "0..1"],
+        &["decode", "-d", "uart:line=NOPE,baud=9600"],
+        &["render", "--channel", "NOPE"],
+        &["render", "--channel", "D1", "--lengths", "NOPE"],
+        &["render", "--channel", "D1", "-d", "uart:line=NOPE"],
+    ] {
+        k.answers_as_kept(args);
+        let file = [&args[..1], &[&k.capture], &args[1..]].concat();
+        let (ok, _, err) = tickwave(&file);
+        assert!(!ok && !err.contains("converted"), "{args:?}: {err}");
+    }
+}
+
+/// It's of the recording `tickwave convert` makes, so it isn't said where only some of its channels were
+/// read.
+#[test]
+fn the_content_id_is_the_whole_recordings_or_none() {
+    let k = Kept::copied("saleae/two-starts", "rig");
+    let all = ["digital_3_0", "digital_4_0"];
+    let sidecar = k.dir.path().join("s.toml");
+    let head = format!(
+        "format = \"tickwave-annotations/1.1\"\nrecording_id = {:?}\n",
+        k.id
+    );
+    let note = "[[annotation]]\nid = \"here\"\nkind = \"note\"\nstart = 5\nend = 90\n";
+    fs::write(&sidecar, head + note).unwrap();
+    let noted = ["--window", "@here", "--sidecar", sidecar.to_str().unwrap()];
+    for command in ["edges", "measure"] {
+        let of = |args: &[&str]| {
+            let args = [&[command, &k.capture], args].concat();
+            let (json, _) = succeeds(&[&args[..], &["--json"]].concat());
+            let first = json.lines().next().unwrap();
+            let first: serde_json::Value = serde_json::from_str(first).unwrap();
+            let heading = succeeds(&args).0.lines().next().unwrap().to_owned();
+            (first["recording"]["content_id"].clone(), heading)
+        };
+        let (id, heading) = of(&all[..1]);
+        assert!(id.is_null(), "{id}");
+        assert_eq!(heading, "# rig: 50 ms, ticks of 1 ns");
+        for whole in [
+            [&all[..1], &["--level-of"], &all[1..]].concat(),
+            [&all[..1], &noted].concat(),
+        ] {
+            let (id, heading) = of(&whole);
+            assert_eq!(id, *k.id, "{whole:?}");
+            assert!(heading.ends_with(&k.id), "{heading}");
+        }
+    }
+}
+
+/// The encoder refuses two channels of one name, so an answer shows that they weren't converted.
+#[test]
+fn a_channel_no_question_names_is_not_converted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.vcd");
+    let clock = |name| (name, false, vec![10, 20, 30]);
+    let channels = [clock("CLK"), clock("DUP"), clock("DUP")];
+    fs::write(&path, common::vcd(&channels, 40)).unwrap();
+    let path = path.to_str().unwrap();
+    for args in [
+        &["edges", path, "CLK"][..],
+        &["measure", path, "CLK"],
+        &["decode", path, "-d", "clock:clock=CLK"],
+        &["render", path, "--channel", "CLK"],
+    ] {
+        succeeds(args);
+    }
+    for args in [&["edges", path, "top.DUP"][..], &["info", path]] {
+        let (ok, _, err) = tickwave(args);
+        assert!(!ok && err.contains("another channel has its name"), "{err}");
     }
 }

@@ -8,6 +8,15 @@
   with the recording, in the app or the browser. Give `--module` again for another file. `tickwave-viewer`
   takes it too.
 
+### The command line
+
+- **A question about one wire of a large capture is answered sooner.** `edges`, `measure`, `decode` with `-d`
+  or `--recipe`, and `render --channel` convert only the channels they need. On a session of 16 wires that
+  takes about an eighth of the time and a third of the memory.
+- A name that the capture doesn't have is refused before anything is converted.
+- In the JSON of `edges` and `measure`, `recording.content_id` is `null` for a capture with channels that you
+  didn't name.
+
 ## v0.5.0
 
 ### Both viewers
