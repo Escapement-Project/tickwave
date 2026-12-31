@@ -160,7 +160,7 @@ export class BesideRows {
     [this.#starts.hidden, this.#figures.hidden] = [words.length > 0, words.length === 0];
     if (this.#figures.dataset.says !== words.join()) {
       this.#figures.dataset.says = words.join();
-      this.#figures.replaceChildren(...words.map((w) => new Option(w)));
+      this.#figures.replaceChildren(...words.map((w) => new Option(saidOf(w))));
     }
     if (words.length > 0) this.#figures.selectedIndex = this.#figure;
     const was = this.#over;

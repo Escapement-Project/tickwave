@@ -95,6 +95,9 @@ export interface Setup {
   rows(at: PersistenceAnchor): readonly string[];
   /** That view, with what is usual of what it is taken at. */
   alone(holds: Holds, at: PersistenceAnchor, usual: Usual): DeclaredPersistence | null;
+  /** What the view that shows is of, where there is nothing to press: "At every rise of SCL", its label
+   * before that, and after it what no control of it shows. Null where none shows. */
+  said(): string | null;
   /** "every rise of SCL", or by the wire's `whole` name, and "SCL rises" for `n` of them. */
   every(at: PersistenceAnchor, whole?: boolean): string;
   many(at: PersistenceAnchor, n: number): string;

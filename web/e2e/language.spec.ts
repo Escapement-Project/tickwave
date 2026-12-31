@@ -5,12 +5,12 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tickwaveCommand } from "../test/cli.ts";
-import { list, tool } from "./shelf.ts";
+import { inHead, list, openList, tool } from "./shelf.ts";
 
 const PAGE = "/dist/site/open.html";
 const MARKED: unknown = JSON.parse(execFileSync("python3", ["../.github/scripts/words.py", "marked"], { encoding: "utf8" }));
 
-const speak = (page: Page) => page.addInitScript((language) => void Object.assign(globalThis, { [Symbol.for("tickwave.language")]: language }), MARKED);
+const speak = (page: Page, language = MARKED) => page.addInitScript((language) => void Object.assign(globalThis, { [Symbol.for("tickwave.language")]: language }), language);
 /** Where what `button` downloads is. */
 const saved = async (page: Page, button: Locator): Promise<string> => {
   const [d] = await Promise.all([page.waitForEvent("download"), button.click()]);
@@ -48,4 +48,46 @@ test("the workers say theirs in it, and a merge and a list are saved in English"
   const table = readFileSync(await saved(page, list(view).getByRole("button", { name: "⟦Download the rows⟧" })), "utf8");
   expect(table).toContain("at A");
   expect(table).not.toMatch(/[⟦⟧]/);
+});
+
+test("the figure beside a list is the one chosen where two have one word, and a table has it in English", async ({ page }) => {
+  await speak(page, { language: "de", texts: { least: "Grenze", most: "Grenze" } });
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles("fixtures/energy.tickwave");
+  const view = page.locator("tickwave-view");
+  await openList(view, "notes");
+  await inHead(view, "beside").selectOption({ label: "V" });
+  const figure = inHead(view, "figure");
+  await expect(figure.locator("option")).toHaveText(["as it starts", "Grenze", "Grenze", "mean", "integral"]);
+  const heads: string[] = [];
+  for (const index of [1, 2]) {
+    await figure.selectOption({ index });
+    heads.push(readFileSync(await saved(page, list(view).getByRole("button", { name: "Download the rows" })), "utf8").split("\n")[0]);
+  }
+  expect(heads.map((h) => h.split("\t").at(-1))).toEqual(["V least (V)", "V most (V)"]);
+});
+
+test("a decoder's flag goes back to the recording's in any language", async ({ page }) => {
+  await speak(page);
+  await page.goto(PAGE);
+  const id = /blake3:\w+/.exec(execFileSync(...tickwaveCommand("info", "fixtures/uart.tickwave"), { encoding: "utf8" }))![0];
+  const hand = Buffer.from(`format = "tickwave-annotations/1.1"\nrecording_id = "${id}"\n\n[[decode]]\nid = "uart"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\nsettings = { measure = true }\n`);
+  await page.locator("#files").setInputFiles([{ name: "uart.tickwave", mimeType: "", buffer: readFileSync("fixtures/uart.tickwave") }, { name: "uart.annotations.toml", mimeType: "text/plain", buffer: hand }]);
+  const view = page.locator("tickwave-view");
+  await view.locator(".track-name > button.name").last().click();
+  const form = view.locator(".decoder-dialog");
+  const flag = form.getByRole("checkbox").first();
+  await expect(flag).toBeChecked();
+  await flag.uncheck();
+  await expect(form.locator(".recorded")).toHaveText("⟦recording's: ⟦on⟧⟧");
+  await form.locator('[data-key="form theirs"]').click();
+  await expect(flag).toBeChecked();
+});
+
+test("a language with a blank, or with words that lack a part, says that text in English and opens a recording", async ({ page }) => {
+  const [hint, find] = ["With {shift} it moves along, and with {command} it zooms", "find"];
+  await speak(page, { language: "de", texts: { [hint]: "Mit {shift} wird verschoben", [find]: "", Close: "Schließen" } });
+  await page.goto(`${PAGE}?src=/fixtures/energy.tickwave`);
+  await expect(page.locator("tickwave-view").locator('[part~="foot-button"][data-key="find"]')).toContainText(find);
+  await expect(page.locator("#settings .zoom-key")).toHaveText(/Ctrl|⌘/);
 });

@@ -22,7 +22,7 @@ use escapement_tickwave_view::readouts::{PeriodCounter, PeriodStats};
 use escapement_tickwave_view::{
     self as view, Cache, ChannelKind, ChannelStatistics, Error, Fetch, Held, Listed, Overview,
 };
-use escapement_tickwave_words::of;
+use escapement_tickwave_words::in_english;
 use js_sys::{Array, Float32Array, Float64Array, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 
@@ -501,17 +501,18 @@ impl Recording {
             return JsValue::UNDEFINED;
         };
         let (names, unit) = view::statistics_names(&c.unit);
-        let words = Figure::ALL.map(|f| f.word(&c.unit));
-        let figures = [of(STARTS)].into_iter().chain(words);
+        // In English, for the page to say: a table that it copies has them so.
+        let (words, orders) = in_english(|| {
+            let words = Figure::ALL.map(|f| f.word(&c.unit));
+            (words, order_names(&c.unit))
+        });
+        let figures = [STARTS].into_iter().chain(words);
         let list = |all: &mut dyn Iterator<Item = JsValue>| all.collect::<Array>().into();
         object([
             ("names", list(&mut names.into_iter().map(JsValue::from))),
             ("unit", unit.into()),
             ("figures", list(&mut figures.map(JsValue::from))),
-            (
-                "orders",
-                list(&mut order_names(&c.unit).into_iter().map(JsValue::from)),
-            ),
+            ("orders", list(&mut orders.into_iter().map(JsValue::from))),
         ])
     }
 

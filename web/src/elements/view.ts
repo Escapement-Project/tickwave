@@ -1721,15 +1721,15 @@ export class TickwaveView extends TickwaveElement {
     return table.label ?? `${every.charAt(0).toUpperCase()}${every.slice(1)}`;
   }
 
-  /** What the persistence view that shows is of, where there is nothing to press: "At every rise of SCL",
-   * its label before that, and after it what no control of it shows. */
+  /** What the persistence view that shows is of, as `Setup.said` has it. */
   #laidOver(): string {
-    const { setup, stand } = this.#lays;
+    const said = this.#lays.setup?.said();
+    if (said) return said;
     const table = this.#lays.table(this.#persistence.id!)?.table;
     if (!table) return "";
-    const every = setup?.every(table.anchor) ?? this.#takenAt(table, false);
-    const at = every === null ? this.#called(table) : table.label ? tr("{label}, at {every}", { label: table.label, every }) : tr("At {every}", { every });
-    return stand?.besides ? `${at}, ${stand.besides}` : at;
+    const every = this.#takenAt(table, false);
+    if (every === null) return this.#called(table);
+    return table.label ? tr("{label}, at {every}", { label: table.label, every }) : tr("At {every}", { every });
   }
 
   /** What view `table` is taken at: "every rise of SCL", or `several`, "SCL rises". */

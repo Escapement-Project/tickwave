@@ -9,6 +9,7 @@ use escapement_tickwave_present::persistence::{
     Anchor, By, Filed, Holds, Usual, View, Views, renamed, written,
 };
 use escapement_tickwave_view::format::annotations::persistence::Persistence;
+use escapement_tickwave_words::in_english;
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -140,6 +141,16 @@ impl Persistences {
         let by = if whole { By::Whole } else { By::Shown };
         let at = serde_json::from_str(at).map_err(js)?;
         Ok(self.holds.every(&at, by))
+    }
+
+    /// What the view that shows is, for a picture or a print, where nothing can be pressed; in English
+    /// for a file.
+    pub fn said(&self, english: bool) -> Option<String> {
+        let table = &self.views.shown()?.table;
+        Some(match english {
+            true => in_english(|| self.holds.said(table, By::Shown)),
+            false => self.holds.said(table, By::Shown),
+        })
     }
 
     pub fn many(&self, at: &str, n: f64) -> Result<String, JsError> {

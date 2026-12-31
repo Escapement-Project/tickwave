@@ -8,6 +8,7 @@ import type { Ask, Holds, Kept, Setup, Stand } from "../elements/laying.ts";
 import type { Ticks } from "../elements/showing.ts";
 import { loaderOf } from "../module.ts";
 import type { Ratio } from "../source.ts";
+import { spoken } from "../tr.ts";
 import type { LaidTable } from "./protocol.ts";
 
 /** One recording's, once `loadLaid` has resolved. */
@@ -34,6 +35,10 @@ export class Laid implements Setup {
     const { views } = alone.ask({ measured: usual });
     alone.free();
     return views[0]?.table ?? null;
+  }
+
+  said(): string | null {
+    return this.#views.said(spoken() === null) ?? null;
   }
 
   every(at: PersistenceAnchor, whole = false): string {
