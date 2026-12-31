@@ -41,6 +41,7 @@
 - **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down
   to 0.8 V. So you can decode a line that you recorded with an analog channel, list its edges and time
   them. It takes a `--sensor`'s channel too, a `--power`'s or a `--difference`'s.
+- `bundle` with very many notes is several times faster on a processor with several cores.
 
 ### Recordings and sidecars
 
@@ -56,6 +57,8 @@
   A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
   for words of your own, and `ChannelRow::of` takes them.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
+- `format`'s `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the
+  annotations how many are done.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them.
 - **`look`.** `names` says what the channels of a recording show under.

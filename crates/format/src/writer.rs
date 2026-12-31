@@ -277,8 +277,17 @@ pub enum Threads {
 }
 
 impl Threads {
+    /// Rayon's too, but in WASM, which has none.
+    pub const fn usual() -> Self {
+        if cfg!(target_family = "wasm") {
+            Threads::Caller
+        } else {
+            Threads::Pool
+        }
+    }
+
     /// The most frames compressing on other threads at once.
-    fn most_elsewhere(self) -> usize {
+    pub(crate) fn most_elsewhere(self) -> usize {
         match self {
             Threads::Pool => 2 * rayon::current_num_threads().max(1) + 2,
             Threads::Caller => 0,
@@ -989,20 +998,33 @@ pub(crate) fn write_part_record(
     span: (i64, i64),
     level: i32,
 ) -> Result<PartRow, WriteError> {
-    let frame = compress(raw, level)?;
+    Ok(write_part_frame(
+        out,
+        at,
+        raw.len() as u32,
+        span,
+        &compress(raw, level)?,
+    ))
+}
+
+/// A part record of `frame`, which holds `decoded_length` bytes that cover `span`, appended to `out`
+/// as `write_part_record` does.
+pub(crate) fn write_part_frame(
+    out: &mut Vec<u8>,
+    at: u64,
+    decoded_length: u32,
+    span: (i64, i64),
+    frame: &[u8],
+) -> PartRow {
     let row = PartRow {
         offset: at + out.len() as u64 + (record::PAYLOAD_AT + 4) as u64,
         length: frame.len() as u32,
-        decoded_length: raw.len() as u32,
+        decoded_length,
         start: span.0,
         end: span.1,
     };
-    record::write(
-        out,
-        Kind::Part,
-        &[&(raw.len() as u32).to_le_bytes(), &frame],
-    );
-    Ok(row)
+    record::write(out, Kind::Part, &[&decoded_length.to_le_bytes(), frame]);
+    row
 }
 
 /// The name a bundle gives its files where a writer that took annotations is asked for none:

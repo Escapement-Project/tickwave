@@ -114,7 +114,6 @@
   "crates/format/src/annotations/overlays.rs overlay": 86,
   "crates/format/src/annotations/persistence.rs table": 180,
   "crates/format/src/annotations/view.rs view": 82,
-  "crates/format/src/bundle.rs bundled_tail": 137,
   "crates/format/src/decode.rs Footer::check_blocks": 83,
   "crates/format/src/decode.rs Footer::list_page": 107,
   "crates/format/src/decode.rs Footer::load_list": 94,
