@@ -1,13 +1,14 @@
 // The persistence views of a recording as its reader has them, in the converter's module, which the
 // Open page has anyway: crates/convert-wasm/src/persistences.rs has the calls.
 
-import init, { Persistences, renamedPersistences } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
+import init, { Persistences, renamedPersistences, speak } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import type { DeclaredPersistence, PersistenceAnchor } from "../annotations.ts";
 import type { Usual } from "../decode/protocol.ts";
 import type { Ask, Holds, Kept, Setup, Stand } from "../elements/laying.ts";
 import type { Ticks } from "../elements/showing.ts";
-import { moduleAt } from "../module.ts";
+import { loaderOf } from "../module.ts";
 import type { Ratio } from "../source.ts";
+import { spoken } from "../tr.ts";
 import type { LaidTable } from "./protocol.ts";
 
 /** One recording's, once `loadLaid` has resolved. */
@@ -34,6 +35,10 @@ export class Laid implements Setup {
     const { views } = alone.ask({ measured: usual });
     alone.free();
     return views[0]?.table ?? null;
+  }
+
+  said(): string | null {
+    return this.#views.said(spoken() === null) ?? null;
   }
 
   every(at: PersistenceAnchor, whole = false): string {
@@ -68,9 +73,5 @@ export function renamed(tables: readonly DeclaredPersistence[], channels: Readon
   return JSON.parse(renamedPersistences(JSON.stringify(tables), JSON.stringify(Object.fromEntries(channels)), JSON.stringify(decoders)));
 }
 
-const module = moduleAt(new URL("./tickwave-convert.wasm", import.meta.url));
-
 /** Loads the module, once. */
-export async function loadLaid(): Promise<void> {
-  await init({ module_or_path: await module() });
-}
+export const loadLaid = loaderOf(new URL("./tickwave-convert.wasm", import.meta.url), init, speak);

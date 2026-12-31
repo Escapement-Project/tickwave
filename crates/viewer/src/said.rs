@@ -1,6 +1,7 @@
 //! What there is to say of what a tab has open, and what the reader can do about it.
 
 use eframe::egui::Context;
+use escapement_tickwave_words::{Marked, tr};
 
 use crate::command::{Command, Next};
 
@@ -27,7 +28,7 @@ impl Said {
 
 /// A sidecar's problems: what they came to, a line for each, and where it is.
 pub struct Listed<'a> {
-    pub lead: &'a str,
+    pub lead: Marked,
     pub lines: &'a [String],
     pub at: String,
 }
@@ -37,7 +38,7 @@ pub struct Listed<'a> {
 pub enum Way {
     StopRepair,
     /// Why no copy can be repaired now, where none can.
-    Repair(Option<&'static str>),
+    Repair(Option<Marked>),
     /// An address that opens.
     Stop,
     /// A capture that converts.
@@ -48,14 +49,14 @@ pub enum Way {
 impl Way {
     pub fn words(self) -> &'static str {
         match self {
-            Way::StopRepair => "Stop repair",
-            Way::Repair(_) => "Repair a copy",
-            Way::Stop => "Stop",
-            Way::Cancel | Way::CancelSave => "Cancel",
+            Way::StopRepair => tr!("Stop repair"),
+            Way::Repair(_) => tr!("Repair a copy"),
+            Way::Stop => tr!("Stop"),
+            Way::Cancel | Way::CancelSave => tr!("Cancel"),
         }
     }
 
-    pub fn off(self) -> Option<&'static str> {
+    pub fn off(self) -> Option<Marked> {
         match self {
             Way::Repair(off) => off,
             _ => None,
@@ -63,7 +64,7 @@ impl Way {
     }
 
     pub fn says(self) -> Option<&'static str> {
-        let copies = "What there is, as a finished recording. This one stays as it is";
+        let copies = tr!("What there is, as a finished recording. This one stays as it is");
         matches!(self, Way::Repair(_)).then_some(copies)
     }
 

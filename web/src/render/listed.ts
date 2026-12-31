@@ -6,6 +6,7 @@ import type { ViewRow } from "../rows.ts";
 import type { Palette } from "../palette.ts";
 import { grown } from "./heights.ts";
 import { elide, elideName } from "./fit.ts";
+import { of } from "../tr.ts";
 
 /** A row of a view: one of rows.ts's, or under the digital channel `of`, how long each of its pulses lasts;
  * or where a digital channel is being made from the analog one `of`, the form that makes it. */
@@ -231,10 +232,11 @@ export function drawNames(d: DrawNames): ReadonlySet<string> {
     // Beside a reading, what stands after the name shows whole or not at all, so that it stays as it
     // is while the figures come and go.
     const quiet = (s: string) => d.measure(s, quietFont);
-    if (line.beside && (reading === 0 || quiet(line.beside) <= end - at)) {
+    const said = line.row.kind === "lengths" ? of(line.beside) : line.beside;
+    if (said && (reading === 0 || quiet(said) <= end - at)) {
       ctx.font = quietFont;
       ctx.fillStyle = p.ink2;
-      const beside = elide(line.beside, end - at, quiet, 2);
+      const beside = elide(said, end - at, quiet, 2);
       if (beside) {
         ctx.fillText(beside, at, base);
         at += quiet(beside) + GAP;

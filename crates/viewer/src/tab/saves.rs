@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::{Pending, Stopped};
+use escapement_tickwave_words::{of, tr};
 
 use super::Tab;
 use crate::annotation_edit::{Elsewhere, NOTHING_TO_SAVE};
@@ -34,11 +35,14 @@ impl Tab {
             return self.export(ctx, to.with_file_name(name), contents);
         }
         let (title, kinds) = match &contents {
-            Contents::Picture(taken) => ("Save a picture of the plot", taken.kinds().collect()),
-            Contents::Text(_) if name.ends_with(".tsv") => {
-                ("Save decoded data", vec![("Tab-separated values", "tsv")])
+            Contents::Picture(taken) => {
+                (tr!("Save a picture of the plot"), taken.kinds().collect())
             }
-            Contents::Text(_) => ("Save decoded data", vec![("Text", "txt")]),
+            Contents::Text(_) if name.ends_with(".tsv") => (
+                tr!("Save decoded data"),
+                vec![(tr!("Tab-separated values"), "tsv")],
+            ),
+            Contents::Text(_) => (tr!("Save decoded data"), vec![(tr!("Text"), "txt")]),
         };
         let mut dialog = self.file_dialog(frame, title).set_file_name(name);
         for (kind, extension) in kinds {
@@ -79,8 +83,8 @@ impl Tab {
             return form.start(ctx, to.with_file_name(name));
         }
         let (title, kind) = match format {
-            export_form::Format::Vcd => ("Export a VCD", "VCD"),
-            export_form::Format::Sr => ("Export a sigrok session file", "sigrok session"),
+            export_form::Format::Vcd => (tr!("Export a VCD"), "VCD"),
+            export_form::Format::Sr => (tr!("Export a sigrok session file"), tr!("sigrok session")),
         };
         let dialog = (self.file_dialog(frame, title))
             .set_file_name(name)
@@ -120,7 +124,7 @@ impl Tab {
                 self.error = None;
             }
             Err(NOTHING_TO_SAVE) => {}
-            Err(why) => self.error = Some(why.into()),
+            Err(why) => self.error = Some(of(why).into()),
         }
     }
 
@@ -140,12 +144,12 @@ impl Tab {
         }
         let destination = capture.save_destination();
         let title = match capture.stage.merging() {
-            Some(_) => "Save the merge as a recording",
-            None => "Save the capture as a recording",
+            Some(_) => tr!("Save the merge as a recording"),
+            None => tr!("Save the capture as a recording"),
         };
         let mut dialog = (self.file_dialog(frame, title))
             .set_file_name(filename(&destination))
-            .add_filter("tickwave recording", &["tickwave"]);
+            .add_filter(tr!("tickwave recording"), &["tickwave"]);
         if let Some(folder) = destination.parent().filter(|p| p.is_absolute()) {
             dialog = dialog.set_directory(folder);
         }
@@ -200,15 +204,16 @@ impl Tab {
 
     pub fn export(&mut self, ctx: &Context, path: PathBuf, contents: Contents) {
         let started = Pending::spawn(ctx, "tickwave export", move || {
-            let refused =
-                |why: &dyn std::fmt::Display| format!("Could not save {}: {why}", filename(&path));
+            let refused = |why: &dyn std::fmt::Display| {
+                tr!("Could not save {file}: {why}", file = filename(&path), why)
+            };
             let bytes = match contents {
                 Contents::Text(text) => text.into_bytes(),
                 Contents::Picture(taken) => taken.written(&path).map_err(|why| refused(&why))?,
             };
             escapement_tickwave_files::write(&path, &bytes).map_err(|why| refused(&why))
         });
-        let started = started.map_err(|why| format!("Could not start the export: {why}"));
+        let started = started.map_err(|why| tr!("Could not start the export: {why}", why));
         self.error = start(&mut self.saving, started);
     }
 
@@ -252,7 +257,7 @@ impl Tab {
             Ok(Err(words)) => self.unopen(filename(&repairing.from), words),
             Err(Stopped) => {
                 let name = filename(&repairing.from);
-                let words = format!("The repair of {name} stopped without an answer.");
+                let words = tr!("The repair of {name} stopped without an answer.", name);
                 self.unopen(name, words);
             }
         }
@@ -265,7 +270,7 @@ impl Tab {
         match saved {
             Ok(Ok(())) => {}
             Ok(Err(problem)) => self.error = Some(problem),
-            Err(Stopped) => self.error = Some("The export writer stopped.".into()),
+            Err(Stopped) => self.error = Some(tr!("The export writer stopped.").into()),
         }
     }
 

@@ -5,6 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use escapement_tickwave_decode::Notation;
+use escapement_tickwave_words::tr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -100,11 +101,23 @@ pub fn settings_path() -> Option<PathBuf> {
     folders::config().map(|dir| dir.join("tickwave").join("tickwave-viewer.json"))
 }
 
-/// Why the settings in `path` could not be read or kept: `what` is "read" or "keep".
-pub fn settings_problem(what: &str, path: &Path, error: &io::Error) -> String {
-    format!(
-        "Could not {what} the settings in {}: {error}",
-        path.display()
+/// Why the settings in `path` could not be read.
+pub fn unread_settings(path: &Path, error: &io::Error) -> String {
+    let file = path.display();
+    tr!(
+        "Could not read the settings in {file}: {why}",
+        file,
+        why = error
+    )
+}
+
+/// Why the settings in `path` could not be kept.
+pub fn unkept_settings(path: &Path, error: &io::Error) -> String {
+    let file = path.display();
+    tr!(
+        "Could not keep the settings in {file}: {why}",
+        file,
+        why = error
     )
 }
 

@@ -3,6 +3,7 @@
 // `why_none_shown` is.
 
 import type { AnalysisInfo } from "../decode/protocol.ts";
+import { tr } from "../tr.ts";
 
 /**
  * Why an analysis bound to `inputs` may decode nothing: two of its ports on one channel, else each
@@ -18,8 +19,8 @@ export function whyNone(inputs: AnalysisInfo["inputs"], channels: readonly strin
   const wired = inputs.flatMap(([port, input]) => (typeof input === "string" ? [[port, input] as const] : []));
   for (const [k, [p, c]] of wired.entries()) {
     const q = wired.slice(0, k).find(([, d]) => d === c);
-    if (q) return `${q[0]} and ${p} are on the same channel, ${named(c)}.`;
+    if (q) return tr("{first} and {second} are on the same channel, {channel}.", { first: q[0], second: p, channel: named(c) });
   }
-  const silent = wired.filter(([, c]) => edges[channels.indexOf(c)] === 0).map(([p, c]) => `${p}'s channel, ${named(c)}, has no edges.`);
+  const silent = wired.filter(([, c]) => edges[channels.indexOf(c)] === 0).map(([port, c]) => tr("{port}'s channel, {channel}, has no edges.", { port, channel: named(c) }));
   return silent.length > 0 ? silent.join(" ") : null;
 }

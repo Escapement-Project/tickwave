@@ -9,6 +9,7 @@ use eframe::egui::{
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::{Palette, Pictures, Viewer};
 use escapement_tickwave_import::derive::Derive;
+use escapement_tickwave_words::tr;
 use tempfile::NamedTempFile;
 
 use crate::convert::{Converting, Download, Progress};
@@ -127,7 +128,7 @@ impl Trial {
 
 /// How much is here of the recording it is worked out from, in the room for its picture.
 fn downloads(ui: &mut Ui, p: &Palette, at: Rect, download: &Download) {
-    let words = format!("Downloading {}", download.name);
+    let words = tr!("Downloading {name}", name = download.name);
     let count = RichText::new(download.count()).font(p.figures.clone());
     let tall = ui.text_style_height(&TextStyle::Body) + p.figures.size;
     let at = Rect::from_center_size(at.center(), vec2(at.width() - 2.0 * INSIDE, tall));
@@ -174,7 +175,7 @@ fn start(
         let viewer = Viewer::open(&on, spool.path()).map_err(|e| e.to_string())?;
         let channel = viewer.recording(|r| r.channels().iter().position(|c| c.name == name));
         Ok(Tried {
-            channel: channel.ok_or_else(|| format!("there is no {name} in it"))?,
+            channel: channel.ok_or_else(|| tr!("there is no {name} in it", name))?,
             viewer,
             pictures: Pictures::default(),
             _spool: spool,

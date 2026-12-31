@@ -1365,13 +1365,17 @@ fn a_level_word_is_set_as_wide_as_high() {
     let ctx = egui::Context::default();
     let palette = palette();
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-        let width = |line: &str| {
-            crate::probe::lay_out(ui, &[line.to_owned()], &palette, false, false)[0]
+        let width = |line: &str, level| {
+            let lines = [line.to_owned()];
+            crate::probe::lay_out(ui, (&lines, level), &palette, false, false)[0]
                 .size()
                 .x
         };
-        assert_eq!(width("low 627 ns"), width("high 627 ns"));
-        assert_eq!(width("low"), width("high"));
+        let [low, high] = [Some(false), Some(true)];
+        assert_eq!(width("low 627 ns", low), width("high 627 ns", high));
+        assert_eq!(width("low", low), width("high", high));
+        // A line that no level is told of is as it stands.
+        assert!(width("low", None) < width("high", None));
     });
     out.textures_delta.clear();
 }
@@ -2389,6 +2393,7 @@ fn a_reading_beside_the_pointer_goes_left_unless_the_left_has_no_room() {
             traces: vec![3],
             tick: 0,
             lines: vec!["high".into(), "measuring…".into()],
+            level: Some(true),
             measuring: true,
         },
         mark: None,
@@ -2486,6 +2491,7 @@ fn probed_in(row: crate::rows::Row, rect: Rect, under: f32) -> crate::probe::Pro
             traces: vec![0],
             tick: 0,
             lines: vec!["high".into(), "1.000 µs".into()],
+            level: Some(true),
             measuring: false,
         },
         mark: None,

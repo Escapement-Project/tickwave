@@ -12,6 +12,7 @@ use escapement_tickwave_format::annotations::persistence::{Anchor, PERSISTENCES_
 use escapement_tickwave_format::annotations::roles::{DASH_AT_MOST, ROLES_AT_MOST, Role};
 use escapement_tickwave_format::annotations::{self, Citation};
 use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_words::{Marked, tr_mark};
 use serde_json::Value;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
@@ -19,7 +20,7 @@ use self::cut::{Cut, list, named, rows};
 use self::names::Names;
 use self::own::{Own, Program};
 use super::trim::{Hand, Sidecar, put, tables, text};
-use super::{Error, Input, Layout, Note, Place, Shared};
+use super::{Error, Held, Input, Layout, Note, Place, Shared};
 
 mod cut;
 mod names;
@@ -35,23 +36,23 @@ const LISTS: [&str; 3] = ["expected", "expected_kinds", "hidden_decoders"];
 const BARE: &str = "format = \"tickwave-annotations/1\"\n";
 
 /// What a note says one of them is.
-pub(super) const GENERATED: &str = "generated annotation";
-pub(super) const WRITTEN: &str = "hand-written annotation";
-pub(super) const DECODER: &str = "decoder";
-pub(super) const OVERLAY: &str = "overlay";
-pub(super) const VIEW: &str = "persistence view";
+pub(super) const GENERATED: Held = Held::Generated;
+pub(super) const WRITTEN: Held = Held::Written;
+pub(super) const DECODER: Held = Held::Decoder;
+pub(super) const OVERLAY: Held = Held::Overlay;
+pub(super) const VIEW: Held = Held::View;
 
 /// Why they stay behind.
-const NO_CHANNEL: &str = "none of their channels is taken";
-pub(super) const UNNAMED: &str = "what they name doesn't come along";
-const FULL: &str = "a sidecar holds 64 at most";
+const NO_CHANNEL: Marked = tr_mark!("none of their channels is taken");
+pub(super) const UNNAMED: Marked = tr_mark!("what they name doesn't come along");
+const FULL: Marked = tr_mark!("a sidecar holds 64 at most");
 
 /// What stays behind of one input: how many of each, and why.
 #[derive(Default)]
-pub(super) struct Left(Vec<(usize, &'static str, &'static str)>);
+pub(super) struct Left(Vec<(usize, Held, Marked)>);
 
 impl Left {
-    fn add(&mut self, what: &'static str, why: &'static str) {
+    fn add(&mut self, what: Held, why: Marked) {
         match self.0.iter_mut().find(|l| (l.1, l.2) == (what, why)) {
             Some((count, ..)) => *count += 1,
             None => self.0.push((1, what, why)),
@@ -59,7 +60,7 @@ impl Left {
     }
 
     /// Whether one of `what` `comes` along.
-    fn unless(&mut self, what: &'static str, comes: Result<(), &'static str>) -> bool {
+    fn unless(&mut self, what: Held, comes: Result<(), Marked>) -> bool {
         if let Err(why) = comes {
             self.add(what, why);
         }
@@ -73,12 +74,12 @@ impl Left {
 
 impl Place {
     /// Its start and end, or why it has none.
-    pub(super) fn there(self) -> Result<(i64, Option<i64>), &'static str> {
+    pub(super) fn there(self) -> Result<(i64, Option<i64>), Marked> {
         match self {
             Place::At(start, end) => Ok((start, end)),
             Place::NoChannel => Err(NO_CHANNEL),
-            Place::Before => Err("they lie before the merged recording's start"),
-            Place::After => Err("they lie past the merged recording's end"),
+            Place::Before => Err(tr_mark!("they lie before the merged recording's start")),
+            Place::After => Err(tr_mark!("they lie past the merged recording's end")),
         }
     }
 }
@@ -228,7 +229,8 @@ impl Part {
                 any |= is(trace);
                 true
             });
-            let why = "they're taken around a kind of annotation that another input has too";
+            let why =
+                tr_mark!("they're taken around a kind of annotation that another input has too");
             left.unless(VIEW, if any { Err(why) } else { Ok(()) })
         });
         if let Some(view) = self.hand.get_mut("view").and_then(Item::as_table_like_mut) {
@@ -236,8 +238,8 @@ impl Part {
                 expected.is_none_or(|expected| expected.contains(text))
             }) {
                 left.add(
-                    "expected error",
-                    "another input's decoders don't expect them",
+                    Held::ExpectedError,
+                    tr_mark!("another input's decoders don't expect them"),
                 );
             }
             if view.is_empty() {
@@ -261,7 +263,7 @@ impl Part {
     }
 
     /// How many of each come along.
-    fn carried(&self) -> Vec<(usize, &'static str)> {
+    fn carried(&self) -> Vec<(usize, Held)> {
         let lines = self.programs.iter().map(|p| p.lines.len()).sum();
         let mut counts = vec![
             (lines, GENERATED),

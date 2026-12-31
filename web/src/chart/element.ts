@@ -16,6 +16,7 @@ import { render, rings, type Colours, type Paint } from "./render.ts";
 import { DEFAULT_HEIGHT, HEIGHT_PROPERTY, LINES_PROPERTY, READOUT_LINE, READOUT_TEXT } from "./reserve.ts";
 import { MARKS, marks, parseKey, type TableKey } from "./table.ts";
 import { SERIES_TOKEN } from "../tokens.ts";
+import { of, tr, trMark } from "../tr.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SWEEP_MS = 750;
@@ -26,7 +27,7 @@ const REACH = 12;
 const DWELL_MS = 150;
 /** From the picked setting to the side of the tooltip readout beside it, in CSS pixels. */
 const TIP_GAP = 14;
-const EVIDENCE_HINT = "Enter opens the recording behind the picked point.";
+const EVIDENCE_HINT = trMark("Enter opens the recording behind the picked point.");
 
 // Low specificity (`:where`), so the page's own rules win.
 const CSS = `
@@ -485,7 +486,8 @@ export class TickwaveChart extends HTMLElement {
       else this.#leave();
     }
     if (this.getAttribute("role") !== "group") this.setAttribute("role", "group");
-    if (this.getAttribute("aria-roledescription") !== "chart") this.setAttribute("aria-roledescription", "chart");
+    const role = tr("chart");
+    if (this.getAttribute("aria-roledescription") !== role) this.setAttribute("aria-roledescription", role);
     this.#name();
   }
 
@@ -534,7 +536,7 @@ export class TickwaveChart extends HTMLElement {
     this.#hint = document.createElement("span");
     this.#hint.hidden = true;
     this.#hint.id = `tw-hint-${Math.random().toString(36).slice(2, 9)}`;
-    this.#hint.textContent = EVIDENCE_HINT;
+    this.#hint.textContent = of(EVIDENCE_HINT);
     this.#closeEvidence();
     this.#pop = document.createElement("div");
     this.#pop.className = "tw-pop";
@@ -546,9 +548,9 @@ export class TickwaveChart extends HTMLElement {
     this.#popHeadHtml = "";
     const open = (this.#popOpen = top.appendChild(document.createElement("a")));
     open.className = "tw-pop-open";
-    open.textContent = "Open ›";
+    open.textContent = `${tr("Open")} ›`;
     open.setAttribute("role", "button");
-    open.setAttribute("aria-label", "Open the recording");
+    open.setAttribute("aria-label", tr("Open the recording"));
     open.hidden = true;
     open.addEventListener("click", () => {
       if (this.#pointed) void this.#goToEvidence(this.#pointed);
@@ -567,7 +569,7 @@ export class TickwaveChart extends HTMLElement {
       const url = new URL(src, document.baseURI);
       const response = await fetch(url).catch((e: unknown) => {
         // In a view's words: the browser's own name no file.
-        throw new Error(`${src}: no answer from ${url.host || "the server"}`, { cause: e });
+        throw new Error(tr("{file}: no answer from {host}", { file: src, host: url.host || tr("the server") }), { cause: e });
       });
       if (!response.ok) throw new Error(`${src}: HTTP ${response.status}`);
       const json: unknown = await response.json();
@@ -797,7 +799,7 @@ export class TickwaveChart extends HTMLElement {
       .filter((s) => listed.has(s.id))
       .map((s) => `<li tabindex="0" data-series="${escapeHtml(s.id)}">${swatch(s, c)}${escapeHtml(s.name)}</li>`);
     if (data.reference) {
-      items.push(`<li data-reference=""><svg class="tw-swatch" style="display:inline-block" width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="9" y2="1" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="4 4"/></svg>as asked</li>`);
+      items.push(`<li data-reference=""><svg class="tw-swatch" style="display:inline-block" width="22" height="10" aria-hidden="true"><line x1="1" x2="21" y1="9" y2="1" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="4 4"/></svg>${escapeHtml(tr("as asked"))}</li>`);
     }
     data.limits.forEach((m, i) => {
       items.push(`<li tabindex="0" data-limit="${i}"><svg class="tw-swatch" style="display:inline-block" width="22" height="10" aria-hidden="true"><line x1="11" x2="11" y1="0" y2="10" stroke="currentColor" stroke-width="1.5" stroke-dasharray="3 2"/></svg>${escapeHtml(m.label)}</li>`);

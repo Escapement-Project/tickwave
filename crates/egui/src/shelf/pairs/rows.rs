@@ -8,6 +8,7 @@ use escapement_tickwave_present::pairs::{Limit, alone};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::pairs::{LISTED, Limit as Cut, Pair, PairEnd, PairUnit, Pairs, Past};
 use escapement_tickwave_view::readouts::{format_count, format_interval, plain_interval};
+use escapement_tickwave_words::{either_side, tr, tr_parts};
 
 use super::read::IN_TIME;
 use crate::shelf::Scene;
@@ -59,10 +60,20 @@ pub(in crate::shelf) enum Side {
 impl Side {
     pub const BOTH: [Self; 2] = [Self::Under, Self::Over];
 
-    pub fn word(self) -> &'static str {
+    /// "over 1 µs".
+    pub fn of_limit(self, limit: &str) -> String {
         match self {
-            Self::Under => "under",
-            Self::Over => "over",
+            Self::Under => tr!("under {limit}", limit),
+            Self::Over => tr!("over {limit}", limit),
+        }
+    }
+
+    /// "12 over".
+    pub fn counted(self, n: u64) -> String {
+        let n = format_count(n as i64);
+        match self {
+            Self::Under => tr!("{n} under", n),
+            Self::Over => tr!("{n} over", n),
         }
     }
 
@@ -235,8 +246,7 @@ impl Listing {
             lights: None,
             waits: false,
             figure: matches!(one, One::Pair(_)),
-            past: (self.limit.as_ref().filter(|_| past))
-                .map(|l| format!("{} {}", self.side.word(), l.says)),
+            past: (self.limit.as_ref().filter(|_| past)).map(|l| self.side.of_limit(&l.says)),
         }
     }
 
@@ -244,10 +254,14 @@ impl Listing {
     pub fn text(&self, of: &Scene<'_>) -> String {
         let named = |k: usize| {
             let end = self.ends[k];
-            format!("{} {}", of.whole(end.channel), end.kind.word())
+            format!(
+                "{} {}",
+                of.whole(end.channel),
+                escapement_tickwave_words::of(end.kind.word())
+            )
         };
-        let past = (self.limit.as_ref())
-            .map(|l| format!("{} {}", self.side.word(), l.says.replace('\u{a0}', " ")));
+        let past =
+            (self.limit.as_ref()).map(|l| self.side.of_limit(&l.says.replace('\u{a0}', " ")));
         let pairs = !self.of_edges();
         let mut heads = match pairs {
             true => vec![
@@ -292,24 +306,28 @@ impl Listing {
 pub(super) fn tally(
     (held, count, all): (usize, u64, u64),
     (alone, order, done): (Option<Alone>, Order, bool),
-) -> (&'static str, String, String) {
+) -> (String, String, String) {
     let figure = |n: u64| format_count(n as i64);
     let in_time = order == Order::Time || !matches!(alone, None | Some(Alone::Past(_)));
     if held > 0 && (held as u64) < count && done {
-        let lead = match order {
-            _ if in_time => "the first ",
-            Order::Longest => "the longest ",
-            Order::Shortest => "the shortest ",
-            _ => "the first ",
+        let parts = match order {
+            _ if in_time => tr_parts!("the first {n} of {all}"),
+            Order::Longest => tr_parts!("the longest {n} of {all}"),
+            Order::Shortest => tr_parts!("the shortest {n} of {all}"),
+            _ => tr_parts!("the first {n} of {all}"),
         };
-        return (lead, figure(held as u64), format!(" of {}", figure(count)));
+        let (lead, tail) = either_side(parts, "n", &[("all", &figure(count))]);
+        return (lead, figure(held as u64), tail);
     }
-    if let Some(Alone::Past(_)) = alone {
-        return ("", figure(count), format!(" of {}", figure(all)));
-    }
-    let lead = if alone.is_none() && done { "all " } else { "" };
-    let tail = if done { "" } else { " so far" };
-    (lead, figure(count), tail.to_owned())
+    let (lead, tail) = match alone {
+        Some(Alone::Past(_)) => {
+            either_side(tr_parts!("{n} of {all}"), "n", &[("all", &figure(all))])
+        }
+        None if done => either_side(tr_parts!("all {n}"), "n", &[]),
+        _ if done => Default::default(),
+        _ => either_side(tr_parts!("{n} so far"), "n", &[]),
+    };
+    (lead, figure(count), tail)
 }
 
 /// The pairs to list in this order, all or those on one side of a limit; or None where neither the first

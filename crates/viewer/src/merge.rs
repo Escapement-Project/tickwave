@@ -14,6 +14,7 @@ use escapement_tickwave_egui::view::format::header::Header;
 use escapement_tickwave_egui::view::format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge::{self, Files};
+use escapement_tickwave_words::tr;
 use tempfile::NamedTempFile;
 
 use crate::capture_words::{
@@ -380,7 +381,7 @@ fn with_what_is_on(
     Ok((
         spool,
         merged,
-        format!("What comes along couldn't be read: {why}."),
+        tr!("What comes along couldn't be read: {why}.", why),
     ))
 }
 

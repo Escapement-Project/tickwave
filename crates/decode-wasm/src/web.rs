@@ -16,6 +16,7 @@ use escapement_tickwave_present::find::{self, Query};
 use escapement_tickwave_view::Cache;
 use escapement_tickwave_view::format::annotations::Pending;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_words::Language;
 use js_sys::{Uint8Array, Uint8ClampedArray};
 use serde::Deserialize;
 use std::io;
@@ -61,6 +62,14 @@ impl Fetch for Worker {
 
 fn err(e: impl std::fmt::Display) -> JsError {
     JsError::new(&e.to_string())
+}
+
+/// Has the module say its texts in the language whose file is `json`.
+#[wasm_bindgen]
+pub fn speak(json: &str) -> Result<(), JsError> {
+    let language = Language::read(json).map_err(|why| JsError::new(&why))?;
+    escapement_tickwave_words::speak(Some(language));
+    Ok(())
 }
 
 /// A recording's bytes in the worker: those it fetched ahead, and its synchronous read for the

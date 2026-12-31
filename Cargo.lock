@@ -1827,6 +1827,7 @@ dependencies = [
  "escapement-tickwave-import",
  "escapement-tickwave-present",
  "escapement-tickwave-view",
+ "escapement-tickwave-words",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -1855,6 +1856,7 @@ dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-present",
  "escapement-tickwave-view",
+ "escapement-tickwave-words",
  "js-sys",
  "serde",
  "serde_json",
@@ -1884,6 +1886,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "escapement-tickwave-files",
+ "escapement-tickwave-words",
  "objc2-app-kit 0.3.2",
  "pollster",
  "rfd",
@@ -1912,6 +1915,7 @@ dependencies = [
  "escapement-tickwave-present",
  "escapement-tickwave-view",
  "escapement-tickwave-viewing",
+ "escapement-tickwave-words",
  "serde_json",
  "tempfile",
  "tracing",
@@ -1976,6 +1980,7 @@ dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-look",
  "escapement-tickwave-view",
+ "escapement-tickwave-words",
  "fastrand",
  "indicatif",
  "itoa",
@@ -2019,6 +2024,7 @@ dependencies = [
  "escapement-tickwave-decoders",
  "escapement-tickwave-format",
  "escapement-tickwave-view",
+ "escapement-tickwave-words",
  "fuzzy-matcher",
  "indexset",
  "serde",
@@ -2105,6 +2111,7 @@ dependencies = [
  "escapement-tickwave-present",
  "escapement-tickwave-render",
  "escapement-tickwave-viewing",
+ "escapement-tickwave-words",
  "etcetera",
  "fastrand",
  "icu_normalizer",
@@ -2145,10 +2152,20 @@ dependencies = [
  "escapement-tickwave-look",
  "escapement-tickwave-present",
  "escapement-tickwave-view",
+ "escapement-tickwave-words",
  "js-sys",
  "serde",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "escapement-tickwave-words"
+version = "0.5.0"
+dependencies = [
+ "intl_pluralrules",
+ "serde_json",
+ "unic-langid",
 ]
 
 [[package]]
@@ -3115,6 +3132,15 @@ dependencies = [
  "unit-prefix",
  "vt100",
  "web-time",
+]
+
+[[package]]
+name = "intl_pluralrules"
+version = "7.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "078ea7b7c29a2b4df841a7f6ac8775ff6074020c6776d48491ce2268e068f972"
+dependencies = [
+ "unic-langid",
 ]
 
 [[package]]
@@ -5758,6 +5784,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
 dependencies = [
  "displaydoc",
+ "serde_core",
  "zerovec",
 ]
 
@@ -6064,6 +6091,24 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "unic-langid"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a28ba52c9b05311f4f6e62d5d9d46f094bd6e84cb8df7b3ef952748d752a7d05"
+dependencies = [
+ "unic-langid-impl",
+]
+
+[[package]]
+name = "unic-langid-impl"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dce1bf08044d4b7a94028c93786f8566047edc11110595914de93362559bc658"
+dependencies = [
+ "tinystr",
 ]
 
 [[package]]
@@ -7628,6 +7673,7 @@ version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f58a2799cfe9a1670c7ea8edbd52ef8edb93cb37a7f83bf31ba9e35d9dae6a40"
 dependencies = [
+ "serde",
  "yoke",
  "zerofrom",
  "zerovec-derive",

@@ -14,6 +14,7 @@ use super::reads::NotYet;
 use super::{Record, Running};
 use escapement_tickwave_decode::{AnalysisId, Host, Id, Item, Span, StoppedAt, Tick, WindowId};
 use escapement_tickwave_view::format::annotations::{Annotation, Citation, Pending};
+use escapement_tickwave_words::tr;
 
 /// A sidecar's alias of a decoded item, as the decode resolves it.
 pub struct Cite {
@@ -113,13 +114,19 @@ impl Running {
     /// analyses bound.
     pub fn find(&self, citation: &str) -> Result<(usize, Id), String> {
         let cited = Citation::parse(citation)?;
-        let a = (self.host.index(cited.analysis))
-            .ok_or_else(|| format!("its analysis {:?} isn't decoded", cited.analysis))?;
-        let k = (self.lanes.iter().position(|l| l.id == a))
-            .ok_or_else(|| format!("its analysis {:?} isn't drawn", cited.analysis))?;
+        let a = (self.host.index(cited.analysis)).ok_or_else(|| {
+            let analysis = format!("{:?}", cited.analysis);
+            tr!("its analysis {analysis} isn't decoded", analysis)
+        })?;
+        let k = (self.lanes.iter().position(|l| l.id == a)).ok_or_else(|| {
+            let analysis = format!("{:?}", cited.analysis);
+            tr!("its analysis {analysis} isn't drawn", analysis)
+        })?;
         let schema = &self.lanes[k].schema;
-        let kind = (schema.kind_id(cited.kind))
-            .ok_or_else(|| format!("{} has no kind {:?}", cited.analysis, cited.kind))?;
+        let kind = (schema.kind_id(cited.kind)).ok_or_else(|| {
+            let kind = format!("{:?}", cited.kind);
+            tr!("{name} has no kind {kind}", name = cited.analysis, kind)
+        })?;
         let disc = cited.disc()?;
         let mut id = Id::new(kind, cited.anchor);
         id.disc = disc;
@@ -133,7 +140,7 @@ impl Running {
                 place,
                 alias,
                 at: Err(String::new()),
-                state: Cited::Pending("not resolved yet".into()),
+                state: Cited::Pending(tr!("not resolved yet").into()),
                 deriving: None,
                 longer: None,
                 watched: false,
@@ -164,7 +171,7 @@ impl Running {
             place: self.cites.len(),
             alias,
             at: Err(String::new()),
-            state: Cited::Pending("not resolved yet".into()),
+            state: Cited::Pending(tr!("not resolved yet").into()),
             deriving: None,
             longer: None,
             watched: true,
@@ -255,7 +262,7 @@ impl Running {
                 self.host.retire(w);
             }
             c.longer = None;
-            c.state = Cited::Pending("not resolved yet".into());
+            c.state = Cited::Pending(tr!("not resolved yet").into());
             if c.late_read == LateRead::Finished {
                 c.late_read = LateRead::Requested;
             }
@@ -360,7 +367,7 @@ impl Running {
         if summary && let Some(store) = &lane.summaries {
             return match store.items().get(&id) {
                 Some(item) => self.current(c, k, item, &[], true),
-                None => Cited::Missing("the decode record holds no such summary".into()),
+                None => Cited::Missing(tr!("the decode record holds no such summary").into()),
             };
         }
         // None before the record's first checkpoint, with the chain's pass under way.
@@ -421,9 +428,9 @@ impl Running {
         let pending = || {
             Cited::Pending(
                 if record {
-                    "deriving it from the decode record's checkpoint"
+                    tr!("deriving it from the decode record's checkpoint")
                 } else {
-                    "reading its span again under these settings"
+                    tr!("reading its span again under these settings")
                 }
                 .into(),
             )
@@ -465,9 +472,9 @@ impl Running {
             Some(_) => None,
             None => Some(Cited::Missing(
                 if record {
-                    "decoding from the decode record finds no item there"
+                    tr!("decoding from the decode record finds no item there")
                 } else {
-                    "the decoder finds no item there"
+                    tr!("the decoder finds no item there")
                 }
                 .into(),
             )),
@@ -521,18 +528,20 @@ impl Running {
             }
             Some(_) => {
                 return Cited::Pending(
-                    "the pass with these settings holds its item open; it hasn't closed yet".into(),
+                    tr!("the pass with these settings holds its item open; it hasn't closed yet")
+                        .into(),
                 );
             }
             None => {}
         }
         if started_past(&self.host, a, id.anchor.saturating_add(1)) {
-            return Cited::Missing("the decoder finds no item there with these settings".into());
+            return Cited::Missing(
+                tr!("the decoder finds no item there with these settings").into(),
+            );
         }
-        let why = self.recorded(k);
-        let why = why.strip_prefix("decode record: ").unwrap_or(&why);
-        Cited::Pending(format!(
-            "the pass with these settings hasn't reached it; decode record {why}"
+        Cited::Pending(tr!(
+            "the pass with these settings hasn't reached it; decode record {state}",
+            state = self.record_state(k)
         ))
     }
 
@@ -546,9 +555,11 @@ impl Running {
         stop: Option<&StoppedAt>,
     ) -> Option<String> {
         let stop = stop.filter(|s| item.is_some() || s.at <= id.anchor)?;
-        let what = if item.is_some() { "it closed" } else { "it" };
         let (name, when) = (&self.lanes[k].name, self.stopped_when(k, stop));
-        Some(format!("{name} stopped before {what}, at {when}"))
+        Some(match item {
+            Some(_) => tr!("{name} stopped before it closed, at {when}", name, when),
+            None => tr!("{name} stopped before it, at {when}", name, when),
+        })
     }
 
     /// Alias `c` resolved with `item`, of lane `k`, a linked item its label reads found among
@@ -609,24 +620,42 @@ impl Running {
                     .flatten()
                     .collect::<Vec<_>>()
                     .join(" ");
-                let from = match record {
-                    true => "from the decode record",
-                    false => "from the pass with these settings",
+                let citation = &c.alias.citation;
+                let hover = match record {
+                    true => tr!(
+                        "{text}\n{citation}: current, from the decode record",
+                        text,
+                        citation
+                    ),
+                    false => tr!(
+                        "{text}\n{citation}: current, from the pass with these settings",
+                        text,
+                        citation
+                    ),
                 };
-                let hover = format!("{text}\n{}: current, {from}", c.alias.citation);
                 (marker.start, text, Look::Current, hover)
             }
             Cited::Pending(why) => (
                 anchor,
                 own.to_owned(),
                 Look::Pending,
-                format!("{own}\n{}: pending, {why}", c.alias.citation),
+                tr!(
+                    "{label}\n{citation}: pending, {why}",
+                    label = own,
+                    citation = c.alias.citation,
+                    why
+                ),
             ),
             Cited::Missing(why) => (
                 anchor,
                 own.to_owned(),
                 Look::Missing,
-                format!("{own}\n{}: missing, {why}", c.alias.citation),
+                tr!(
+                    "{label}\n{citation}: missing, {why}",
+                    label = own,
+                    citation = c.alias.citation,
+                    why
+                ),
             ),
         };
         Marker {
@@ -761,10 +790,10 @@ impl Running {
         Some(match &c.state {
             Cited::Current { marker, .. } => {
                 let label = marker.label.as_deref().unwrap_or(&c.alias.citation);
-                (Look::Current, format!("current: {label}"), k)
+                (Look::Current, tr!("current: {label}", label), k)
             }
-            Cited::Pending(why) => (Look::Pending, format!("pending, {why}"), k),
-            Cited::Missing(why) => (Look::Missing, format!("missing, {why}"), k),
+            Cited::Pending(why) => (Look::Pending, tr!("pending, {why}", why), k),
+            Cited::Missing(why) => (Look::Missing, tr!("missing, {why}", why), k),
         })
     }
 
@@ -794,9 +823,11 @@ fn line_of(c: &Cite) -> (String, String) {
 /// Where a cited item stands, as the decoder dialog says it.
 fn state_of(state: &Cited) -> String {
     match state {
-        Cited::Current { record: true, .. } => "current, from the decode record".into(),
-        Cited::Current { record: false, .. } => "current, from the pass with these settings".into(),
-        Cited::Pending(why) => format!("pending, {why}"),
-        Cited::Missing(why) => format!("missing, {why}"),
+        Cited::Current { record: true, .. } => tr!("current, from the decode record").into(),
+        Cited::Current { record: false, .. } => {
+            tr!("current, from the pass with these settings").into()
+        }
+        Cited::Pending(why) => tr!("pending, {why}", why),
+        Cited::Missing(why) => tr!("missing, {why}", why),
     }
 }

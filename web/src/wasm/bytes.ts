@@ -2,6 +2,7 @@
 
 import { fileNameOf } from "../names.ts";
 import { aborted, named } from "../source.ts";
+import { tr } from "../tr.ts";
 import type { FileTail } from "./client.ts";
 import { FIRST_READ } from "./protocol.ts";
 
@@ -141,8 +142,9 @@ export const SILENT_MS = 30_000;
 export function patient(fetchFn: Fetch): Fetch {
   return async (url, init) => {
     const at = new URL(url);
-    const host = at.host || "the server";
-    const silent = (what: string) => Object.assign(named("TickwaveNetworkError", `${fileNameOf(at)}: ${what} for ${SILENT_MS / 1000} s`), { silent: true });
+    const host = at.host || tr("the server");
+    const [file, n] = [fileNameOf(at), SILENT_MS / 1000];
+    const silent = (says: string) => Object.assign(named("TickwaveNetworkError", says), { silent: true });
     const tries: AbortController[] = [];
     const timers: ReturnType<typeof setTimeout>[] = [];
     const answer = new Promise<{ res: Response; mine: AbortController }>((resolve, reject) => {
@@ -159,7 +161,7 @@ export function patient(fetchFn: Fetch): Fetch {
       ask(init);
       timers.push(
         setTimeout(() => ask({ ...init, cache: "no-store" }), ASK_AGAIN_MS),
-        setTimeout(() => reject(silent(`no answer from ${host}`)), SILENT_MS),
+        setTimeout(() => reject(silent(tr("{file}: no answer from {host} for {n} s", { file, host, n }))), SILENT_MS),
       );
     });
     let got: AbortController | null = null;
@@ -170,7 +172,7 @@ export function patient(fetchFn: Fetch): Fetch {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const late = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            reject(silent(`${host} sent nothing more`));
+            reject(silent(tr("{file}: {host} sent nothing more for {n} s", { file, host, n })));
             mine.abort();
           }, SILENT_MS);
         });
@@ -178,7 +180,7 @@ export function patient(fetchFn: Fetch): Fetch {
           return await Promise.race([chunk, late]);
         } catch (e) {
           if (init.signal?.aborted || isSilent(e)) throw e;
-          const why = `${fileNameOf(at)}: the answer stopped (${e instanceof Error ? e.message : e})`;
+          const why = tr("{file}: the answer stopped ({why})", { file, why: e instanceof Error ? e.message : String(e) });
           throw Object.assign(named("TickwaveNetworkError", why), { cut: true });
         } finally {
           clearTimeout(timer);
@@ -332,7 +334,7 @@ export class HttpBytes implements Bytes {
         () => {},
       );
     }
-    return named("TickwaveChanged", `${this.name} changed on the server while it was read: reload the page`);
+    return named("TickwaveChanged", tr("{file} changed on the server while it was read: reload the page", { file: this.name }));
   }
 
   /** Whether an answer to a read of `pastEnd(end)` brings the bytes of `end`, the file's end held
@@ -386,7 +388,8 @@ export class HttpBytes implements Bytes {
     } catch (e) {
       if (signal?.aborted) throw aborted();
       if (isSilent(e)) throw e;
-      throw named("TickwaveNetworkError", `${this.name}: no answer from ${new URL(this.#url).host || "the server"} (${e instanceof Error ? e.message : e})`);
+      const given = { file: this.name, host: new URL(this.#url).host || tr("the server"), why: e instanceof Error ? e.message : String(e) };
+      throw named("TickwaveNetworkError", tr("{file}: no answer from {host} ({why})", given));
     }
   }
 
@@ -433,7 +436,7 @@ export class HttpBytes implements Bytes {
     // A compressed response's ranges count bytes of the compressed stream, not of the file.
     const encoding = res.headers.get("content-encoding");
     if (res.status === 206 && encoding && encoding !== "identity") {
-      throw new Error(`${this.name}: the server compresses it (${encoding}), so its byte ranges are unreliable`);
+      throw new Error(`${this.name}: ${tr("the server compresses it ({encoding}), so its byte ranges are unreliable", { encoding })}`);
     }
     return { res, stop };
   }
@@ -480,7 +483,7 @@ export class HttpBytes implements Bytes {
     }
     const range = /^bytes (?:(\d+)-(\d+)|\*)\/(\d+)$/.exec(res.headers.get("content-range") ?? "");
     if (!range && res.status === 416) throw named("TickwaveHttpError", `${this.name}: HTTP 416`);
-    if (!range) throw new Error(`${this.name}: the server's answer to a read from the end says no range`);
+    if (!range) throw new Error(`${this.name}: ${tr("the server's answer to a read from the end says no range")}`);
     const size = Number(range[3]);
     if (size === 0) return { bytes: new Uint8Array(0), size };
     // GitHub Pages answers 416 for a file shorter than the read, where RFC 9110 has it sent whole.
@@ -490,7 +493,7 @@ export class HttpBytes implements Bytes {
       return this.#tailOf(size, n, signal);
     }
     const bytes = new Uint8Array(await res.arrayBuffer());
-    if (Number(range[1]) + bytes.length !== size) throw new Error(`${this.name}: asked for the last ${n} bytes, got ${range[0]}`);
+    if (Number(range[1]) + bytes.length !== size) throw new Error(`${this.name}: ${tr("asked for the last {n} bytes, got {got}", { n, got: range[0] })}`);
     return this.#hold(bytes, Number(range[1]), res);
   }
 
@@ -511,7 +514,7 @@ export class HttpBytes implements Bytes {
     const said = range !== null ? /^bytes 0-\d+\/(\d+)$/.exec(range)?.[1] : res.headers.get("content-length");
     if (!said || !/^\d+$/.test(said)) {
       stop.abort();
-      throw new Error(`${this.name}: the server's answer to a read from the start says no size`);
+      throw new Error(`${this.name}: ${tr("the server's answer to a read from the start says no size")}`);
     }
     const size = Number(said);
     if (!this.versions.sized(size)) {
@@ -520,7 +523,7 @@ export class HttpBytes implements Bytes {
     }
     if (size <= n) {
       const bytes = new Uint8Array(await res.arrayBuffer());
-      if (bytes.length !== size) throw new Error(`${this.name}: asked for its ${size} bytes, got ${bytes.length}`);
+      if (bytes.length !== size) throw new Error(`${this.name}: ${tr("asked for its {n} bytes, got {got}", { n: size, got: bytes.length })}`);
       return this.#hold(bytes, 0, res);
     }
     stop.abort();
@@ -550,17 +553,17 @@ export class HttpBytes implements Bytes {
       return { bytes: whole.subarray(from, Math.min(to, whole.length)), res };
     }
     const range = /^bytes (\d+)-(\d+)\//.exec(res.headers.get("content-range") ?? "");
-    if (range && Number(range[1]) !== from) throw new Error(`${this.name}: asked for bytes from ${from}, got ${range[1]}`);
+    if (range && Number(range[1]) !== from) throw new Error(`${this.name}: ${tr("asked for bytes from {from}, got {got}", { from, got: range[1] })}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
     const said = range ? Number(range[2]) + 1 - from : Number(res.headers.get("content-length"));
     if (bytes.length < said) {
       if (cache !== "reload") return this.#part(from, to, signal, "reload");
-      throw named("TickwaveNetworkError", `${this.name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
+      throw named("TickwaveNetworkError", `${this.name}: ${tr("asked for bytes {from} to {to}, got {got}", { from, to, got: bytes.length })}`);
     }
     // Where the answer starts can't be seen: its length is checked instead.
     const { size } = this.versions;
     if (!range && (size === undefined ? bytes.length > to - from : bytes.length !== Math.max(0, Math.min(to, size) - from))) {
-      throw new Error(`${this.name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
+      throw new Error(`${this.name}: ${tr("asked for bytes {from} to {to}, got {got}", { from, to, got: bytes.length })}`);
     }
     return { bytes, res };
   }

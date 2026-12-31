@@ -3,6 +3,7 @@
 
 use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::{Decode, DecodeState, ViewState, Window};
+use escapement_tickwave_words::{of, tr};
 
 use crate::navigation::{self, Destination, Navigation, READING};
 
@@ -83,7 +84,7 @@ impl Navigating {
                 }
                 found
             }
-            None => Err("The capture has no active decoder for this citation.".into()),
+            None => Err(tr!("The capture has no active decoder for this citation.").into()),
         };
         match result {
             Ok(Some(span)) => {
@@ -94,7 +95,11 @@ impl Navigating {
                 self.focus(state, span, length);
             }
             Err(error) => {
-                self.problem = Some(format!("Could not find {citation:?}: {error}"));
+                self.problem = Some(tr!(
+                    "Could not find {what}: {why}",
+                    what = format!("{citation:?}"),
+                    why = error
+                ));
                 self.citation = None;
                 self.keep_window = false;
             }
@@ -128,8 +133,8 @@ impl Navigating {
 
     pub(super) fn status(&self) -> Option<String> {
         if let Some(citation) = &self.citation {
-            return Some(format!("Finding {citation}…"));
+            return Some(tr!("Finding {what}…", what = citation));
         }
-        self.target.as_ref().map(|_| READING.into())
+        self.target.as_ref().map(|_| of(READING).into())
     }
 }

@@ -16,6 +16,7 @@ use escapement_tickwave_import::capture::{Capture as Captured, Described};
 use escapement_tickwave_import::convert::{self, Found, Pass, Settings, Step};
 use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::sigrok::Skipped;
+use escapement_tickwave_words::tr;
 use tempfile::NamedTempFile;
 
 use crate::capture_words::{capture_name, failed, left_out, no_channels, pass_count, pass_label};
@@ -48,7 +49,11 @@ pub struct Download {
 
 impl Download {
     pub fn count(&self) -> String {
-        format!("{} of {}", format_bytes(self.got), format_bytes(self.size))
+        tr!(
+            "{n} of {all}",
+            n = format_bytes(self.got),
+            all = format_bytes(self.size)
+        )
     }
 }
 
@@ -100,12 +105,16 @@ impl Progress {
     /// how many; "Starting" before the first pass.
     pub fn line(&self) -> String {
         if let Some(download) = self.downloads() {
-            return format!("Downloading {}: {}", download.name, download.count());
+            return tr!(
+                "Downloading {name}: {count}",
+                name = download.name,
+                count = download.count()
+            );
         }
         let pass = self.pass.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let taken = self.taken.load(Ordering::Relaxed);
         match pass {
-            None => "Starting".into(),
+            None => tr!("Starting").into(),
             Some(pass) if taken == 0 => pass,
             Some(pass) => {
                 let total = self.total.load(Ordering::Relaxed);

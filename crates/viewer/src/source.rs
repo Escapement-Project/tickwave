@@ -12,6 +12,7 @@ use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_import::input::{self, Input};
 use escapement_tickwave_import::sidecar;
 use escapement_tickwave_import::zipped::{Data, Limits, Zipped as ZipFile};
+use escapement_tickwave_words::tr;
 use tempfile::NamedTempFile;
 
 use crate::folders::filename;
@@ -164,7 +165,7 @@ impl Source {
                 Some(file) => input::map(file),
                 None => Err(io::Error::new(
                     io::ErrorKind::Unsupported,
-                    format!("{} is read by its address", http.name()),
+                    tr!("{name} is read by its address", name = http.name()),
                 )),
             },
         }
@@ -339,7 +340,7 @@ impl Item {
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("{} isn't a capture's file", self.name),
+                    tr!("{name} isn't a capture's file", name = self.name),
                 ));
             }
         };
@@ -404,7 +405,8 @@ const OPENED: [&str; 7] = [
 /// it, past its `Limits` included, or where it holds nothing to take.
 pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
     let name = filename(zip);
-    let refused = |why: &dyn std::fmt::Display| format!("{name} couldn't be unzipped: {why}.");
+    let refused =
+        |why: &dyn std::fmt::Display| tr!("{file} couldn't be unzipped: {why}.", file = name, why);
     let input = input::map(zip).map_err(|e| refused(&e))?;
     let wanted = |n: &str| {
         let n = n.to_ascii_lowercase();
@@ -414,9 +416,10 @@ pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
         ZipFile::open(Arc::clone(&input), &wanted, Limits::default()).map_err(|e| refused(&e))?;
     let entries = zipped.entries().to_vec();
     if entries.is_empty() {
-        return Err(format!(
-            "{name} holds nothing to open or convert: no .tickwave recording, and no capture (a \
-             Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file)."
+        return Err(tr!(
+            "{file} holds nothing to open or convert: no .tickwave recording, and no capture (a \
+             Saleae export's .bin files, a sigrok .sr file, or a .vcd or .csv file).",
+            file = name
         ));
     }
     let mut out = Vec::with_capacity(entries.len());
@@ -428,9 +431,9 @@ pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
         let at = if sidecar {
             texts = texts.saturating_add(e.size);
             if texts > MAX_BUNDLE as u64 {
-                return Err(refused(&format!(
-                    "its sidecar files take more than the {} MiB a sidecar holds",
-                    MAX_BUNDLE >> 20
+                return Err(refused(&tr!(
+                    "its sidecar files take more than the {n} MiB a sidecar holds",
+                    n = MAX_BUNDLE >> 20
                 )));
             }
             let bytes = match e.data {
@@ -448,7 +451,7 @@ pub fn unzip(zip: &Path, spools: &Path) -> Result<Vec<Item>, String> {
                 }
             };
             let text = String::from_utf8(bytes)
-                .map_err(|_| refused(&format!("{} isn't UTF-8 text", e.name)))?;
+                .map_err(|_| refused(&tr!("{name} isn't UTF-8 text", name = e.name)))?;
             At::Text(text)
         } else {
             let data = match e.data {
@@ -498,9 +501,11 @@ fn spool(
     out.flush().map_err(|e| e.to_string())?;
     drop(out);
     if written != entry.size {
-        return Err(format!(
-            "{} unzipped to {written} bytes, not the {} the zip states",
-            entry.name, entry.size
+        return Err(tr!(
+            "{name} unzipped to {written} bytes, not the {n} the zip states",
+            name = entry.name,
+            written,
+            n = entry.size
         ));
     }
     Ok(file)

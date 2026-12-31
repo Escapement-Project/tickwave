@@ -5,6 +5,7 @@ import { fitParts } from "../render/fit.ts";
 import { AXIS_HEIGHT } from "../render/marks.ts";
 import { el } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
+import { tr } from "../tr.ts";
 
 export interface FoldsHost {
   /** What there is to show, by its id and in words. */
@@ -135,7 +136,7 @@ export class Folds {
     }
     const s = el("select", "which");
     s.setAttribute("part", "persistence-select");
-    s.ariaLabel = s.title = "Which persistence view";
+    s.ariaLabel = s.title = tr("Which persistence view");
     s.append(...tables.map((t) => new Option(t.label, t.id)));
     s.addEventListener("change", () => this.#host.show(s.value));
     s.addEventListener("pointerdown", (e) => e.stopPropagation());

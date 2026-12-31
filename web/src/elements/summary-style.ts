@@ -4,6 +4,8 @@
 // defines it. A page changes the summary's metrics through these properties, which reach both;
 // ::part() reaches only the defined element.
 
+import { englishOf, trMark } from "../tr.ts";
+
 /** Each property a page may set, with the value the view uses without it. */
 export const SUMMARY_PROPERTIES = {
   "--tickwave-summary-padding": "8px 10px 8px 14px",
@@ -20,7 +22,7 @@ export const SUMMARY_PROPERTIES = {
 } as const;
 
 /** The words of a view's link to the Open page. */
-export const OPEN_LINK = "Open in tickwave";
+export const OPEN_LINK = trMark("Open in tickwave");
 
 type Property = keyof typeof SUMMARY_PROPERTIES;
 
@@ -57,8 +59,8 @@ export const SUMMARY_CSS = `
   border: 1px solid var(--rule, GrayText); border-radius: 6px; white-space: nowrap; }
 @media (max-width: 340px) { .summary .download, .summary .elsewhere { padding-inline: 7px; } }
 .summary .download:hover, .summary .elsewhere:hover { background: var(--wash, color-mix(in srgb, CanvasText 12%, transparent)); }
-.summary .toggle::before { content: "${WORDS[0]}"; }
-.summary .toggle::after { content: "${WORDS[1]}"; }
+.summary .toggle::before { content: attr(data-open); }
+.summary .toggle::after { content: attr(data-close); }
 .summary .toggle::before, .summary .toggle::after { display: block; height: 0; overflow: hidden; visibility: hidden; }
 ${PHONE} { .summary .title, .summary .facts { ${WHOLE} } .summary .actions { ${UNDER} } }
 `;
@@ -70,6 +72,7 @@ const UNDEFINED = undefinedView();
 
 /** tickwave.css's rules for an undefined view: its summary, from the spans a page slots into it. */
 export function viewSheet(): string {
+  const opens = englishOf(OPEN_LINK);
   // With download links, the button column holds them too. ::after is as wide as the links and
   // the button side by side: their words on a line, once with Open's and once with Close's, each
   // word apart from the next by a right-to-left mark, which takes no room and keeps the two from
@@ -95,9 +98,9 @@ ${UNDEFINED} > :where([slot="facts"]) { ${FACTS} }
 ${UNDEFINED}::before, ${UNDEFINED}::after { ${BUTTON}
   border: 1px solid transparent; visibility: hidden; }
 ${UNDEFINED}::before { content: "${WORDS[0]}"; }
-${links("", [OPEN_LINK])}
-${links("[download]", ["Download", OPEN_LINK])}
-${links("[download][annotations]", ["Download ▾", OPEN_LINK])}
+${links("", [opens])}
+${links("[download]", ["Download", opens])}
+${links("[download][annotations]", ["Download ▾", opens])}
 ${PHONE} { ${UNDEFINED} > :where([slot="title"], [slot="facts"]) { ${WHOLE} } ${UNDEFINED}::before, ${UNDEFINED}::after { ${UNDER} } }
 `;
 }

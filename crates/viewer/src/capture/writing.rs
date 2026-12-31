@@ -13,19 +13,22 @@ use escapement_tickwave_egui::view::readouts::Measure;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
 use escapement_tickwave_egui::{Cursors, NoteMoves, Palette, SelectedItem, WrittenNote};
 use escapement_tickwave_format::edit::Fields;
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
-use super::Capture;
 use super::measures::{Ask, Measures};
 use super::reworked::Rework;
 use super::right_click::read_by;
+use super::{Capture, Lost};
 use crate::annotation_edit::{Document, Editing, GONE, goes_by, id_from, role_name};
 use crate::navigation;
 use crate::question;
 
 /// Where in the window the form has a note whose place its file doesn't give, in percent of it.
 const MIDDLE: [i64; 2] = [42, 58];
-const UNFINISHED_STAYS: &str = "The note you're writing isn't finished, so it can't come along. Add \
-                                another recording and lose it?";
+const UNFINISHED_STAYS: Marked = tr_mark!(
+    "The note you're writing isn't finished, so it can't come along. Add \
+     another recording and lose it?"
+);
 
 /// What the reader asked to have written.
 pub(super) enum About {
@@ -355,17 +358,26 @@ impl Capture {
             None => return,
             Some(Question::Drop(_)) => self.ask_to_drop(ctx, palette, None),
             Some(Question::Remove(_)) => {
-                let answers = ["Remove it", "Keep it"];
-                let answer = question::ask(ctx, palette, "Remove this note?", &answers, 1);
+                let answers = [tr!("Remove it"), tr!("Keep it")];
+                let answer = question::ask(ctx, palette, tr!("Remove this note?"), &answers, 1);
                 answer.map(|answer| answer == 0)
             }
             Some(Question::Channels) => {
-                let what = self.changed().join(" and the ");
-                let words = format!(
-                    "The {what} have changes that aren't saved. Discard the changes and lose them?"
-                );
-                let answers = ["Discard changes", "Keep editing"];
-                let answer = question::ask(ctx, palette, &words, &answers, 1);
+                let words = match self.changed() {
+                    Lost::Annotations => tr!(
+                        "The annotations have changes that aren't saved. Discard the changes and lose \
+                         them?"
+                    ),
+                    Lost::Channels => tr!(
+                        "The channels have changes that aren't saved. Discard the changes and lose them?"
+                    ),
+                    Lost::Both => tr!(
+                        "The channels and the annotations have changes that aren't saved. Discard the \
+                         changes and lose them?"
+                    ),
+                };
+                let answers = [tr!("Discard changes"), tr!("Keep editing")];
+                let answer = question::ask(ctx, palette, words, &answers, 1);
                 answer.map(|answer| answer == 0)
             }
         };
@@ -406,14 +418,15 @@ impl Capture {
         &mut self,
         ctx: &egui::Context,
         palette: &Palette,
-        words: Option<&str>,
+        words: Option<Marked>,
     ) -> Option<bool> {
         let writing = self.annotating.writing.as_mut()?;
-        let words = words.unwrap_or(match writing.of.is_some() {
-            true => "Drop your changes to the note?",
-            false => "Drop the note you're writing?",
+        let words = words.map(of).unwrap_or(match writing.of.is_some() {
+            true => tr!("Drop your changes to the note?"),
+            false => tr!("Drop the note you're writing?"),
         });
-        let drops = question::ask(ctx, palette, words, &["Drop it", "Keep writing"], 1)? == 0;
+        let ways = [tr!("Drop it"), tr!("Keep writing")];
+        let drops = question::ask(ctx, palette, words, &ways, 1)? == 0;
         match drops {
             true => self.drop_form(),
             false => writing.form.resume(),
@@ -464,7 +477,7 @@ impl Capture {
         }
         match self.beginning(about) {
             Some((form, of, stays)) => self.write_in(form, of, stays),
-            None => self.navigating.problem = Some(GONE.to_owned()),
+            None => self.navigating.problem = Some(of(GONE).to_owned()),
         }
         ctx.request_repaint();
     }

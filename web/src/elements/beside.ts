@@ -5,7 +5,8 @@
 
 import type { TraceStretch } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
-import { readAt } from "../prober.ts";
+import { readAt, saidRead } from "../prober.ts";
+import { of as saidOf, tr, trMark } from "../tr.ts";
 import { formatMarks, formatValue } from "../readouts.ts";
 import type { Name } from "../render/names.ts";
 import { SmallTraces, type Recorded, type SmallRow } from "../render/small.ts";
@@ -57,13 +58,13 @@ const NOTHING = -2;
 const NONE = "\u2013";
 
 /** What the figure is of a channel that has no others. */
-const STARTS = "as it starts";
+const STARTS = trMark("as it starts");
 
 export class BesideRows {
   readonly el = el("label", "beside");
   /** What the figure beside each row is. */
   readonly figured = el("span", "figured");
-  readonly #starts = el("span", null, STARTS);
+  readonly #starts = el("span", null, saidOf(STARTS));
   readonly #figures = el("select", null);
   readonly #select = el("select", null);
   readonly #scale = el("span", "figures");
@@ -90,7 +91,7 @@ export class BesideRows {
     [this.#changed, this.#fail] = [changed, fail];
     this.#traces = new SmallTraces({ changed, fail });
     this.#select.dataset.key = "beside";
-    this.#select.setAttribute("aria-label", "Channel drawn beside each row");
+    this.#select.setAttribute("aria-label", tr("Channel drawn beside each row"));
     this.#select.addEventListener("change", () => {
       const name = this.#of?.info.channels[Number(this.#select.value)]?.name ?? null;
       if (this.#wires.length > 0) this.#chosenOf = name;
@@ -99,7 +100,7 @@ export class BesideRows {
     });
     this.el.append(this.#select, this.#scale);
     this.#figures.dataset.key = "figure";
-    this.#figures.setAttribute("aria-label", "Figure beside each row");
+    this.#figures.setAttribute("aria-label", tr("Figure beside each row"));
     this.#figures.addEventListener("change", () => {
       this.#figure = this.#figures.selectedIndex;
       this.#choose();
@@ -127,7 +128,7 @@ export class BesideRows {
     if (this.#select.dataset.says !== options) {
       this.#select.dataset.says = options;
       const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [optionOf(of!.name(i), String(i))]));
-      this.#select.replaceChildren(...(both ? [new Option("both wires", String(ALL))] : []), ...each);
+      this.#select.replaceChildren(...(both ? [new Option(tr("both wires"), String(ALL))] : []), ...each);
     }
     this.#select.value = String(index);
     cutChosen(this.#select);
@@ -159,13 +160,13 @@ export class BesideRows {
     [this.#starts.hidden, this.#figures.hidden] = [words.length > 0, words.length === 0];
     if (this.#figures.dataset.says !== words.join()) {
       this.#figures.dataset.says = words.join();
-      this.#figures.replaceChildren(...words.map((w) => new Option(w)));
+      this.#figures.replaceChildren(...words.map((w) => new Option(saidOf(w))));
     }
     if (words.length > 0) this.#figures.selectedIndex = this.#figure;
     const was = this.#over;
     if (!of || !c || words.length === 0 || this.#figure === 0) this.#over = null;
     else {
-      const now: Figured = { source: of.source, info: of.info, index, channel: c, name: of.name(index).whole, word: words[this.#figure], orders: this.#figure === words.length - 1 ? orders : null };
+      const now: Figured = { source: of.source, info: of.info, index, channel: c, name: of.name(index).whole, figure: this.#figure, word: words[this.#figure], orders: this.#figure === words.length - 1 ? orders : null };
       if (!was || (Object.keys(now) as (keyof Figured)[]).some((k) => was[k] !== now[k])) this.#over = now;
     }
     if (this.#over !== was) this.#forget();
@@ -181,7 +182,7 @@ export class BesideRows {
   get widest(): readonly string[] {
     const c = this.#analog;
     const s = this.#traces.scale;
-    return this.#index === ALL ? [] : !c ? ["high"] : s ? [this.#says(c, s.lo), this.#says(c, s.hi), ...(c.statistics ? [this.widestTotal] : [])] : [];
+    return this.#index === ALL ? [] : !c ? [saidRead("high"), saidRead("low")] : s ? [this.#says(c, s.lo), this.#says(c, s.hi), ...(c.statistics ? [this.widestTotal] : [])] : [];
   }
 
   /** The widest that what the channel adds up to gets. */
@@ -207,7 +208,9 @@ export class BesideRows {
     const [value, unit] = hi.split("\u00a0");
     const scale = lo === "" ? "" : `${unit !== undefined && lo.endsWith(`\u00a0${unit}`) ? lo.slice(0, -unit.length - 1) : lo}\u2013${value}${unit === undefined ? "" : `\u00a0${unit}`}`;
     if (this.#scale.textContent !== scale) this.#scale.textContent = scale;
-    this.el.title = `Beside each row, ${time(stretch[1])} of ${this.#index === ALL ? "both wires" : of.name(this.#index).whole}${scale ? `, ${scale}` : ""}`;
+    const long = time(stretch[1]);
+    const beside = this.#index === ALL ? tr("Beside each row, {time} of both wires", { time: long }) : tr("Beside each row, {time} of {channel}", { time: long, channel: of.name(this.#index).whole });
+    this.el.title = `${beside}${scale ? `, ${scale}` : ""}`;
     if (this.#over) this.#readOver(this.#over, rows);
     for (const r of rows) {
       const says = this.#index === ALL ? "" : (this.#value(r) ?? "");
@@ -224,7 +227,7 @@ export class BesideRows {
     const reads = this.#traces.at(r.key, (t) => ({ exact: t.tile!.kind === "samples" || t.tile!.kind === "edges", reads: readAt(t, r.start) }));
     if (reads === null) return null;
     if (reads.reads?.length === 1 || reads.exact) {
-      const says = reads.reads?.[0] ?? NONE;
+      const says = reads.reads ? saidRead(reads.reads[0]) : NONE;
       this.#values.set(r.key, says);
       return says;
     }
@@ -271,6 +274,7 @@ export class BesideRows {
     if (c.kind === "analog") return this.#says(c, await valueAt(of, index, tick));
     if (!(await keeps(of, index, tick))) return NONE;
     const tile = { kind: "edges", start: tick, end: tick + 1, data: await of.source.edges(index, tick, tick + 1) } as const;
-    return readAt({ channel: c, tile, layers: () => [{ tile, start: tick, end: tick + 1 }] }, tick)?.[0] ?? NONE;
+    const read = readAt({ channel: c, tile, layers: () => [{ tile, start: tick, end: tick + 1 }] }, tick);
+    return read ? saidRead(read[0]) : NONE;
   }
 }

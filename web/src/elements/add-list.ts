@@ -8,6 +8,7 @@ import type { Names } from "../render/names.ts";
 import { el, keep } from "./dom.ts";
 import { decoderIcon, icon, type IconName } from "./icons.ts";
 import { putEntries, type Entry } from "./sheet.ts";
+import { tr, trN } from "../tr.ts";
 
 export interface AddListHost {
   analyses(): Analyses | null;
@@ -93,12 +94,12 @@ export class AddList {
   constructor(host: AddListHost, pick: (add: Addable) => void, shut: () => void) {
     [this.#host, this.#pick, this.#shut] = [host, pick, shut];
     const { field } = this;
-    Object.assign(field, { type: "text", spellcheck: false, autocomplete: "off", placeholder: "I2C, CAN, a hidden channel" });
-    const said = { role: "combobox", "aria-label": "Find a decoder, a preset or a hidden channel", "aria-autocomplete": "list", "aria-expanded": "true", "aria-controls": "decoder-dialog-options", part: "decoder-dialog-find" };
+    Object.assign(field, { type: "text", spellcheck: false, autocomplete: "off", placeholder: tr("I2C, CAN, a hidden channel") });
+    const said = { role: "combobox", "aria-label": tr("Find a decoder, a preset or a hidden channel"), "aria-autocomplete": "list", "aria-expanded": "true", "aria-controls": "decoder-dialog-options", part: "decoder-dialog-find" };
     for (const [name, value] of Object.entries(said)) field.setAttribute(name, value);
     field.addEventListener("input", () => this.#filter());
     field.addEventListener("keydown", (e) => this.#keys(e));
-    const list = { id: "decoder-dialog-options", role: "listbox", "aria-label": "What can be added", part: "decoder-dialog-options" };
+    const list = { id: "decoder-dialog-options", role: "listbox", "aria-label": tr("What can be added"), part: "decoder-dialog-options" };
     for (const [name, value] of Object.entries(list)) this.#options.setAttribute(name, value);
     this.#status.setAttribute("aria-live", "polite");
     this.#modules = this.#moduleField();
@@ -124,10 +125,10 @@ export class AddList {
     const channels = this.#host.hidden();
     const hidden = channels.map((c): Addable => {
       const { shown, whole } = this.#host.names.of(c);
-      return { id: `channel ${c}`, icon: "wave", label: shown, whole, hint: "hidden now", back: () => this.#host.show(c), ...none };
+      return { id: `channel ${c}`, icon: "wave", label: shown, whole, hint: tr("hidden now"), back: () => this.#host.show(c), ...none };
     });
-    if (channels.length > 1) hidden.unshift({ id: "channels", icon: "wave", label: `All ${channels.length} hidden channels`, back: () => this.#host.show(...channels), ...none });
-    hidden.push(...this.#host.hiddenDecoders().map((a): Addable => ({ id: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), label: a.label, hint: "hidden now", back: () => this.#host.showDecoder(a.id), ...none })));
+    if (channels.length > 1) hidden.unshift({ id: "channels", icon: "wave", label: trN(channels.length, "All {n} hidden channels", { n: channels.length }), back: () => this.#host.show(...channels), ...none });
+    hidden.push(...this.#host.hiddenDecoders().map((a): Addable => ({ id: `decoder ${a.id}`, icon: decoderIcon(a.decoder, a.reads !== null), label: a.label, hint: tr("hidden now"), back: () => this.#host.showDecoder(a.id), ...none })));
     const offers = (this.#offered?.add ?? []).map((o): Addable => {
       const reads = Object.values(o.tables[0].inputs).some((i) => typeof i !== "string");
       return { id: o.says, icon: o.tables.length > 1 ? "stack" : decoderIcon(o.tables[0].decoder, reads), label: o.says, hint: o.hint ?? undefined, tables: o.tables, settings: o.settings };
@@ -187,7 +188,7 @@ export class AddList {
       return o;
     };
     const some = this.#shown.length > 0;
-    const none = cannot !== null ? `Decoders: ${cannot}` : some || this.#way ? null : this.field.value.trim() !== "" ? "Nothing matches" : this.#offered ? "Every row is here" : "…";
+    const none = cannot !== null ? tr("Decoders: {why}", { why: cannot }) : some || this.#way ? null : this.field.value.trim() !== "" ? tr("Nothing matches") : this.#offered ? tr("Every row is here") : "…";
     this.#options.classList.toggle("waiting", this.#offered === null && cannot === null);
     const choices = this.#shown.map(({ add: { icon, label, whole, hint }, matched }) => [icon, label, whole, hint, matched]);
     // The decoders can come while one of them is held down.
@@ -206,7 +207,7 @@ export class AddList {
         this.#shut();
         e.run();
       } })),
-      { id: "module", icon: "file", label: "A decoder from a module…", title: "A WASM module of decoders, for this page until it closes", disabled: cannot !== null, why: cannot ?? undefined, run: () => this.#modules.click() },
+      { id: "module", icon: "file", label: tr("A decoder from a module…"), title: tr("A WASM module of decoders, for this page until it closes"), disabled: cannot !== null, why: cannot ?? undefined, run: () => this.#modules.click() },
     ];
   }
 
@@ -270,19 +271,25 @@ export class AddList {
   }
 
   async #load(file: File): Promise<void> {
-    this.#say(`Loading ${file.name}…`);
+    this.#say(tr("Loading {file}…", { file: file.name }));
     try {
       const names = await this.#host.load(file);
       // A decoder of another's items is offered on each analysis here that it reads.
       const first = (this.#host.analyses()?.add ?? []).filter((o) => o.tables.some((t) => names.includes(t.decoder))).map((o) => o.says);
-      const lacks = names.length === 1 ? ". It reads an analysis that isn't here." : ". They read analyses that aren't here.";
-      this.#say(`Loaded ${names.length > 2 ? `${names.length} decoders` : names.join(" and ")} from ${file.name}${first.length === 0 ? lacks : ""}`);
+      const lacks = names.length === 1 ? tr("It reads an analysis that isn't here.") : tr("They read analyses that aren't here.");
+      const loaded =
+        names.length > 2
+          ? trN(names.length, "Loaded {n} decoders from {file}", { n: names.length, file: file.name })
+          : names.length === 2
+            ? tr("Loaded {first} and {second} from {file}", { first: names[0], second: names[1], file: file.name })
+            : tr("Loaded {name} from {file}", { name: names.join(""), file: file.name });
+      this.#say(first.length === 0 ? `${loaded}. ${lacks}` : loaded);
       recent.splice(0, recent.length, ...[...first, ...recent.filter((id) => !first.includes(id))].slice(0, RECENT_AT_MOST));
       this.field.value = "";
       this.#filter(first[0]);
       if (this.el.isConnected) this.field.focus({ preventScroll: true });
     } catch (e) {
-      this.#say(`Couldn't load ${file.name}: ${e instanceof Error ? e.message : String(e)}`);
+      this.#say(tr("Couldn't load {file}: {why}", { file: file.name, why: e instanceof Error ? e.message : String(e) }));
     }
   }
 }

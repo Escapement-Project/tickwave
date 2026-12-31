@@ -8,6 +8,7 @@ import type { NoteShown } from "./card.ts";
 import { el } from "./dom.ts";
 import { icon, iconButton, type IconName } from "./icons.ts";
 import { Moment, MOMENT_CSS, type MomentHost } from "./moment.ts";
+import { eitherSide, tr, trParts } from "../tr.ts";
 
 /** What they ask of the view. */
 export interface ActsHost extends MomentHost {
@@ -111,10 +112,10 @@ export class CardActs {
     this.#expects.type = "button";
     this.#expects.dataset.key = "expects";
     this.#expects.setAttribute("aria-pressed", "true");
-    this.#expects.append(icon("expected"), "expected");
+    this.#expects.append(icon("expected"), tr("expected"));
     this.#expects.addEventListener("click", () => of.selected?.error && host.expect(of.selected.error.of, false));
     const step = (which: "previous" | "next", key: string) => {
-      const b = iconButton(which === "previous" ? "left" : "right", which === "previous" ? "Previous" : "Next", which, () => host.step(which));
+      const b = iconButton(which === "previous" ? "left" : "right", which === "previous" ? tr("Previous") : tr("Next"), which, () => host.step(which));
       b.className = "";
       b.setAttribute("aria-keyshortcuts", key);
       const k = el("kbd", null, key);
@@ -126,17 +127,17 @@ export class CardActs {
     [this.#previous, this.#next] = [step("previous", "P"), step("next", "N")];
     this.stepper.append(this.#previous, this.#place, this.#next);
     this.stepper.hidden = kept;
-    this.#note = act("addnote", "Note", "note", "", () => host.writeNote(of.noted?.id ?? null));
-    this.#edit = iconButton("edit", "Change the note", "edit", () => of.noted && host.editNote(of.noted.id));
-    this.#remove = iconButton("bin", "Remove the note", "remove", () => this.#askRemove());
-    this.#measure = act("marks", "Measure", "measure", "Put A and B on its ends", () => of.ends && host.measure(...of.ends));
-    this.#pin = iconButton("pin", kept ? "Let it go" : "Keep it beside the next one", "pin", () => host.pin());
+    this.#note = act("addnote", tr("Note"), "note", "", () => host.writeNote(of.noted?.id ?? null));
+    this.#edit = iconButton("edit", tr("Change the note"), "edit", () => of.noted && host.editNote(of.noted.id));
+    this.#remove = iconButton("bin", tr("Remove the note"), "remove", () => this.#askRemove());
+    this.#measure = act("marks", tr("Measure"), "measure", tr("Put A and B on its ends"), () => of.ends && host.measure(...of.ends));
+    this.#pin = iconButton("pin", kept ? tr("Let it go") : tr("Keep it beside the next one"), "pin", () => host.pin());
     this.#pin.classList.add("pin");
     this.#pin.setAttribute("aria-pressed", String(kept));
     this.el.append(this.#note, this.#edit, this.#remove, this.#measure, this.#pin);
     this.ask = new Ask(this.el);
     this.moment = new Moment(host);
-    this.back = iconButton("left", "Back to the list", "list", () => host.toList());
+    this.back = iconButton("left", tr("Back to the list"), "list", () => host.toList());
     this.back.classList.add("to-list");
     this.back.hidden = true;
   }
@@ -155,12 +156,17 @@ export class CardActs {
     if (focused === previous && previous.disabled) (next.disabled ? card : next).focus({ preventScroll: true });
     else if (focused === next && next.disabled) (previous.disabled ? card : previous).focus({ preventScroll: true });
     const place = this.#host.place() ?? this.#of.selected?.nth ?? null;
-    const says = place ? `${place[0].toLocaleString("en-US")} of ${place[1].toLocaleString("en-US")}` : "";
     // By how many there are, so that a step moves neither arrow.
     this.stepper.classList.toggle("long", place !== null && place[1] > 9999);
-    if (this.#place.textContent !== says) {
-      const [n, of] = says.split(" of ");
-      this.#place.replaceChildren(...(place ? [el("b", null, n), " ", el("span", "of", `of ${of}`)] : []));
+    const key = place?.join() ?? "";
+    if ((this.#place.dataset.says ?? "") !== key) {
+      this.#place.dataset.says = key;
+      this.#place.replaceChildren();
+      if (place) {
+        const [n, all] = place.map((v) => v.toLocaleString("en-US"));
+        const [before, after] = eitherSide(trParts("{n} of {all}"), "n", { all });
+        this.#place.append(before, el("b", null, n), " ", el("span", "of", after.trimStart()));
+      }
     }
     this.marks();
   }
@@ -176,7 +182,7 @@ export class CardActs {
     const [n, s] = [this.#of.noted, this.#of.selected];
     const expected = s?.error?.expected ? s.error : null;
     if (expected) {
-      this.#expects.title = `You expect these: ${expected.says}. Press to count them as errors again.`;
+      this.#expects.title = tr("You expect these: {what}. Press to count them as errors again.", { what: expected.says });
       heading.before(this.#expects);
     } else this.#expects.remove();
     heading.parentElement!.classList.toggle("is-expected", expected !== null);
@@ -185,7 +191,7 @@ export class CardActs {
     const removes = writes && n?.removes === true;
     this.#card.classList.toggle("takes-note", notes || changes);
     this.#card.classList.toggle("agents", removes && !changes);
-    const about = n ? `Write one of your own about it${n.again ? ": its program writes this one again each time it runs" : ""}` : "Write a note about it";
+    const about = !n ? tr("Write a note about it") : n.again ? tr("Write one of your own about it: its program writes this one again each time it runs") : tr("Write one of your own about it");
     if (this.#note.title !== about) this.#note.title = about;
     for (const [part, shows] of [[this.#note, notes], [this.#edit, changes], [this.#remove, removes], [this.#measure, this.#of.ends !== null], [this.#pin, s !== null]] as const) {
       if (part.hidden === shows) part.hidden = !shows;
@@ -196,9 +202,9 @@ export class CardActs {
     const n = this.#of.noted;
     if (!n) return;
     this.ask.ask(
-      "Remove this note?",
-      { says: "Remove it", run: () => this.#host.removeNote(n.id) },
-      { says: "Keep it", run: () => this.#remove.focus({ preventScroll: true }) },
+      tr("Remove this note?"),
+      { says: tr("Remove it"), run: () => this.#host.removeNote(n.id) },
+      { says: tr("Keep it"), run: () => this.#remove.focus({ preventScroll: true }) },
     );
   }
 }

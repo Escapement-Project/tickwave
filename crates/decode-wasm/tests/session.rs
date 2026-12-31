@@ -847,8 +847,9 @@ fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
             .starts_with("wire/transfer/")
     );
     assert!(
-        ["complete", "open"].contains(&sel["status"].as_str().unwrap())
-            || sel["status"].as_str().unwrap().starts_with("incomplete")
+        sel["status"]
+            .as_str()
+            .is_none_or(|s| s == "open" || s.starts_with("incomplete"))
     );
     assert!(!sel["cells"].as_array().unwrap().is_empty());
     assert!(sel["readers"].as_array().unwrap().len() <= 32);
@@ -1324,14 +1325,13 @@ fn a_setting_that_differs_from_the_recordings_gives_the_recordings_value() {
     s.change(&json!({"settings": {"analysis": "swd", "values": {"turnaround": 2}}}))
         .unwrap();
     assert_eq!(recorded(&s, 0), [("turnaround".to_owned(), json!("1"))]);
-    // A flag in the words its toggles use.
     s.change(&json!({"settings": {"analysis": "swd", "values": {"orundetect": true}}}))
         .unwrap();
     assert_eq!(
         recorded(&s, 0),
         [
             ("turnaround".to_owned(), json!("1")),
-            ("orundetect".to_owned(), json!("off"))
+            ("orundetect".to_owned(), json!(false))
         ]
     );
     s.change(&json!({"settings": {"analysis": "sessions", "values": {"pause": "30 ms"}}}))
@@ -1932,9 +1932,7 @@ fn a_crowded_window_draws_its_summary_rows_items_beside_the_other_rows_counts() 
                 .contains("end not recorded (recording ended)")
         );
         assert!(
-            selected["when"]
-                .as_str()
-                .is_some_and(|w| !w.contains(" for ")),
+            selected["when"][0].is_string() && selected["when"][1].is_null(),
             "{from}: {selected}"
         );
     }
@@ -2426,7 +2424,7 @@ fn unknown_end(s: &mut Session, key: Key) {
             .unwrap()
             .contains("end not yet known")
     );
-    assert!(!selected["when"].as_str().unwrap().contains(" for "));
+    assert_eq!(selected["when"][1], json!(null));
 }
 
 #[test]
@@ -2438,7 +2436,7 @@ fn exact_window_tap_state_at_eof_is_complete_without_a_recorded_end() {
     let lane = &settled_answer(&mut s)[0];
     assert_eq!(lane["items"][0]["open"], false);
     let state = s.select(0, TAP);
-    assert_eq!(state["status"], "complete");
+    assert_eq!(state["status"], json!(null));
     assert_eq!(state["end"], json!(null));
     assert_eq!(state["cut"], "recording-end");
     assert_eq!(state["frameEnd"], 1_000_250.);
@@ -2471,7 +2469,7 @@ fn exact_window_wait_run_has_no_duration_even_after_eof() {
     );
     assert_eq!(sel["end"], json!(null));
     assert_eq!(sel["cut"], "recording-end");
-    assert!(!sel["when"].as_str().unwrap().contains(" for "));
+    assert_eq!(sel["when"][1], json!(null));
 }
 
 #[test]
@@ -5521,12 +5519,12 @@ fn the_foot_comes_with_its_counts() {
     // were answered FAULT.
     let count = |says: &str, widest: &str| json!({"says": says, "widest": widest, "grows": false});
     let entry = |opens: &str, analysis: Value, name: &str, count: Value| {
-        let one = match opens {
-            "errors" => Some("error"),
-            "notes" => Some("note"),
-            _ => None,
+        let forms: &[&str] = match opens {
+            "errors" => &["error", "errors"],
+            "notes" => &["note", "notes"],
+            _ => &[],
         };
-        json!({"opens": opens, "analysis": analysis, "name": name, "one": one, "count": count, "text": false})
+        json!({"opens": opens, "analysis": analysis, "name": name, "forms": forms, "count": count, "text": false})
     };
     let foot = s.foot(2, false);
     let expected = json!([

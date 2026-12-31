@@ -1009,7 +1009,7 @@ async function openPending(page: Page) {
             value.status = document.body.dataset.status ?? "end not yet known";
             if (document.body.hasAttribute("data-cut")) {
               value.cut = "gap";
-              value.status = "complete";
+              value.status = null;
               const n = Number(document.body.dataset.polls ?? 0);
               document.body.dataset.polls = String(n + 1);
             }

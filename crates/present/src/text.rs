@@ -10,6 +10,7 @@ use escapement_tickwave_decode::{
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_source_interval, plain_interval};
+use escapement_tickwave_words::{Marked, of, tr, tr_in, tr_mark};
 
 use crate::condition;
 
@@ -150,15 +151,22 @@ pub(crate) fn interval(map: &Mapping, timebase: Ratio, from: Tick, to: Tick) -> 
     format_source_interval(to.saturating_sub(from), timebase, map.m())
 }
 
-/// A span's start and length, "1.250 ms for 4.000 µs", or its start alone while it is open.
+/// A span's start and length, the length none while it is open.
+pub fn when_parts(
+    map: &Mapping,
+    timebase: Ratio,
+    start: Tick,
+    end: Option<Tick>,
+) -> (String, Option<String>) {
+    let long = end.map(|e| interval(map, timebase, start, e));
+    (time(map, timebase, start), long)
+}
+
+/// `when_parts` as one text, "1.250 ms for 4.000 µs".
 pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> String {
-    match end {
-        Some(e) => format!(
-            "{} for {}",
-            time(map, timebase, start),
-            interval(map, timebase, start, e)
-        ),
-        None => time(map, timebase, start),
+    match when_parts(map, timebase, start, end) {
+        (time, Some(duration)) => tr!("{time} for {duration}", time, duration),
+        (time, None) => time,
     }
 }
 
@@ -166,16 +174,18 @@ pub fn when(map: &Mapping, timebase: Ratio, start: Tick, end: Option<Tick>) -> S
 /// testdata/view/ends.json.
 pub fn cut_label(cut: escapement_tickwave_decode::CutBy) -> &'static str {
     match cut {
-        escapement_tickwave_decode::CutBy::Gap => "end not recorded (gap)",
-        escapement_tickwave_decode::CutBy::RecordingEnd => "end not recorded (recording ended)",
-        escapement_tickwave_decode::CutBy::TooDense => "end not decoded (too many edges)",
+        escapement_tickwave_decode::CutBy::Gap => tr!("end not recorded (gap)"),
+        escapement_tickwave_decode::CutBy::RecordingEnd => {
+            tr!("end not recorded (recording ended)")
+        }
+        escapement_tickwave_decode::CutBy::TooDense => tr!("end not decoded (too many edges)"),
         // One of a later kind: its end is still not known.
-        _ => "end not known",
+        _ => tr!("end not known"),
     }
 }
 
 /// What a reader is told where an exact window leaves an item's end unresolved.
-pub const END_UNKNOWN: &str = "end not yet known";
+pub const END_UNKNOWN: Marked = tr_mark!("end not yet known");
 
 /// Whether to mark the end as unknown. A later SWD request can close a WAIT run before the view.
 #[inline]
@@ -203,7 +213,7 @@ pub fn hover(
         text.push_str(cut_label(cut));
     } else if unknown_end(item, provisional) {
         text.push('\n');
-        text.push_str(END_UNKNOWN);
+        text.push_str(of(END_UNKNOWN));
     }
     text
 }
@@ -287,15 +297,15 @@ impl Row {
     }
 }
 
-/// An item's status: complete, incomplete and why, or open.
-pub fn status(schema: &Schema, item: &Item) -> String {
+/// An item's status where it isn't complete: incomplete and why, or open.
+pub fn status(schema: &Schema, item: &Item) -> Option<String> {
     match item.status {
-        Some(Status::Complete) => "complete".to_owned(),
+        Some(Status::Complete) => None,
         Some(Status::Incomplete(c)) => {
             let why = schema.causes.get(usize::from(c.0)).map_or("?", |w| w);
-            format!("incomplete: {why}")
+            Some(tr!("incomplete: {why}", why))
         }
-        _ => "open".to_owned(),
+        _ => Some(tr_in!("an item's state", "open").to_owned()),
     }
 }
 
@@ -343,10 +353,12 @@ pub fn unknowns(schema: &Schema, item: &Item) -> Vec<String> {
     (by.into_iter())
         .map(|((reason, needs), fields)| {
             let why = schema.reasons.get(usize::from(reason)).map_or("?", |w| w);
-            let need = needs
-                .and_then(|n| schema.needs.get(usize::from(n)))
-                .map_or(String::new(), |n| format!("; needs {n}"));
-            format!("{} unknown: {why}{need}", fields.join(", "))
+            let need = needs.and_then(|n| schema.needs.get(usize::from(n)));
+            let fields = fields.join(", ");
+            match need {
+                Some(need) => tr!("{fields} unknown: {why}; needs {need}", fields, why, need),
+                None => tr!("{fields} unknown: {why}", fields, why),
+            }
         })
         .collect()
 }
@@ -550,11 +562,14 @@ mod tests {
     fn a_status_reads_complete_incomplete_with_its_cause_or_open() {
         let schema = Schema::new(vec![KindDecl::new("x")]).with_causes(["cut short"]);
         let mut i = item(vec![]);
-        assert_eq!(status(&schema, &i), "open");
+        assert_eq!(status(&schema, &i).as_deref(), Some("open"));
         i.status = Some(Status::Complete);
-        assert_eq!(status(&schema, &i), "complete");
+        assert_eq!(status(&schema, &i).as_deref(), None);
         i.status = Some(Status::Incomplete(Cause(0)));
-        assert_eq!(status(&schema, &i), "incomplete: cut short");
+        assert_eq!(
+            status(&schema, &i).as_deref(),
+            Some("incomplete: cut short")
+        );
     }
 
     /// A heading passes over a label that shows a value the item could not know; the pointer's

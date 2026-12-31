@@ -9,7 +9,10 @@ use eframe::egui::{
 use escapement_tickwave_egui::controls::cut_name;
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, Rooms, RowSays, Taking};
-use escapement_tickwave_present::taking::{edges_said, in_less_room, kept_said, moved_said};
+use escapement_tickwave_present::taking::{
+    edges_in_less_room, kept_said, moved_in_less_room, moved_said,
+};
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::sheet::InView;
 use super::{AtRows, Row, Shaping, met, take_whole};
@@ -112,13 +115,12 @@ impl Shaping {
             }
             Some(RowSays {
                 channel: row.channel,
-                words: in_less_room(match moved {
-                    0 => edges_said(edges?),
-                    _ => moved_said(moved, self.timebase),
-                }),
-                more: edges.map_or(String::new(), |n| match n {
-                    1 => "1 edge".into(),
-                    n => format!("{} edges", format_count(n as i64)),
+                words: match moved {
+                    0 => edges_in_less_room(edges?),
+                    _ => moved_in_less_room(moved_said(moved, self.timebase)),
+                },
+                more: edges.map_or(String::new(), |n| {
+                    tr_n!(n, "{n} edge", "{n} edges", n = format_count(n as i64))
                 }),
                 made: moved != 0,
             })
@@ -230,7 +232,7 @@ impl Shaping {
             .scope_id(Id::unique("take every channel"))
             .max_rect(at);
         let every = ui.new_child(inside.layout(from_left)).add(every);
-        if every.on_hover_text("Take all, or none").changed() {
+        if every.on_hover_text(tr!("Take all, or none")).changed() {
             for row in &mut self.rows {
                 row.take = taken < of;
             }
@@ -249,7 +251,7 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place<'_>) -> Did {
     let every = std::mem::replace(&mut ui.spacing_mut().interact_size, tick.size());
     let tick = ui.put(tick, Checkbox::without_text(&mut row.take));
     ui.spacing_mut().interact_size = every;
-    named(ui, &tick, &format!("Take {}", row.source));
+    named(ui, &tick, &tr!("Take {name}", name = row.source));
     let left = room.left() + TICK + BEFORE;
     let own = own_name(ui, p, row, (part(left, place.own), place));
     did.opens = own.clicked();
@@ -257,7 +259,7 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place<'_>) -> Did {
         did.menu = own.interact_pointer_pos().or(Some(own.rect.left_bottom()));
     }
     let hint = match row.source == row.own {
-        true => "name",
+        true => tr!("name"),
         false => &row.source,
     };
     let edit = field(&mut row.name, hint).id(name_field(row.channel));
@@ -267,7 +269,7 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place<'_>) -> Did {
     let unit = part(room.right() - UNIT, UNIT);
     let fits = unit.left() >= name.right();
     let name = ui.put(name, edit);
-    named(ui, &name, &format!("Name for {}", row.source));
+    named(ui, &name, &tr!("Name for {name}", name = row.source));
     // Naming a channel takes it.
     row.take |= name.changed() && !row.name.trim().is_empty();
     did.own = Some(own.clone());
@@ -279,9 +281,9 @@ fn row_ui(ui: &mut Ui, p: &Palette, row: &mut Row, place: &Place<'_>) -> Did {
         ui.painter()
             .text(at, Align2::RIGHT_CENTER, &row.unit, font, p.ink);
     } else if fits && row.analog {
-        let edit = field(&mut row.unit, "unit");
+        let edit = field(&mut row.unit, tr!("unit"));
         let unit = ui.put(unit, edit);
-        named(ui, &unit, &format!("Unit for {}", row.source));
+        named(ui, &unit, &tr!("Unit for {name}", name = row.source));
         all.push(unit.clone());
         fields.push(unit);
     }
@@ -316,8 +318,8 @@ fn own_name(ui: &Ui, p: &Palette, row: &Row, (at, place): (Rect, &Place<'_>)) ->
     ui.painter().galley(words_at, words, ink);
     let own = &row.own;
     r.on_hover_text(match row.derived {
-        Some(_) => format!("{own}: what it's worked out from"),
-        None => format!("{own}: move it, or keep part of it"),
+        Some(_) => tr!("{name}: what it's worked out from", name = own),
+        None => tr!("{name}: move it, or keep part of it", name = own),
     })
 }
 

@@ -23,8 +23,7 @@ use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_present::{
-    END_UNKNOWN, Found, Index, Kept, READ_AT_MOST, Row, every_cell, named_texts, part_texts,
-    unknown_end,
+    Found, Index, Kept, READ_AT_MOST, Row, every_cell, named_texts, part_texts, unknown_end,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -527,16 +526,16 @@ impl Session {
             .filter(|d| d.applies_to(bound.input()))
             .map(|d| {
                 let held = values.get(d.name.as_ref());
-                // The recording's value in words, where this differs from it.
-                let differs = |w: &String| held.map(|v| settings::said(d, v)).as_ref() != Some(w);
+                // The recording's value, where this differs from it.
+                let differs = |w: &Json| held.map(|v| setting_text(d, v)).as_ref() != Some(w);
                 let was = (recorded.get(d.name.as_ref()))
-                    .map(|v| settings::said(d, v))
+                    .map(|v| setting_text(d, v))
                     .filter(differs);
-                // Where the tables don't name this analysis, its decoder's default, in words.
+                // Where the tables don't name this analysis, its decoder's default.
                 let by_default = (!in_tables)
                     .then(|| settings::default_of(d))
                     .flatten()
-                    .map(|v| settings::said(d, &v))
+                    .map(|v| setting_text(d, &v))
                     .filter(differs);
                 setting_info(d, held, was, by_default)
             })
@@ -1303,7 +1302,7 @@ impl Session {
             let count = e.count.map(
                 |c| json!({"says": c.says, "widest": c.widest, "grows": c.grows}),
             );
-            json!({"opens": opens, "analysis": analysis, "name": e.name, "one": e.one, "count": count, "text": e.text})
+            json!({"opens": opens, "analysis": analysis, "name": e.name, "forms": e.forms, "count": count, "text": e.text})
         });
         Json::Array(entries.collect())
     }
@@ -1408,7 +1407,7 @@ impl Session {
         let mut sel = selected::selected(&analyses, &found, a, item, tb);
         let src = r.source(a, &window);
         if unknown_end(item, src.provisional) {
-            sel.status = END_UNKNOWN.to_owned();
+            sel.end_unknown();
         }
         // An item from the summaries alone isn't among the window's: others may lie between it and
         // the nearest of those.
@@ -2060,13 +2059,13 @@ fn setting_json(v: &Setting) -> Json {
 }
 
 /// Setting `d` as the decoder dialog shows it: its label, its type's bounds, its default, the value
-/// `held`, and, where it differs from them, the recording's value in words (`recorded`) or, where
+/// `held`, and, where it differs from them, the recording's value (`recorded`) or, where
 /// the recording names no analysis of its id, its decoder's default (`by_default`).
 fn setting_info(
     d: &SettingDecl,
     held: Option<&Setting>,
-    recorded: Option<String>,
-    by_default: Option<String>,
+    recorded: Option<Json>,
+    by_default: Option<Json>,
 ) -> Json {
     // A whole number's least and greatest in its notation: what its value is set as wide as.
     let bounds = |min: i64, max: i64| {

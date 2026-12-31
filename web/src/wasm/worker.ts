@@ -9,6 +9,7 @@ import { instances } from "./instances.ts";
 import type { DotsAsk, DotsDrawn, LengthDots } from "../render/lengths.ts";
 import { Opened, setCacheBytes } from "./opened.ts";
 import { FIRST_READ, type Request, type Reply } from "./protocol.ts";
+import { speakAsThePage } from "../tr.ts";
 
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own (client.ts), so self.location is that blob.
@@ -165,6 +166,7 @@ function buffers(v: unknown): Transferable[] {
   return [...new Set([...views(v), ...nested].map((x) => x.buffer as ArrayBuffer))];
 }
 
+speakAsThePage();
 self.onmessage = (e: MessageEvent<Request | { op: "abort"; id: number } | { op: "batch"; requests: Request[] }>) => {
   const m = e.data;
   if (m.op === "abort") running.get(m.id)?.abort();

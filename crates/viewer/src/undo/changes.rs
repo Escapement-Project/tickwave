@@ -7,67 +7,98 @@ use escapement_tickwave_decode::recipe::Registry;
 use escapement_tickwave_format::annotations::{Analysis, View as Opens};
 use escapement_tickwave_format::edit::Fields;
 use escapement_tickwave_present::persistence::View;
+use escapement_tickwave_words::{Marked, tr, tr_mark, tr_n};
 
 use super::{Said, Sight};
 use crate::setup_stand::{RowStand, SetupStand};
 use crate::sidecar::Agents;
 
 /// What can be done, as Undo names it; and what is said of that where it took something away or put rows
-/// together, `{}` for each name.
+/// together.
 #[derive(Clone, Copy, Debug)]
 pub struct What {
-    says: &'static str,
-    away: Option<&'static str>,
+    says: Marked,
+    away: Option<Away>,
 }
 
-const fn quiet(says: &'static str) -> What {
+type Away = fn(&[&str]) -> String;
+
+const fn quiet(says: Marked) -> What {
     What { says, away: None }
 }
 
-const fn aloud(says: &'static str, away: &'static str) -> What {
+const fn aloud(says: Marked, away: Away) -> What {
     What {
         says,
         away: Some(away),
     }
 }
 
-const NOTE_ADDED: What = quiet("note added");
-const NOTE_TAKEN_OUT: What = aloud("note taken out", "Taken out: {}");
-const NOTE_CHANGED: What = quiet("note changed");
-const NOTE_MOVED: What = quiet("note moved");
-const DECODER_ADDED: What = quiet("decoder added");
-const DECODER_TAKEN_OFF: What = aloud("decoder taken off", "Taken off: {}");
-const DECODER_CHANGED: What = quiet("decoder changed");
-const EXPECTED_CHANGED: What = quiet("expected errors changed");
-const ROWS_JOINED: What = aloud("rows joined", "{} is in one row with {}");
-const ROWS_TAKEN_APART: What = aloud("rows taken apart", "{} has a row of its own");
-const VIEW_TAKEN_AWAY: What = aloud("persistence view taken away", "{}: taken away");
-const VIEW_CHANGED: What = quiet("persistence view changed");
-pub const CHANGES_DISCARDED: What = quiet("changes discarded");
-const ROW_HIDDEN: What = aloud("row hidden", "Hidden: {}");
-const ROW_BROUGHT_BACK: What = quiet("row brought back");
-const ROW_KEPT: What = quiet("row kept at the top");
-const ROW_LET_SCROLL: What = quiet("row let scroll");
-const ROW_MOVED: What = quiet("row moved");
-const ROWS_CHANGED: What = quiet("rows changed");
-pub const SETUP_TAKEN: What = quiet("names and decoders taken");
-const CHANNEL_RENAMED: What = quiet("channel renamed");
-const UNIT_CHANGED: What = quiet("unit changed");
-const CHANNEL_TRIMMED: What = aloud("channel trimmed", "Trimmed: {}");
-const CHANNELS_TRIMMED: What = aloud("channels trimmed", "Trimmed: {} channels");
-const CHANNEL_MOVED: What = quiet("channel moved");
-const CHANNEL_TAKEN: What = quiet("channel taken");
-const CHANNEL_LEFT_OUT: What = quiet("channel left out");
-const CHANNEL_REMOVED: What = aloud("channel removed", "Removed: {}");
-const RECORDING_MOVED: What = quiet("recording moved");
-const RECORDING_HELD: What = quiet("recording held");
-const RECORDING_LET_GO: What = quiet("recording let go");
-const RECORDING_STRETCHED: What = quiet("recording stretched");
-const RECORDING_RENAMED: What = quiet("recording renamed");
-const TITLE_CHANGED: What = quiet("title changed");
-const METADATA_CHANGED: What = quiet("metadata changed");
-const STORED_OTHERWISE: What = quiet("way it's stored changed");
-const FILE_CHANGED: What = quiet("file changed");
+const NOTE_ADDED: What = quiet(tr_mark!("note added"));
+const NOTE_TAKEN_OUT: What = aloud(tr_mark!("note taken out"), |n| {
+    tr!("Taken out: {names}", names = n[0])
+});
+const NOTE_CHANGED: What = quiet(tr_mark!("note changed"));
+const NOTE_MOVED: What = quiet(tr_mark!("note moved"));
+const DECODER_ADDED: What = quiet(tr_mark!("decoder added"));
+const DECODER_TAKEN_OFF: What = aloud(tr_mark!("decoder taken off"), |n| {
+    tr!("Taken off: {names}", names = n[0])
+});
+const DECODER_CHANGED: What = quiet(tr_mark!("decoder changed"));
+const EXPECTED_CHANGED: What = quiet(tr_mark!("expected errors changed"));
+const ROWS_JOINED: What = aloud(tr_mark!("rows joined"), |n| {
+    tr!(
+        "{channel} is in one row with {onto}",
+        channel = n[0],
+        onto = n[1]
+    )
+});
+const ROWS_TAKEN_APART: What = aloud(tr_mark!("rows taken apart"), |n| {
+    tr!("{channel} has a row of its own", channel = n[0])
+});
+const VIEW_TAKEN_AWAY: What = aloud(tr_mark!("persistence view taken away"), |n| {
+    tr!("{name}: taken away", name = n[0])
+});
+const VIEW_CHANGED: What = quiet(tr_mark!("persistence view changed"));
+pub const CHANGES_DISCARDED: What = quiet(tr_mark!("changes discarded"));
+const ROW_HIDDEN: What = aloud(tr_mark!("row hidden"), |n| {
+    tr!("Hidden: {names}", names = n[0])
+});
+const ROW_BROUGHT_BACK: What = quiet(tr_mark!("row brought back"));
+const ROW_KEPT: What = quiet(tr_mark!("row kept at the top"));
+const ROW_LET_SCROLL: What = quiet(tr_mark!("row let scroll"));
+const ROW_MOVED: What = quiet(tr_mark!("row moved"));
+const ROWS_CHANGED: What = quiet(tr_mark!("rows changed"));
+pub const SETUP_TAKEN: What = quiet(tr_mark!("names and decoders taken"));
+const CHANNEL_RENAMED: What = quiet(tr_mark!("channel renamed"));
+const UNIT_CHANGED: What = quiet(tr_mark!("unit changed"));
+const CHANNEL_TRIMMED: What = aloud(tr_mark!("channel trimmed"), |n| {
+    tr!("Trimmed: {channel}", channel = n[0])
+});
+const CHANNELS_TRIMMED: What = aloud(tr_mark!("channels trimmed"), |n| {
+    let count = n[0].parse().unwrap_or(0);
+    tr_n!(
+        count,
+        "Trimmed: {n} channel",
+        "Trimmed: {n} channels",
+        n = n[0]
+    )
+});
+const CHANNEL_MOVED: What = quiet(tr_mark!("channel moved"));
+const CHANNEL_TAKEN: What = quiet(tr_mark!("channel taken"));
+const CHANNEL_LEFT_OUT: What = quiet(tr_mark!("channel left out"));
+const CHANNEL_REMOVED: What = aloud(tr_mark!("channel removed"), |n| {
+    tr!("Removed: {channel}", channel = n[0])
+});
+const RECORDING_MOVED: What = quiet(tr_mark!("recording moved"));
+const RECORDING_HELD: What = quiet(tr_mark!("recording held"));
+const RECORDING_LET_GO: What = quiet(tr_mark!("recording let go"));
+const RECORDING_STRETCHED: What = quiet(tr_mark!("recording stretched"));
+const RECORDING_RENAMED: What = quiet(tr_mark!("recording renamed"));
+const TITLE_CHANGED: What = quiet(tr_mark!("title changed"));
+const METADATA_CHANGED: What = quiet(tr_mark!("metadata changed"));
+const STORED_OTHERWISE: What = quiet(tr_mark!("way it's stored changed"));
+const FILE_CHANGED: What = quiet(tr_mark!("file changed"));
 
 impl What {
     pub fn said(self) -> Said {
@@ -81,16 +112,8 @@ impl What {
 
     /// It was done to what goes by `names`.
     fn to(self, names: &[&str]) -> Said {
-        let mut names = names.iter();
-        let filled = |words: &str| {
-            let mut parts = words.split("{}");
-            let first = parts.next().unwrap_or_default().to_owned();
-            parts.fold(first, |said, part| {
-                said + names.next().copied().unwrap_or_default() + part
-            })
-        };
         Said {
-            away: self.away.map(filled),
+            away: self.away.map(|words| words(names)),
             ..self.said()
         }
     }

@@ -17,6 +17,7 @@ use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_import::export_vcd::{self, Error, Wrote};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::{export_sr, saleae::SampleRate};
+use escapement_tickwave_words::{tr, tr_n};
 
 use crate::folders::filename;
 use crate::keys::{self, VIEWS};
@@ -34,7 +35,7 @@ impl Format {
     fn words(self) -> &'static str {
         match self {
             Self::Vcd => "VCD",
-            Self::Sr => "sigrok session (.sr)",
+            Self::Sr => tr!("sigrok session (.sr)"),
         }
     }
 
@@ -117,9 +118,9 @@ impl Form {
         opener: egui::Id,
     ) -> Self {
         let set = stretch.is_some();
-        let mut spans = vec![("The whole recording", None)];
-        spans.extend(screen.map(|s| ("What's on screen", Some(s))));
-        spans.extend(stretch.map(|s| ("A to B", Some(s))));
+        let mut spans = vec![(tr!("The whole recording"), None)];
+        spans.extend(screen.map(|s| (tr!("What's on screen"), Some(s))));
+        spans.extend(stretch.map(|s| (tr!("A to B"), Some(s))));
         Self {
             span: if set { spans.len() - 1 } else { 0 },
             asked: Asked {
@@ -206,14 +207,17 @@ impl Form {
             true => None,
             false => self.focus.take(),
         };
-        modal::title(ui, palette, format!("Export {}", self.stem()));
+        modal::title(ui, palette, tr!("Export {name}", name = self.stem()));
         let entered = self.choices(ui, choosing, focus);
         // As wide as "Cancel" either way.
-        let word = if self.saved { "Close" } else { "Cancel" };
-        let width = modal::button_width(ui, "Cancel");
-        let pressed = modal::buttons(ui, &["Cancel", "Export"], |ui| {
+        let (cancel, export) = (tr!("Cancel"), tr!("Export"));
+        let close = tr!("Close");
+        let word = if self.saved { close } else { cancel };
+        // As wide as either, so it doesn't move as the word changes.
+        let width = modal::button_width(ui, cancel).max(modal::button_width(ui, close));
+        let pressed = modal::buttons(ui, &[cancel, export], |ui| {
             let cancel = ui.add(egui::Button::new(word).min_size(egui::vec2(width, 0.0)));
-            let export = modal::primary(ui, palette, choosing, "Export");
+            let export = modal::primary(ui, palette, choosing, export);
             match focus {
                 Some(Control::Cancel) => cancel.request_focus(),
                 Some(Control::Export) => export.request_focus(),
@@ -233,8 +237,8 @@ impl Form {
     fn choices(&mut self, ui: &mut egui::Ui, choosing: bool, focus: Option<Control>) -> bool {
         let sr = self.asked.format == Format::Sr;
         let mut entered = false;
-        let rows = Rows::new(ui, ["Format", "Time", "Sample rate"]);
-        rows.row(ui, "Format", |ui, _| {
+        let rows = Rows::new(ui, [tr!("Format"), tr!("Time"), tr!("Sample rate")]);
+        rows.row(ui, tr!("Format"), |ui, _| {
             ui.add_enabled_ui(choosing, |ui| {
                 let format = &mut self.asked.format;
                 let menu = egui::ComboBox::from_id_salt("export format")
@@ -245,13 +249,13 @@ impl Form {
                             ui.selectable_value(format, f, f.words());
                         }
                     });
-                named(ui, &menu.response, "Format");
+                named(ui, &menu.response, tr!("Format"));
                 if focus == Some(Control::Format) {
                     menu.response.request_focus();
                 }
             });
         });
-        rows.row(ui, "Time", |ui, _| {
+        rows.row(ui, tr!("Time"), |ui, _| {
             ui.add_enabled_ui(choosing, |ui| {
                 let menu = egui::ComboBox::from_id_salt("export time")
                     .width(ui.available_width())
@@ -261,25 +265,29 @@ impl Form {
                             ui.selectable_value(&mut self.span, k, *words);
                         }
                     });
-                named(ui, &menu.response, "Time");
+                named(ui, &menu.response, tr!("Time"));
             });
         });
-        rows.row(ui, "Sample rate", |ui, _| {
+        rows.row(ui, tr!("Sample rate"), |ui, _| {
             let hint = match sr {
-                true => "the lowest that keeps every edge",
-                false => "not for a VCD",
+                true => tr!("the lowest that keeps every edge"),
+                false => tr!("not for a VCD"),
             };
             let rate = egui::TextEdit::singleline(&mut self.rate)
                 .hint_text(hint)
                 .min_size(egui::vec2(0.0, look::TALL))
                 .desired_width(f32::INFINITY);
             let rate = ui.add_enabled(choosing && sr, rate);
-            named(ui, &rate, "Sample rate");
+            named(ui, &rate, tr!("Sample rate"));
             entered = rate.lost_focus() && VIEWS.pressed(ui.ctx(), keys::FORM, egui::Key::Enter);
         });
         if self.hidden > 0 {
-            let s = if self.hidden == 1 { " is" } else { "s are" };
-            let says = format!("{} hidden channel{s} left out", self.hidden);
+            let says = tr_n!(
+                self.hidden,
+                "{n} hidden channel is left out",
+                "{n} hidden channels are left out",
+                n = self.hidden
+            );
             ui.label(look::quiet(ui, says));
         }
         entered
@@ -292,7 +300,7 @@ impl Form {
             let percent = writing.percent.load(Ordering::Relaxed);
             ui.horizontal(|ui| {
                 ui.set_height(line);
-                ui.label("Writing");
+                ui.label(tr!("Writing"));
                 let figures = format!("{percent:>3}%").replace(' ', "\u{a0}");
                 let room = text_width(ui, &figures, &palette.figures) + ui.spacing().item_spacing.x;
                 let bar = egui::ProgressBar::new(f32::from(percent) / 100.0)
@@ -300,7 +308,7 @@ impl Form {
                     .desired_height(10.0)
                     .fill(palette.ink);
                 let bar = ui.add(bar);
-                named(ui, &bar, "Writing");
+                named(ui, &bar, tr!("Writing"));
                 ui.label(egui::RichText::new(figures).font(palette.figures.clone()));
             });
         } else if self.said.is_empty() {
@@ -335,7 +343,7 @@ impl Form {
     }
 
     fn refuse(&mut self, refused: Refused) {
-        self.said = vec![format!("Not done: {}", refused.why)];
+        self.said = vec![tr!("Not done: {why}", why = refused.why)];
         self.rate = refused.rate.unwrap_or(std::mem::take(&mut self.rate));
         self.focus = Some(Control::Export);
     }
@@ -345,8 +353,9 @@ impl Form {
         let from = self.asked.source.read_from();
         if from.is_some_and(|from| same_file(from, &to)) {
             let name = filename(&to);
-            return self.refuse(Refused::of(format!(
-                "the recording is read from {name}. Choose another file"
+            return self.refuse(Refused::of(tr!(
+                "the recording is read from {name}. Choose another file",
+                name
             )));
         }
         let percent = Arc::new(AtomicU8::new(0));
@@ -457,7 +466,7 @@ fn write(
     if let Some(why) = (input.failed.into_inner()).unwrap_or_else(PoisonError::into_inner) {
         return Err(unread(why));
     }
-    let wrote = wrote.map_err(|e| match e.too_large("sample rate") {
+    let wrote = wrote.map_err(|e| match e.too_large(tr!("sample rate")) {
         Some((why, rate)) if asked.rate.is_none() => Refused {
             why,
             rate: Some(rate),
@@ -470,7 +479,11 @@ fn write(
         return Err(Refused::of(Error::Stopped));
     }
     staged.place().map_err(unwritten)?;
-    let mut said = vec![format!("Saved {name}, {}", format_bytes(size))];
+    let mut said = vec![tr!(
+        "Saved {file}, {size}",
+        file = name,
+        size = format_bytes(size)
+    )];
     said.extend(wrote.missing());
     Ok(said)
 }

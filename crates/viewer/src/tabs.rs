@@ -7,6 +7,7 @@ use eframe::egui::{
     Ui, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_desktop::{self as desktop, Face};
+use escapement_tickwave_words::{Marked, tr};
 
 use crate::keys::{self, APP};
 use crate::look;
@@ -86,7 +87,7 @@ pub fn keyed(ctx: &egui::Context, at: usize, count: usize) -> Vec<Do> {
 }
 
 /// The row of `tabs`, the one at `at` in front. Where `off` says why, it takes nothing.
-pub fn row(ui: &mut Ui, tabs: &[Shown], at: usize, off: Option<&'static str>) -> Vec<Do> {
+pub fn row(ui: &mut Ui, tabs: &[Shown], at: usize, off: Option<Marked>) -> Vec<Do> {
     let face = look::face(ui.style());
     let frame = egui::Frame::new().fill(face.sunken);
     let row = egui::Panel::top("tabs")
@@ -122,12 +123,7 @@ fn widths(needs: &[f32], room: f32) -> Vec<f32> {
     needs.iter().map(|w| w.min(most)).collect()
 }
 
-fn draw(
-    ui: &mut Ui,
-    face: &Face,
-    tabs: &[Shown],
-    (at, off): (usize, Option<&'static str>),
-) -> Vec<Do> {
+fn draw(ui: &mut Ui, face: &Face, tabs: &[Shown], (at, off): (usize, Option<Marked>)) -> Vec<Do> {
     let mut does = Vec::new();
     let all = ui.max_rect();
     let room = all.width() - START - 2.0 * END - SQUARE;
@@ -194,12 +190,12 @@ fn draw(
         vec2(SQUARE, SQUARE),
     );
     let new = square(ui, face, (plus, Id::unique("a new tab")), off.is_none());
-    new.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), "New tab"));
+    new.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), tr!("New tab")));
     stroke(ui, face, plus.center(), [vec2(5.0, 0.0), vec2(0.0, 5.0)]);
     if new.clicked() {
         does.push(Do::New);
     }
-    new.on_hover_text(format!("New tab ({})", keys::NEW_TAB.text(ui.ctx())));
+    new.on_hover_text(tr!("New tab ({key})", key = keys::NEW_TAB.text(ui.ctx())));
     does
 }
 
@@ -220,7 +216,7 @@ fn one(
     ui: &mut Ui,
     face: &Face,
     (tab, slot): (&Shown, Rect),
-    (front, off): (bool, Option<&'static str>),
+    (front, off): (bool, Option<Marked>),
 ) -> (Response, Response) {
     let id = id(tab.id);
     let sense = match (off, front) {
@@ -273,13 +269,17 @@ fn one(
     let top = slot.center().y - text.size().y / 2.0;
     ui.painter().galley(pos2(left, top), text, ink);
     let named = match tab.unsaved {
-        true => format!("{}, not saved", tab.name),
+        true => tr!("{name}, not saved", name = tab.name),
         false => tab.name.clone(),
     };
     response.widget_info(|| WidgetInfo::selected(Role::Tab, off.is_none(), front, &named));
     let shut = square(ui, face, (cross, id.with("shut")), off.is_none());
     shut.widget_info(|| {
-        WidgetInfo::labeled(Role::Button, off.is_none(), format!("Close {}", tab.name))
+        WidgetInfo::labeled(
+            Role::Button,
+            off.is_none(),
+            tr!("Close {name}", name = tab.name),
+        )
     });
     let diagonal = 4.0;
     let cross = [vec2(diagonal, diagonal), vec2(diagonal, -diagonal)];
@@ -288,7 +288,7 @@ fn one(
         Some(place) => response.on_hover_text(place),
         None => response,
     };
-    (response, shut.on_hover_text("Close the tab"))
+    (response, shut.on_hover_text(tr!("Close the tab")))
 }
 
 /// A square that is pressed, washed under the pointer. The keys have their own way to what it does.

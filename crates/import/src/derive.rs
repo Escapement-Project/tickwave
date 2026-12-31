@@ -5,6 +5,7 @@
 use escapement_tickwave_format::header::{Derived, Exact, Op, Scale};
 use escapement_tickwave_format::model::{ChannelData, Levels, Recording};
 use escapement_tickwave_format::units;
+use escapement_tickwave_words::tr;
 use serde::Deserialize;
 
 /// A channel to add.
@@ -85,7 +86,7 @@ pub fn resolve(
     if let Some(two) = names.windows(2).find(|w| w[0] == w[1]) {
         return Err(Error {
             name: two[0].to_owned(),
-            why: "there are two channels by this name".into(),
+            why: tr!("there are two channels by this name").into(),
             no_channel: false,
         });
     }
@@ -143,7 +144,7 @@ pub(crate) fn digital(
                 in_step(recording, d)?;
                 if !d.known() {
                     return Err(Error {
-                        why: format!("this version can't work out {}", d.name),
+                        why: tr!("this version can't work out {name}", name = d.name),
                         name,
                         no_channel: false,
                     });
@@ -179,7 +180,7 @@ fn in_step(recording: &Recording, d: &Derived) -> Result<(), Error> {
     match d.pair() {
         Some([a, b]) if times(a) != times(b) => Err(Error {
             name: d.name.clone(),
-            why: format!("{a} and {b} weren't sampled at the same times"),
+            why: tr!("{a} and {b} weren't sampled at the same times", a, b),
             no_channel: false,
         }),
         _ => Ok(()),
@@ -198,17 +199,38 @@ impl Derive {
                 zero,
             } => {
                 let (output, reading) = (spaced(output), spaced(reading));
-                let zero = (zero.as_deref()).map(|z| format!(", 0 at {}", spaced(z)));
-                let zero = zero.unwrap_or_default();
-                format!("from {from}: {output} is {reading}{zero}")
+                match zero.as_deref() {
+                    Some(zero) => tr!(
+                        "from {name}: {output} is {reading}, 0 at {zero}",
+                        name = from,
+                        output,
+                        reading,
+                        zero = spaced(zero)
+                    ),
+                    None => tr!(
+                        "from {name}: {output} is {reading}",
+                        name = from,
+                        output,
+                        reading
+                    ),
+                }
             }
-            Rule::Power { from: [a, b] } => format!("from {a} × {b}"),
-            Rule::Difference { from: [a, b] } => format!("from {a} − {b}"),
+            Rule::Power { from: [a, b] } => tr!("from {name} × {other}", name = a, other = b),
+            Rule::Difference { from: [a, b] } => tr!("from {name} − {other}", name = a, other = b),
             Rule::Levels { from, low, high } => {
                 let (low, high) = (spaced(low), spaced(high));
                 match low == high {
-                    true => format!("from {from}: high from {high}, low below it"),
-                    false => format!("from {from}: high from {high}, low from {low}"),
+                    true => tr!(
+                        "from {channel}: high from {high}, low below it",
+                        channel = from,
+                        high
+                    ),
+                    false => tr!(
+                        "from {channel}: high from {high}, low from {low}",
+                        channel = from,
+                        high,
+                        low
+                    ),
                 }
             }
         }
@@ -263,9 +285,13 @@ impl Derive {
                 let of = |from| self.unit(from, with);
                 let (its, other) = (of(a)?, of(b)?);
                 if its != other {
-                    return Err(self.refused(format!(
-                        "a difference is of two channels in one unit, and {a} is in {its:?}, {b} \
-                         in {other:?}"
+                    return Err(self.refused(tr!(
+                        "a difference is of two channels in one unit, and {a} is in {unit}, {b} \
+                         in {other}",
+                        a,
+                        unit = format!("{its:?}"),
+                        b,
+                        other = format!("{other:?}")
                     )));
                 }
                 Derived::subtract(name, its, a, b)
@@ -276,9 +302,13 @@ impl Derive {
                 let ((e, base), (f, over)) = (units::split(its), units::split(other));
                 let prefix = (units::PREFIXES.iter()).find(|(exp, _)| *exp == e + f);
                 let (("V", "A") | ("A", "V"), Some((_, prefix))) = ((base, over), prefix) else {
-                    return Err(self.refused(format!(
-                        "power is a voltage times a current, and {a} is in {its:?}, {b} in \
-                         {other:?}"
+                    return Err(self.refused(tr!(
+                        "power is a voltage times a current, and {a} is in {unit}, {b} in \
+                         {other}",
+                        a,
+                        unit = format!("{its:?}"),
+                        b,
+                        other = format!("{other:?}")
                     )));
                 };
                 let unit = format!("{prefix}W");
@@ -291,8 +321,10 @@ impl Derive {
                         Derived::multiply_scaled(name, &unit, b, of, scale)
                     }
                     (Some(_), Some(_)) => {
-                        return Err(self.refused(format!(
-                            "{a} and {b} are both worked out, and power takes one such channel"
+                        return Err(self.refused(tr!(
+                            "{a} and {b} are both worked out, and power takes one such channel",
+                            a,
+                            b
                         )));
                     }
                 }
@@ -306,7 +338,12 @@ impl Derive {
             return None;
         };
         let level = |text| {
-            let not = || self.refused(format!("{text:?} isn't a level, such as 0.8 V or 0.8"));
+            let not = || {
+                self.refused(tr!(
+                    "{text} isn't a level, such as 0.8 V or 0.8",
+                    text = format!("{text:?}")
+                ))
+            };
             let (value, its) = figure(text).ok_or_else(not)?;
             Ok(decimal(match its {
                 "" => value,
@@ -321,9 +358,11 @@ impl Derive {
             };
             match levels.figures() {
                 Some(_) => Ok(levels),
-                None => {
-                    Err(self.refused(format!("its low level, {low}, is over its high, {high}")))
-                }
+                None => Err(self.refused(tr!(
+                    "its low level, {low}, is over its high, {high}",
+                    low,
+                    high
+                ))),
             }
         }))
     }
@@ -338,17 +377,22 @@ impl Derive {
         unit: &str,
     ) -> Result<(i128, i128), Error> {
         if unit.is_empty() {
-            return Err(self.refused(format!("{from} states no unit; give it one first")));
+            return Err(self.refused(tr!("{from} states no unit; give it one first", from)));
         }
         let ((e, base), (has, unit_base)) = (units::split(its), units::split(unit));
         if base != unit_base {
-            return Err(self.refused(format!("{text:?} isn't in {unit}, as {from} is")));
+            return Err(self.refused(tr!(
+                "{text} isn't in {unit}, as {from} is",
+                text = format!("{text:?}"),
+                unit,
+                from
+            )));
         }
         tens(value, e - has).ok_or_else(|| self.past_2_53())
     }
 
     fn past_2_53(&self) -> Error {
-        self.refused("its figures come to a ratio with a term past 2^53")
+        self.refused(tr!("its figures come to a ratio with a term past 2^53"))
     }
 
     fn factor<'a>(&self, of: &str, with: Given<'a>) -> Result<Factor<'a>, Error> {
@@ -372,18 +416,22 @@ impl Derive {
         let mut derived = derived.chain(with.asked.iter().map(|d| &d.name));
         let why = match with.channels.iter().find(|(c, _)| *c == of) {
             Some((_, Some(unit))) => return Ok(unit),
-            Some((_, None)) => format!("{of} is digital"),
+            Some((_, None)) => tr!("{name} is digital", name = of),
             None if with.asked.iter().any(|d| d.name == of && d.is_digital()) => {
-                format!("{of} is digital")
+                tr!("{name} is digital", name = of)
             }
-            None if derived.any(|name| name == of) => format!(
-                "{of} is worked out too, and only power takes such a channel, one that is a \
-                 sensor's"
+            None if derived.any(|name| name == of) => tr!(
+                "{name} is worked out too, and only power takes such a channel, one that is a \
+                 sensor's",
+                name = of
             ),
             None => {
                 let has: Vec<&str> = with.channels.iter().map(|(c, _)| *c).collect();
-                let why =
-                    format!("there's no channel {of:?} to work it out from; there are {has:?}");
+                let why = tr!(
+                    "there's no channel {name} to work it out from; there are {list}",
+                    name = format!("{of:?}"),
+                    list = format!("{has:?}")
+                );
                 return Err(Error {
                     no_channel: true,
                     ..self.refused(why)
@@ -409,8 +457,9 @@ impl Derive {
         let digits = || self.past_2_53();
         let figure = |text: &'a str| {
             let not = || {
-                self.refused(format!(
-                    "{text:?} isn't a number with a unit, such as 100 mV"
+                self.refused(tr!(
+                    "{text} isn't a number with a unit, such as 100 mV",
+                    text = format!("{text:?}")
                 ))
             };
             (figure(text).filter(|(_, unit)| !unit.is_empty())).ok_or_else(not)
@@ -421,8 +470,9 @@ impl Derive {
             self.in_unit(value, its, text, from, unit)
         };
         let not_zero = |value: (i128, i128), text: &str| match value {
-            (0, _) => Err(self.refused(format!(
-                "{text:?} is 0, and a sensor's output and reading can't be"
+            (0, _) => Err(self.refused(tr!(
+                "{text} is 0, and a sensor's output and reading can't be",
+                text = format!("{text:?}")
             ))),
             value => Ok(value),
         };

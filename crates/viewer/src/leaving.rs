@@ -1,27 +1,34 @@
 //! What the reader asked for that would lose changes, which waits while the window asks.
 
-use crate::capture::Capture;
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
+
+use crate::capture::{Capture, Lost};
 use crate::command::Next;
 
 /// The asks' words: the web's before another recording opens (site/site.ts `leaveEdits`), and the
 /// same for the window's close.
-pub const LOSE_ON_CLOSE: &str =
-    "The annotations have changes that aren't saved. Close the window and lose them?";
-pub const LOSE_ON_OPEN: &str =
-    "The annotations have changes that aren't saved. Open another recording and lose them?";
+pub const LOSE_ON_CLOSE: Marked =
+    tr_mark!("The annotations have changes that aren't saved. Close the window and lose them?");
+pub const LOSE_ON_OPEN: Marked = tr_mark!(
+    "The annotations have changes that aren't saved. Open another recording and lose them?"
+);
 /// The same before Shape again puts away the recording Save wrote, and its notes with it.
-pub const LOSE_ON_SHAPE_AGAIN: &str =
-    "The annotations have changes that aren't saved. Shape again and lose them?";
+pub const LOSE_ON_SHAPE_AGAIN: Marked =
+    tr_mark!("The annotations have changes that aren't saved. Shape again and lose them?");
 /// The same where they were saved: the capture still has them as they were.
-pub const LEAVE_ON_SHAPE_AGAIN: &str =
-    "The annotations saved since aren't on the capture. Shape again without them?";
+pub const LEAVE_ON_SHAPE_AGAIN: Marked =
+    tr_mark!("The annotations saved since aren't on the capture. Shape again without them?");
 /// The asks' words where a capture shaped isn't saved as it stands.
-pub const LOSE_CAPTURE_ON_CLOSE: &str = "The capture isn't saved: its channels' settings, moves, trims, \
-                                     notes, decoders and persistence views go with it. Close the \
-                                     window and lose them?";
-pub const LOSE_CAPTURE_ON_OPEN: &str = "The capture isn't saved: its channels' settings, moves, trims, \
-                                    notes, decoders and persistence views go with it. Open another \
-                                    and lose them?";
+pub const LOSE_CAPTURE_ON_CLOSE: Marked = tr_mark!(
+    "The capture isn't saved: its channels' settings, moves, trims, \
+     notes, decoders and persistence views go with it. Close the \
+     window and lose them?"
+);
+pub const LOSE_CAPTURE_ON_OPEN: Marked = tr_mark!(
+    "The capture isn't saved: its channels' settings, moves, trims, \
+     notes, decoders and persistence views go with it. Open another \
+     and lose them?"
+);
 
 /// What the reader asked for that loses the annotations' unsaved changes: the ask waits on them.
 pub enum Leave {
@@ -46,42 +53,84 @@ impl Leave {
     pub fn asks(&self, shown: Option<&Capture>) -> (String, &'static str) {
         if let Self::Open(Next::Remove(k)) = self {
             let words = shown.and_then(|merge| merge.asks_without(*k));
-            return (words.unwrap_or_default(), "Take it out");
+            return (words.unwrap_or_default(), tr!("Take it out"));
         }
         // On a capture shaped, its annotations go with the list's settings, moves and trims.
         let capture = shown.is_some_and(|c| c.stage.shaping().is_some());
-        let changed = shown.map_or(&["annotations"][..], Capture::changed);
-        let (words, go) = match (self, capture) {
-            (Self::Shut, _) => {
+        let lost = shown.map_or(Lost::Annotations, Capture::changed);
+        match self {
+            Self::Shut => {
                 let name = shown.map(Capture::name).unwrap_or_default();
-                let what = match capture {
-                    true => {
-                        "isn't saved: its channels' settings, moves, trims, notes, decoders and \
-                         persistence views go with it"
-                            .to_owned()
-                    }
-                    false => {
-                        let changed = changed.join(" and its ");
-                        format!("has changes to its {changed} that aren't saved")
-                    }
+                let words = match (capture, lost) {
+                    (true, _) => tr!(
+                        "{name} isn't saved: its channels' settings, moves, trims, notes, decoders \
+                         and persistence views go with it. Close it and lose them?",
+                        name
+                    ),
+                    (false, Lost::Annotations) => tr!(
+                        "{name} has changes to its annotations that aren't saved. Close it and lose \
+                         them?",
+                        name
+                    ),
+                    (false, Lost::Channels) => tr!(
+                        "{name} has changes to its channels that aren't saved. Close it and lose them?",
+                        name
+                    ),
+                    (false, Lost::Both) => tr!(
+                        "{name} has changes to its channels and its annotations that aren't saved. \
+                         Close it and lose them?",
+                        name
+                    ),
                 };
-                let words = format!("{name} {what}. Close it and lose them?");
-                return (words, "Close without saving");
+                (words, tr!("Close without saving"))
             }
-            (Self::Close, true) => (LOSE_CAPTURE_ON_CLOSE, "Close without saving"),
-            (Self::Close, false) => (LOSE_ON_CLOSE, "Close without saving"),
-            (_, true) => (LOSE_CAPTURE_ON_OPEN, "Open without saving"),
-            (Self::Open(Next::ShapeAgain), false) => match shown.is_some_and(Capture::unsaved) {
-                true => (LOSE_ON_SHAPE_AGAIN, "Shape again without saving"),
-                false => (LEAVE_ON_SHAPE_AGAIN, "Shape again without them"),
+            Self::Close if capture => (
+                of(LOSE_CAPTURE_ON_CLOSE).to_owned(),
+                tr!("Close without saving"),
+            ),
+            Self::Close => {
+                let words = match lost {
+                    Lost::Annotations => of(LOSE_ON_CLOSE),
+                    Lost::Channels => tr!(
+                        "The channels have changes that aren't saved. Close the window and lose them?"
+                    ),
+                    Lost::Both => tr!(
+                        "The channels and the annotations have changes that aren't saved. Close the \
+                         window and lose them?"
+                    ),
+                };
+                (words.to_owned(), tr!("Close without saving"))
+            }
+            _ if capture => (
+                of(LOSE_CAPTURE_ON_OPEN).to_owned(),
+                tr!("Open without saving"),
+            ),
+            // Shape again is offered on a recording that Save wrote, which has its annotations alone.
+            Self::Open(Next::ShapeAgain) => match shown.is_some_and(Capture::unsaved) {
+                true => (
+                    of(LOSE_ON_SHAPE_AGAIN).to_owned(),
+                    tr!("Shape again without saving"),
+                ),
+                false => (
+                    of(LEAVE_ON_SHAPE_AGAIN).to_owned(),
+                    tr!("Shape again without them"),
+                ),
             },
-            (_, false) => (LOSE_ON_OPEN, "Open without saving"),
-        };
-        let changed = changed.join(" and the ");
-        (
-            words.replacen("The annotations", &format!("The {changed}"), 1),
-            go,
-        )
+            _ => {
+                let words = match lost {
+                    Lost::Annotations => of(LOSE_ON_OPEN),
+                    Lost::Channels => tr!(
+                        "The channels have changes that aren't saved. Open another recording and lose \
+                         them?"
+                    ),
+                    Lost::Both => tr!(
+                        "The channels and the annotations have changes that aren't saved. Open another \
+                         recording and lose them?"
+                    ),
+                };
+                (words.to_owned(), tr!("Open without saving"))
+            }
+        }
     }
 
     /// It adds to what is shown, whose notes go along.

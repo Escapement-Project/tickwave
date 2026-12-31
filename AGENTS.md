@@ -56,6 +56,11 @@ chart keeps its height once laid out. A control stays where the reader pressed i
 or switches something undoes it when pressed again: Open becomes Close. The user corrected each of
 these once; apply the rule unasked.
 
+**A text that a reader sees goes through `tr!`** (Rust, `crates/words`) or `tr` (`web/src/tr.ts`), a whole
+sentence at a time and the same in both viewers, so that a language can have its own words for it.
+`crates/words/README.md` has the rest. The command, the docs, decoders' labels and whatever is written into a
+file stay English.
+
 **Annotations live beside the recording**, in a text sidecar named after it. Ids stay stable when
 a decoder reruns, and generated annotations are told apart from hand-written ones.
 

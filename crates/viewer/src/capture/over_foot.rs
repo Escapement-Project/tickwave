@@ -4,6 +4,7 @@
 use eframe::egui::{Align2, Area, Button, Context, Frame, Id, Margin, Order, Rect, RichText};
 use eframe::egui::{Stroke, Ui, vec2};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::Capture;
 
@@ -12,7 +13,7 @@ const UNDONE: f64 = 8.0;
 const SAID: f64 = 5.0;
 /// How far over the foot it stands.
 const OVER_FOOT: f32 = 14.0;
-const FULL: &str = "A recording holds no more persistence views: take one away first";
+const FULL: Marked = tr_mark!("A recording holds no more persistence views: take one away first");
 
 /// Words over the foot, until input time `until`, where that is set.
 pub(super) struct OverFoot {
@@ -54,7 +55,7 @@ impl OverFoot {
             let (page, ink) = (ui.visuals().panel_fill, palette.ink);
             let inside = |ui: &mut Ui| {
                 ui.colored_label(page, &self.words);
-                let undo = Button::new(RichText::new("Undo").color(page));
+                let undo = Button::new(RichText::new(tr!("Undo")).color(page));
                 let undo = undo.fill(ink).stroke(Stroke::new(1.0, page));
                 self.undoes && ui.add(undo).clicked()
             };
@@ -71,7 +72,7 @@ impl Capture {
         // Undo stays where it was for as long as it was to.
         let undoes = self.folding.said.as_ref().is_some_and(|said| said.undoes);
         if full && !undoes {
-            self.folding.said = Some(OverFoot::says(FULL.to_owned()));
+            self.folding.said = Some(OverFoot::says(of(FULL).to_owned()));
         }
         let Some(said) = &mut self.folding.said else {
             return;

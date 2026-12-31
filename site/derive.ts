@@ -5,6 +5,7 @@ import type { Derive } from "../web/src/convert/protocol.ts";
 import type { Name } from "../web/src/render/names.ts";
 import type { Channel } from "../web/src/source.ts";
 import { levelsAbout } from "../web/src/two-levels.ts";
+import { type Marked, tr, trMark } from "../web/src/tr.ts";
 
 /** `d` with each channel it's worked out from by the name `of` gives it, and its own from `name`. */
 export function renamed(d: Derive, name: string, of: (channel: string) => string): Derive {
@@ -23,12 +24,14 @@ const spaced = (figure: string) => figure.trim().replace(/^([-+−]?[\d.]+)\s*/,
 /** What `d` is worked out from, as its row says after its name. */
 export function derivedAbout(d: Derive): string {
   switch (d.rule) {
-    case "sensor":
-      return `from ${d.from}: ${spaced(d.output)} is ${spaced(d.reading)}${d.zero ? `, 0 at ${spaced(d.zero)}` : ""}`;
+    case "sensor": {
+      const given = { name: d.from, output: spaced(d.output), reading: spaced(d.reading) };
+      return d.zero ? tr("from {name}: {output} is {reading}, 0 at {zero}", { ...given, zero: spaced(d.zero) }) : tr("from {name}: {output} is {reading}", given);
+    }
     case "power":
-      return `from ${d.from[0]} × ${d.from[1]}`;
+      return tr("from {name} × {other}", { name: d.from[0], other: d.from[1] });
     case "difference":
-      return `from ${d.from[0]} − ${d.from[1]}`;
+      return tr("from {name} − {other}", { name: d.from[0], other: d.from[1] });
     case "levels":
       return levelsAbout(d.from, spaced(d.high), spaced(d.low));
   }
@@ -46,20 +49,20 @@ export interface Choice {
   readonly added: boolean;
 }
 
-/** What `make` is worked out from: the word at each, and the channels it can be. One without a unit
- * can be either factor of a power, for the reader to give it one. */
-export function inputsOf(make: Make, all: readonly Choice[]): readonly { readonly word: string; readonly of: readonly Choice[] }[] {
+/** What `make` is worked out from: the word at each, in English for `of` to say, and the channels it can
+ * be. One without a unit can be either factor of a power, for the reader to give it one. */
+export function inputsOf(make: Make, all: readonly Choice[]): readonly { readonly word: Marked; readonly of: readonly Choice[] }[] {
   const stored = all.filter((c) => !c.added);
   const inUnit = (base: string) => all.filter((c) => c.unit === "" || c.unit.endsWith(base));
   switch (make) {
     case "current":
-      return [{ word: "Sensor", of: stored.filter((c) => !c.unit.endsWith("A")) }];
+      return [{ word: trMark("Sensor"), of: stored.filter((c) => !c.unit.endsWith("A")) }];
     case "power":
-      return [{ word: "Voltage", of: inUnit("V") }, { word: "Current", of: inUnit("A") }];
+      return [{ word: trMark("Voltage"), of: inUnit("V") }, { word: trMark("Current"), of: inUnit("A") }];
     case "difference":
-      return [{ word: "This", of: stored }, { word: "less", of: stored }];
+      return [{ word: trMark("This"), of: stored }, { word: trMark("less"), of: stored }];
     case "digital":
-      return [{ word: "From", of: all }];
+      return [{ word: trMark("From"), of: all }];
   }
 }
 

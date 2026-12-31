@@ -15,6 +15,7 @@ escapement-tickwave-look = { version = "0.5.0", path = "../look" }
 escapement-tickwave-present = { version = "0.5.0", path = "../present", optional = true }
 escapement-tickwave-view = { version = "0.5.0", path = "../view", default-features = false }
 escapement-tickwave-viewing = { version = "0.5.0", path = "../viewing", optional = true }
+escapement-tickwave-words = { version = "0.5.0", path = "../words" }
 tracing = "0.1.44"
 
 [dev-dependencies]

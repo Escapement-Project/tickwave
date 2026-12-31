@@ -4,12 +4,13 @@
 use std::sync::Arc;
 
 use escapement_tickwave_present::persistence::View;
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 use super::RowsStand;
 use crate::setup_stand::SetupStand;
 use crate::sidecar::Agents;
 
-const CHANGED_SINCE: &str = "the sidecar has changed since";
+const CHANGED_SINCE: Marked = tr_mark!("the sidecar has changed since");
 
 /// What comes into sight once a step is undone, or made again.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +26,7 @@ pub enum Sight {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {
     /// As Undo names it: "note taken out".
-    pub says: &'static str,
+    pub says: Marked,
     /// What is said of it beside an Undo of its own, None for nothing.
     pub away: Option<String>,
     /// What to show once it's undone, and once it's made again.
@@ -67,7 +68,7 @@ impl Cut {
 
     fn put(&self, text: &str, out: &str, into: &str) -> Result<String, String> {
         let there = text.get(self.at..).and_then(|t| t.strip_prefix(out));
-        let after = there.ok_or(CHANGED_SINCE)?;
+        let after = there.ok_or_else(|| of(CHANGED_SINCE))?;
         Ok([&text[..self.at], into, after].concat())
     }
 }

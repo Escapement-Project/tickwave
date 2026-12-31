@@ -16,6 +16,7 @@ import { asksForMenu, placeAt, type Point } from "./menu.ts";
 import { NOTE_FORM_CSS, type NoteForm } from "./note-form.ts";
 import type { NoteSpan } from "./note-moment.ts";
 import type { PairShown } from "./pair-list.ts";
+import { of, tr } from "../tr.ts";
 
 /** An annotation as its card shows it: its label, or its id where it has none, when it starts and
  * how long it lasts, and its text. */
@@ -154,13 +155,6 @@ ${CELLS_CSS}${FADES_CSS}`;
 /** What it needs besides with the full tools. */
 export const CARD_TOOLS_CSS = `${ACTS_CSS}${NOTE_FORM_CSS}`;
 
-/** An item's time in its two words: when it starts, and how long it lasts where its end is known. */
-export function timesOf(when: string): readonly [string, string | null] {
-  // `present::when` writes them, a no-break space inside each figure.
-  const at = when.indexOf(" for ");
-  return at < 0 ? [when, null] : [when.slice(0, at), when.slice(at + 5)];
-}
-
 export class Card {
   readonly el = el("section", "card");
   readonly #host: CardHost;
@@ -214,7 +208,7 @@ export class Card {
     [this.#host, this.#kept] = [host, kept];
     const { el: card } = this;
     card.setAttribute("part", kept ? "details kept" : "details");
-    card.setAttribute("aria-label", kept ? "Kept beside" : "Selected");
+    card.setAttribute("aria-label", kept ? tr("Kept beside") : tr("Selected"));
     card.classList.toggle("kept", kept);
     card.tabIndex = -1;
     this.#heading.tabIndex = 0;
@@ -229,7 +223,7 @@ export class Card {
     this.#title.append(this.#heading);
     this.#start.type = "button";
     this.#start.dataset.key = "start";
-    this.#start.title = "Zoom to it";
+    this.#start.title = tr("Zoom to it");
     this.#start.addEventListener("click", () => (kept ? this.#selected && host.go(itemOf(this.#selected).at) : host.frame()));
     const when = el("div", "spans");
     when.append(this.#start, this.#long);
@@ -273,7 +267,7 @@ export class Card {
     this.#beam.classList.add("beam");
     this.#one.classList.add("lit");
     this.#beam.append(this.#spread, this.#one);
-    const shut = iconButton("close", "Shut", "shut", () => host.shut());
+    const shut = iconButton("close", tr("Shut"), "shut", () => host.shut());
     shut.classList.add("shut");
     this.#told.setAttribute("role", "status");
     card.append(this.#beam, ...(own ? [own.back] : []), this.#who, this.#what, ...(kept ? [] : [shut, this.#told]));
@@ -322,7 +316,7 @@ export class Card {
     this.#form = f;
     this.#acts?.ask.shut();
     this.el.classList.toggle("writing", f !== null);
-    this.el.setAttribute("aria-label", f ? "A note" : "Selected");
+    this.el.setAttribute("aria-label", f ? tr("A note") : tr("Selected"));
     this.#down = f ? 0 : this.#what.scrollTop;
     if (f) {
       f.what.addEventListener("scroll", () => {
@@ -427,7 +421,7 @@ export class Card {
     this.el.classList.toggle("of-note", n !== null);
     const wrong = s?.error != null && !s.error.expected;
     const mark: IconName = n ? "notes" : p ? "pairs" : wrong ? "errors" : s ? this.#host.analysis(s.analysis).icon : "find";
-    const heading = (n ?? p ?? s)?.heading ?? "Not here";
+    const heading = (n ?? p ?? s)?.heading ?? tr("Not here");
     if (this.#title.dataset.mark !== mark) {
       this.#title.dataset.mark = mark;
       // The heading stays where it is: moved, it would drop the focus.
@@ -437,7 +431,7 @@ export class Card {
     this.#title.classList.toggle("wrong", wrong);
     write(this.#heading, heading, s ? [heading, this.#host.analysis(s.analysis).name, s.citation].join("\n") : (p?.whole ?? heading));
     const expected = s?.error?.expected ? s.error : null;
-    const [start, long] = (n ?? p)?.when ?? timesOf(s?.when ?? "");
+    const [start, long] = (n ?? p ?? s)?.when ?? ["", null];
     write(this.#start, start);
     write(this.#long, long ?? "");
     for (const [part, shows] of [[this.#start, start !== ""], [this.#parent, !!s?.parent]] as const) {
@@ -445,7 +439,7 @@ export class Card {
     }
     this.#acts?.render(p !== null, this.#heading);
     this.#put(this.#parent, s?.parent?.says, () => (s?.parent ? [icon("up"), el("span", null, s.parent.says)] : []));
-    if (s?.parent) this.#parent.title = `Part of ${s.parent.says}`;
+    if (s?.parent) this.#parent.title = tr("Part of {name}", { name: s.parent.says });
     this.#body(s, n, p);
     this.steps();
     // What it holds is drawn for the room it had: where that changes, its observer says so before
@@ -453,7 +447,7 @@ export class Card {
     this.#acts?.moment.drawn();
     this.follow();
     clearTimeout(this.#telling);
-    const tell = n || p || s || this.#why !== null ? [p?.whole ?? heading, ...(expected ? ["expected"] : [])].join(", ") : "";
+    const tell = n || p || s || this.#why !== null ? [p?.whole ?? heading, ...(expected ? [tr("expected")] : [])].join(", ") : "";
     this.#telling = setTimeout(() => this.#told.textContent !== tell && (this.#told.textContent = tell), TOLD_AFTER);
     // One that isn't here any more gives the focus to the card, not to the page.
     if (focused === null) return;
@@ -486,11 +480,11 @@ export class Card {
     if (n?.text) words.push(["text", n.text]);
     if (this.#why !== null) words.push(["why", this.#why]);
     if (s) {
-      if (s.cut) words.push(["status", CUT_WORDS[s.cut]]);
-      else if (s.status !== "complete") words.push(["status", s.status]);
+      if (s.cut) words.push(["status", of(CUT_WORDS[s.cut])]);
+      else if (s.status !== null) words.push(["status", s.status]);
       if (s.marked) words.push(["marked", s.marked]);
       for (const u of s.unknowns) words.push(["unknown", u]);
-      if (s.reading) words.push([null, "Still reading the decode: its neighbours and readers may be missing."]);
+      if (s.reading) words.push([null, tr("Still reading the decode: its neighbours and readers may be missing.")]);
     }
     this.#put(this.#words, words, () => words.map(([cls, text]) => {
       if (cls !== "reads") return el("p", cls, text);

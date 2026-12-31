@@ -1,5 +1,7 @@
 //! How a tab goes between the list of a set of recordings and the one of them it has open.
 
+use escapement_tickwave_words::tr;
+
 use super::Tab;
 
 impl Tab {
@@ -29,8 +31,8 @@ impl Tab {
             return None;
         }
         match (&self.error, &self.capture) {
-            (Some(_), _) => Some("the list".into()),
-            (None, Some(capture)) => Some(capture.name()),
+            (Some(_), _) => Some(tr!("Back to the list").into()),
+            (None, Some(capture)) => Some(tr!("Back to {name}", name = capture.name())),
             (None, None) => None,
         }
     }

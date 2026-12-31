@@ -7,6 +7,7 @@ import type { Name } from "../render/names.ts";
 import { NAME_IN, NAME_X, type ListRow, type RowList } from "../render/listed.ts";
 import { depthOf, rowsOf, topsOf, wiresOf, without, type OpenRows, type RowAnalysis, type Top, type ViewRow } from "../rows.ts";
 import type { RecordingInfo } from "../source.ts";
+import { of as saidOf, tr, trN } from "../tr.ts";
 
 /** The names column's width beside the rows, in a wide view and in a narrower one; under
  * `BESIDE_AT` the names stand over their rows, in a line `BAND` high. */
@@ -126,7 +127,7 @@ export function listOf(from: Listing): Listed {
     if (citing && cited!.all) own.push({ kind: "more", analyses: [], wires: [] });
     return own.flatMap((r) => {
       const line = listed(from, r, { of, top, own, reads: wires, depths, alone: "group" in top && top.group.length === 1 && !table[top.group[0]].shares, citing: citing ? turn[citedAt] : -1, flat: open.cited !== null && citing });
-      return "channel" in r && from.lengths.has(r.channel) ? [line, { ...line, row: { kind: "lengths", of: r.channel }, name: "", beside: LENGTHS_NAME }] : [line];
+      return "channel" in r && from.lengths.has(r.channel) ? [line, { ...line, row: { kind: "lengths", of: r.channel }, name: "", beside: saidOf(LENGTHS_NAME) }] : [line];
     });
   });
   const wide = from.width >= BESIDE_AT;
@@ -198,10 +199,10 @@ function listed(from: Listing, row: ViewRow, { of, top, own, reads, depths, alon
     return { ...base, name: shown, whole: { name: whole } };
   }
   if (row.kind === "more") {
-    if (row.analyses.length === 0) return { ...base, name: "Fewer", folds: true };
+    if (row.analyses.length === 0) return { ...base, name: tr("Fewer"), folds: true };
     const count = row.analyses.length + row.wires.length;
     const [beside, whole] = names(row.wires, ", ").map((wires) => [...(wires === "" ? [] : [wires]), ...row.analyses.map((k) => decoders[k].label)].join(", "));
-    return { ...base, name: `${count} more`, beside, whole: { beside: whole }, folds: true };
+    return { ...base, name: trN(count, "{n} more", { n: count }), beside, whole: { beside: whole }, folds: true };
   }
   const a = decoders[row.analysis];
   // None where those it stands on are left out of its rows.
@@ -213,7 +214,7 @@ function listed(from: Listing, row: ViewRow, { of, top, own, reads, depths, alon
   const inside = a.listed.length > 1 || a.listed.some(([, , , bits]) => bits !== null);
   const wiresShow = own.some((r) => r.kind === "wire");
   const shut = !from.open.has(a.id) && row.analysis !== citing;
-  const [under, whole] = a.reads === null ? names(wiresShow ? [] : reads[row.analysis], " ") : [`on ${decoders[a.reads].label}`];
+  const [under, whole] = a.reads === null ? names(wiresShow ? [] : reads[row.analysis], " ") : [tr("on {name}", { name: decoders[a.reads].label })];
   return { ...base, depth, name: a.label, beside: shut ? under : (name ?? ""), ...(shut && { whole: { beside: whole } }), folds: row.analysis !== citing && (inside || (alone && !from.wires)), place };
 }
 

@@ -9,6 +9,7 @@ use egui::{
     Sense, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_look::names::is_path;
+use escapement_tickwave_words::tr;
 
 use crate::column::{Moment, Placed};
 use crate::draw::{self, Frame};
@@ -288,7 +289,7 @@ impl Names<'_> {
             return;
         };
         let id = ui.make_persistent_id(id);
-        let says = format!("{name}: its scale and place");
+        let says = tr!("{name}: its scale and place", name);
         let is_open = open.is_some_and(|c| channels.contains(&c));
         let r = name_button(ui, p, (at, id), (name, &says), is_open, self.grips);
         if r.secondary_clicked() {
@@ -547,7 +548,7 @@ fn on_a_line(ends: &[String]) -> String {
         true => least.strip_suffix(&unit(least)).unwrap_or(least),
         false => least,
     };
-    format!("{least} to {greatest}")
+    tr!("{first} to {second}", first = least, second = greatest)
 }
 
 /// What the corner says: when the readings under it are for, a cross before it where a condition

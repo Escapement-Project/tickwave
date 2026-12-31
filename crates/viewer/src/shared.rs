@@ -9,6 +9,7 @@ use escapement_tickwave_decode::recipe::{Entry, Registry};
 use escapement_tickwave_decoders::recipe::registry;
 use escapement_tickwave_desktop::{self as desktop, Pending, Stopped};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::tr;
 
 use crate::address::AddressForm;
 use crate::browser::Served;
@@ -18,7 +19,7 @@ use crate::handed::Given;
 use crate::http;
 use crate::left::{self, Memory, Wrote};
 use crate::recent::Recent;
-use crate::settings::{Settings, settings_problem};
+use crate::settings::{Settings, unkept_settings};
 use crate::source::Files;
 use crate::tabs::TabId;
 
@@ -127,7 +128,7 @@ impl Shared {
         self.kept = self.settings.clone();
         let path = self.file.as_deref()?;
         let error = desktop::keep(path, &changed).err()?;
-        Some(settings_problem("keep", path, &error))
+        Some(unkept_settings(path, &error))
     }
 
     /// How the viewer reads an address: a file sent whole goes where a zip's deflated files do.
@@ -181,7 +182,11 @@ impl Shared {
                 });
                 None
             }
-            Err(why) => Some(format!("Could not load {}: {why}", filename(&file))),
+            Err(why) => Some(tr!(
+                "Could not load {file}: {why}",
+                file = filename(&file),
+                why
+            )),
         }
     }
 
@@ -235,7 +240,7 @@ fn names(decoders: &[Entry]) -> Vec<String> {
 }
 
 pub fn unserved(why: &dyn std::fmt::Display) -> String {
-    format!("Could not open the recording in the browser: {why}")
+    tr!("Could not open the recording in the browser: {why}", why)
 }
 
 #[cfg(test)]

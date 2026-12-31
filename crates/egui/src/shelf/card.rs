@@ -26,6 +26,7 @@ use egui::{
 use escapement_tickwave_decode::{Id as ItemId, grouped};
 use escapement_tickwave_present as present;
 use escapement_tickwave_present::selected::span_of;
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 pub(super) use beam::Beam;
 pub(super) use form::FormOn;
@@ -44,7 +45,7 @@ use sheet::{APART, BEAM, Inks, LEFT, Parts, Sheet, link, underlined};
 /// How large a heading is set, by the figures.
 const HEADING: f32 = 1.25;
 /// What a press on when it starts does.
-const ZOOM: &str = "Zoom to it";
+const ZOOM: Marked = tr_mark!("Zoom to it");
 /// The room between the heading and what stands beside it.
 const CLEAR: f32 = 8.0;
 /// As many notes on an item are named, and then how many more there are.
@@ -52,9 +53,9 @@ const NOTES: usize = 3;
 
 /// What the shelf says where a change of the decoders, or of the moves the recording is read with,
 /// leaves no item where the one selected was.
-const GONE: &str = "The change leaves no such item here.";
-const NOT_HERE: &str = "The item selected is not decoded here.";
-const READING: &str = "Reading the notes\u{2026}";
+const GONE: Marked = tr_mark!("The change leaves no such item here.");
+const NOT_HERE: Marked = tr_mark!("The item selected is not decoded here.");
+const READING: Marked = tr_mark!("Reading the notes\u{2026}");
 
 /// How a card was last drawn.
 #[derive(Default)]
@@ -107,9 +108,9 @@ pub(super) enum Focus {
 /// tall that is.
 pub(super) fn empty(ui: &mut Ui, at: Rect, scene: &Scene<'_>, item: bool) -> f32 {
     let says = match item {
-        true if scene.chosen.gone => GONE,
-        true => NOT_HERE,
-        false => READING,
+        true if scene.chosen.gone => of(GONE),
+        true => of(NOT_HERE),
+        false => of(READING),
     };
     let ui = &mut within(ui, at, "item");
     ui.add_space(BEAM - EDGE + 4.0);
@@ -152,7 +153,7 @@ impl Card<'_> {
 
 /// The button that writes a note about what the card is of, which says `tip`, or why it can't now.
 fn note_on(ui: &mut Ui, may: Result<(), &str>, tip: &str, what: Writes, did: &mut Did) {
-    let note = ui.add_enabled(may.is_ok(), Button::new("Note"));
+    let note = ui.add_enabled(may.is_ok(), Button::new(tr!("Note")));
     if note.clicked() {
         did.acts.push(Act::Write(what));
     }
@@ -248,7 +249,7 @@ impl Parts for One<'_> {
     fn still(&self, ui: &mut Ui, room: Rect) {
         if self.kept.sel.reading {
             let at = room.with_min_y(ui.cursor().top());
-            let says = "Still reading the decode: its neighbours and readers may be missing.";
+            let says = tr!("Still reading the decode: its neighbours and readers may be missing.");
             let says = self
                 .sheet
                 .text(says, &self.inks().p.labels, self.inks().p.ink_2);
@@ -317,7 +318,8 @@ impl One<'_> {
     ) -> Rect {
         let (p, kept) = (self.inks().p, self.kept);
         let ground = ui.visuals().panel_fill;
-        let galley = (ui.painter()).layout_no_wrap("expected".to_owned(), p.labels.clone(), ground);
+        let galley =
+            (ui.painter()).layout_no_wrap(tr!("expected").to_owned(), p.labels.clone(), ground);
         let first = kept.sel.heading.split(' ').next().unwrap_or_default();
         let first = (ui.painter()).layout_no_wrap(first.to_owned(), font.clone(), p.ink);
         let room = words.width() - first.size().x - CLEAR - galley.size().x - 8.0;
@@ -334,7 +336,7 @@ impl One<'_> {
         }
         let left = pos2(at.left() + before, at.center().y - galley.size().y / 2.0);
         painter.galley(left, galley, ground);
-        r.widget_info(|| WidgetInfo::selected(Is::Button, true, true, "expected"));
+        r.widget_info(|| WidgetInfo::selected(Is::Button, true, true, tr!("expected")));
         self.inks().focused(ui, &r);
         let of = (self.scene().r).and_then(|r| {
             let of = Fault::common(r, kept.at.0, &kept.about.faults)?;
@@ -347,8 +349,9 @@ impl One<'_> {
                     ui.memory_mut(|m| m.request_focus(heading));
                 }
             }
-            r.on_hover_text(format!(
-                "You expect these: {says}. Press to count them as errors again."
+            r.on_hover_text(tr!(
+                "You expect these: {what}. Press to count them as errors again.",
+                what = says
             ));
         }
         at
@@ -365,13 +368,12 @@ impl One<'_> {
 
     /// When it starts, a press on which zooms to it, and how long it is.
     fn when(&self, ui: &mut Ui, did: &mut Did) {
-        // `present::when` writes both, a no-break space inside each figure.
-        let when = &self.kept.sel.when;
-        let when = when.split_once(" for ").unwrap_or((when, ""));
+        let (start, long) = &self.kept.sel.when;
+        let when = (start.as_str(), long.as_deref().unwrap_or(""));
         let tip = if self.sheet.how.kept {
-            "Go to it"
+            tr!("Go to it")
         } else {
-            ZOOM
+            of(ZOOM)
         };
         if self.sheet.when(ui, when, tip) {
             did.acts.push(self.zoom());
@@ -392,15 +394,21 @@ impl One<'_> {
         let (p, how) = (self.inks().p, &self.sheet.how);
         ui.horizontal(|ui| {
             if let Some(may) = self.scene().notes.may_write.filter(|_| !how.kept) {
-                note_on(ui, may, "Write a note about it", Writes::AboutItem, did);
+                note_on(
+                    ui,
+                    may,
+                    tr!("Write a note about it"),
+                    Writes::AboutItem,
+                    did,
+                );
             }
             if self.kept.item.recorded_end().is_some() {
                 self.sheet.measure(ui, &self.kept.about.at, did);
             }
             if how.pins || how.pinned {
                 let tip = match how.pinned {
-                    true => "Let it go",
-                    false => "Keep it beside the next one",
+                    true => tr!("Let it go"),
+                    false => tr!("Keep it beside the next one"),
                 };
                 if icons::pressed(ui, p, Mark::Pin, tip, how.pinned).clicked() {
                     did.acts.push(Act::Pin(!how.pinned));
@@ -420,7 +428,10 @@ impl One<'_> {
             icons::draw(ui.painter(), Mark::Up, at.center(), p.ink_2);
             let room = ui.available_width();
             let (up, _) = self.sheet.pressed_words(ui, (says, &p.figures), room);
-            if up.on_hover_text(format!("Part of {says}")).clicked() {
+            if up
+                .on_hover_text(tr!("Part of {name}", name = says))
+                .clicked()
+            {
                 did.acts.push(Act::Link(kept.at.0, *id));
             }
         });
@@ -477,7 +488,14 @@ impl One<'_> {
             }
         }
         let more = notes.len().saturating_sub(NOTES);
-        if more > 0 && line(ui, &format!("and {} more", grouped(more as u64)), None).clicked() {
+        if more > 0
+            && line(
+                ui,
+                &tr_n!(more, "and {n} more", n = grouped(more as u64)),
+                None,
+            )
+            .clicked()
+        {
             did.acts.push(Act::Open(super::List::Notes));
         }
     }
@@ -489,7 +507,7 @@ impl One<'_> {
         let (sel, quiet) = (&kept.sel, p.ink_2);
         let cut = match kept.item.cut {
             Some(cut) => Some(present::cut_label(cut).to_owned()),
-            None => (sel.status != "complete").then(|| sel.status.clone()),
+            None => sel.status.clone(),
         };
         let lines = (cut.into_iter().map(move |t| (t, quiet)))
             .chain((sel.marked.clone().into_iter()).map(|t| (t, p.attention_ink)))

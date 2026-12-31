@@ -14,12 +14,14 @@ use std::time::SystemTime;
 
 use eframe::egui::{self, Context, Rect, Response, Ui};
 use escapement_tickwave_desktop::Pending;
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 use crate::capture::{Capture, OPENING, Refused, STALL};
 use crate::capture_list::Asked;
 use crate::command::{Command, Next};
 use crate::dialog::Dialog;
 use crate::empty::{self, Several, Start};
+use crate::files::Refusal;
 use crate::handed::{Given, Place};
 use crate::jobs::landed;
 use crate::leaving::Leave;
@@ -34,7 +36,7 @@ use crate::told;
 use crate::unzipping::Unzipping;
 
 /// What an empty one is called.
-const EMPTY: &str = "New tab";
+const EMPTY: Marked = tr_mark!("New tab");
 
 #[derive(Default)]
 pub struct Tab {
@@ -51,7 +53,7 @@ pub struct Tab {
     pub saving: Option<Pending<Result<(), String>>>,
     pub error: Option<String>,
     /// What didn't open last, and what `error` says of it.
-    pub unopened: Option<(String, String)>,
+    pub unopened: Option<(String, Refusal)>,
     pub heard: Heard,
     /// The recordings of a set that held several, one of which it opens at a time.
     pub set: Option<Set>,
@@ -199,7 +201,9 @@ impl Tab {
             (None, Some(opening), ..) => opening.what.name.clone(),
             (None, None, Some(set), _) => set.name(),
             (None, None, None, Some(waits)) => waits.name(),
-            (None, None, None, None) => self.unopened().unwrap_or(EMPTY).into(),
+            (None, None, None, None) => {
+                (self.unopened()).map_or_else(|| of(EMPTY).to_owned(), |it| it.name)
+            }
         }
     }
 
@@ -218,20 +222,20 @@ impl Tab {
     }
 
     /// Why nothing more can be asked of the reader, where a dialog waits for its answer.
-    pub fn asked(&self, shared: &Shared) -> Option<&'static str> {
+    pub fn asked(&self, shared: &Shared) -> Option<Marked> {
         let asks = self.dialog.is_some()
             || self.exporting()
             || shared.address.is_some()
             || shared.over_all.is_some()
             || self.leaving.is_some();
-        asks.then_some("Answer the dialog that's open first")
+        asks.then_some(tr_mark!("Answer the dialog that's open first"))
     }
 
     /// Why no other file can open, where none can; one that is opening is replaced.
-    pub fn busy(&self, shared: &Shared) -> Option<&'static str> {
+    pub fn busy(&self, shared: &Shared) -> Option<Marked> {
         (self.asked(shared))
-            .or((self.repairing.is_some()).then_some("A copy is still being repaired"))
-            .or((self.unzipping.is_some()).then_some("A zip is still being unzipped"))
+            .or((self.repairing.is_some()).then_some(tr_mark!("A copy is still being repaired")))
+            .or((self.unzipping.is_some()).then_some(tr_mark!("A zip is still being unzipped")))
     }
 
     /// The export's form is open.
@@ -261,7 +265,7 @@ impl Tab {
             let Some(capture) = self.capture.as_mut().filter(|_| !lists) else {
                 let on = empty::On {
                     said: self.heard(shared, ui.ctx()),
-                    unopened: self.unopened().map(str::to_owned),
+                    unopened: self.unopened(),
                     start: &mut self.start,
                     several: self.set.as_mut().map(|set| Several { set, open }),
                     problem: &mut self.error,

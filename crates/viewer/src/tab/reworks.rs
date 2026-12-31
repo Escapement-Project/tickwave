@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use eframe::egui::Context;
 use escapement_tickwave_import::merge::worked::Change;
+use escapement_tickwave_words::tr;
 
 use super::Tab;
 use crate::capture::{Capture, Rework, Reworking, made};
+use crate::capture_words::listed;
 use crate::convert::{Converting, Progress};
 use crate::opening::Opens;
 use crate::shared::Shared;
@@ -85,7 +87,11 @@ impl Tab {
         let out = change.filter(|change| change.add.is_empty());
         let out = out.map_or(&[][..], |change| &change.remove);
         if !out.is_empty() {
-            self.error = Some(format!("{} can't be taken out: {why}", out.join(" and ")));
+            self.error = Some(tr!(
+                "{name} can't be taken out: {why}",
+                name = listed(out),
+                why
+            ));
             return;
         }
         let works = self.capture.as_mut().map(|c| &mut c.works);

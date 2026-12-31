@@ -5,6 +5,7 @@ import type { Plot, Row } from "../render/plot.ts";
 import type { RecordingInfo } from "../source.ts";
 import type { IconName } from "./icons.ts";
 import type { Writer } from "./writer.ts";
+import { tr } from "../tr.ts";
 
 export interface SharingHost {
   readonly plot: Plot;
@@ -25,7 +26,7 @@ export interface Shares {
 }
 
 /** What takes channel `name` out of the row it shares. */
-export const ownRow = (name: string): string => `Give ${name} a row of its own`;
+export const ownRow = (name: string): string => tr("Give {name} a row of its own", { name });
 
 /** Whether row `r` is of analog channels that others can join. */
 const analog = (r: Row) => r.track.channel.kind === "analog" && r.line?.row.kind === "channel";
@@ -65,7 +66,7 @@ export class Sharing {
     const row = rows[at];
     if (!this.can || !analog(row)) return [];
     const near = [rows.slice(0, at).findLast(analog), rows.slice(at + 1).find(analog)].filter((r) => r !== undefined);
-    const join = (name: string) => `Put it in one row with ${name}`;
+    const join = (name: string) => tr("Put it in one row with {name}", { name });
     return [
       ...near.map((r): Shares => {
         const { shown, whole } = plot.rowName(r);

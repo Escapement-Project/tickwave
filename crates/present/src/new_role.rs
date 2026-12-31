@@ -3,6 +3,7 @@
 
 use escapement_tickwave_view::format::annotations::{Colour, Role};
 use escapement_tickwave_view::overlay::{NEUTRAL, TOKEN_LINE};
+use escapement_tickwave_words::{Marked, tr_mark};
 
 use crate::one_row::FURTHER;
 
@@ -10,7 +11,7 @@ use crate::one_row::FURTHER;
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewLook {
     /// What its colour is called.
-    pub called: &'static str,
+    pub called: Marked,
     pub colour: Colour,
     /// (dash, gap) pairs in line widths; None for a solid line.
     pub dash: Option<Vec<f64>>,
@@ -18,10 +19,10 @@ pub struct NewLook {
 
 /// The data colours of site/tokens.css, by day and by night: `--series-verge`, `--series-nxp` and
 /// `--series-context`.
-const COLOURS: [(&str, &str, &str); 3] = [
-    ("green", "#0f8a6c", "#1aa384"),
-    ("blue", "#2a78d6", "#3987e5"),
-    ("grey", "#47525c", "#aab5be"),
+const COLOURS: [(Marked, &str, &str); 3] = [
+    (tr_mark!("green"), "#0f8a6c", "#1aa384"),
+    (tr_mark!("blue"), "#2a78d6", "#3987e5"),
+    (tr_mark!("grey"), "#47525c", "#aab5be"),
 ];
 
 /// `all` with those that are `taken` last.
@@ -50,7 +51,7 @@ pub fn looks(roles: &[Role]) -> Vec<NewLook> {
     });
     (dashes.into_iter().zip(turns.iter().cycle()))
         .map(|(dash, (called, colour))| NewLook {
-            called,
+            called: *called,
             colour: colour.clone(),
             dash,
         })
@@ -75,8 +76,9 @@ mod tests {
             night: of["night"].as_str().unwrap().into(),
         };
         let colours = table["colours"].as_array().unwrap();
-        let there = COLOURS
-            .map(|(called, day, night)| json!({"called": called, "day": day, "night": night}));
+        let there = COLOURS.map(
+            |(called, day, night)| json!({"called": called.english(), "day": day, "night": night}),
+        );
         assert_eq!(*colours, there);
         let role = |r: &Value| Role {
             name: r["name"].as_str().unwrap().into(),
@@ -92,8 +94,10 @@ mod tests {
         for case in table["looks"].as_array().unwrap() {
             let roles: Vec<Role> = case["roles"].as_array().unwrap().iter().map(role).collect();
             let looks = looks(&roles);
-            let said: Vec<(&str, Option<Vec<f64>>)> =
-                looks.iter().map(|l| (l.called, l.dash.clone())).collect();
+            let said: Vec<(&str, Option<Vec<f64>>)> = looks
+                .iter()
+                .map(|l| (l.called.english(), l.dash.clone()))
+                .collect();
             let expect = case["expect"].as_array().unwrap().iter().map(|l| {
                 let dash = serde_json::from_value(l["dash"].clone()).unwrap();
                 (l["called"].as_str().unwrap(), dash)

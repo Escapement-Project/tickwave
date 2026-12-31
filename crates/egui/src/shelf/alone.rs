@@ -7,6 +7,7 @@ use std::ops::Range;
 use egui::{Label, Pos2, Rect, RichText, Shape, Ui, vec2};
 use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_present::decoding::{Running, bring};
+use escapement_tickwave_words::tr;
 
 use super::act::{Act, go};
 use super::card::{self, Beam, Card, How, NoteOn};
@@ -255,7 +256,7 @@ impl Alone {
 fn nowhere(ui: &mut Ui, p: &Palette, at: Rect, why: &str) -> f32 {
     let ui = &mut super::within(ui, at.shrink2(vec2(LEFT, 0.0)), "nowhere");
     ui.add_space(LEFT);
-    ui.label(RichText::new("Not here").strong().color(p.ink));
+    ui.label(RichText::new(tr!("Not here")).strong().color(p.ink));
     ui.add_space(4.0);
     ui.add(Label::new(RichText::new(why).color(p.ink_2)).wrap());
     (ui.min_rect().bottom() - at.top() + LEFT).max(LEAST)

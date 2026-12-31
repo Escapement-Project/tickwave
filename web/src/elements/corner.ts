@@ -11,6 +11,7 @@ import { Menu, type MenuItem } from "./menu.ts";
 import type { PageRows } from "./row-setup.ts";
 import type { Ticks } from "./showing.ts";
 import type { Stand } from "./stands.ts";
+import { tr } from "../tr.ts";
 
 /** `view[CORNER](own)` puts the page's own in the view's corner, and gives the page what the view
  * can do; with null it takes them out. The page and the view are built into different modules, so
@@ -167,12 +168,12 @@ export class Corner {
   constructor(root: ShadowRoot, corner: HTMLElement, host: CornerHost) {
     this.#host = host;
     this.#el = corner;
-    const said = { type: "button", part: "button note-button", "aria-pressed": "false", "aria-label": "Write a note", title: "Write a note, from A to B where they are set" };
+    const said = { type: "button", part: "button note-button", "aria-pressed": "false", "aria-label": tr("Write a note"), title: tr("Write a note, from A to B where they are set") };
     for (const [name, value] of Object.entries(said)) this.#note.setAttribute(name, value);
     this.#note.hidden = true;
-    this.#note.append(icon("addnote"), el("span", null, "Note"));
+    this.#note.append(icon("addnote"), el("span", null, tr("Note")));
     this.#note.addEventListener("click", () => this.#note.ariaDisabled !== "true" && host.pressNote());
-    this.#more = new Menu("corner", "More for the view", () => {
+    this.#more = new Menu("corner", tr("More for the view"), () => {
       const e = host.entries(() => this.#more.button);
       return e ? [e.picture, e.export, e.settings, e.keys].filter((i) => i !== null) : [];
     }, () => host.boundary());

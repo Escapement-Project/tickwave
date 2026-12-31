@@ -19,6 +19,7 @@ use escapement_tickwave_format::record::{self, Kind, Next};
 use escapement_tickwave_format::repair::{RepairError, Repairer};
 use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_format::writer::Finish;
+use escapement_tickwave_words::tr;
 use same_file::Handle;
 use tempfile::NamedTempFile;
 
@@ -241,12 +242,12 @@ impl Watched {
                 }
             }
             let stopped = |why: &str, damaged| Stands::Stopped {
-                why: format!("Stopped: {why}."),
+                why: tr!("Stopped: {why}.", why),
                 damaged,
             };
             let stands = match &look {
                 Ok(Look::Finished) => Stands::Finished,
-                Ok(Look::Damaged(at)) => stopped(&format!("it's damaged from byte {at}"), true),
+                Ok(Look::Damaged(at)) => stopped(&tr!("it's damaged from byte {at}", at), true),
                 Err(why) => stopped(why, false),
                 Ok(_) if grew.elapsed() >= QUIET => Stands::Quiet,
                 Ok(_) => Stands::Growing,
@@ -286,11 +287,11 @@ impl Watched {
     /// Copies what more there is of the file, `CHUNK` at most; or why it can't be followed, in
     /// words that follow "Stopped: ".
     fn look(&mut self) -> Result<Look, String> {
-        let unread = |e: io::Error| format!("it couldn't be read: {e}");
+        let unread = |e: io::Error| tr!("it couldn't be read: {why}", why = e);
         let file = self.file.as_file();
         let size = file.metadata().map_err(unread)?.len();
         if size < self.read {
-            return Err("it was cut short".into());
+            return Err(tr!("it was cut short").into());
         }
         if size == self.read {
             return self.there();
@@ -306,7 +307,7 @@ impl Watched {
         let fed = self.copier.feed(&chunk, file);
         // A snapshot has what came before the damage too.
         (self.copier.write(&mut self.out))
-            .map_err(|e| format!("its copy couldn't be written: {e}"))?;
+            .map_err(|e| tr!("its copy couldn't be written: {why}", why = e))?;
         let damaged = match fed {
             Ok(()) => (self.stuck().map_err(unread)?).then(|| self.copier.at()),
             Err(e) if e.is::<DecodeError>() => Some(self.copier.last_at()),
@@ -343,9 +344,11 @@ impl Watched {
         match Handle::from_path(&self.path) {
             Ok(at) if at != self.file => match footer(at.as_file()) {
                 Ok(_) => Ok(Look::Finished),
-                Err(_) => Err("another file took its place".into()),
+                Err(_) => Err(tr!("another file took its place").into()),
             },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Err("it isn't there any more".into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                Err(tr!("it isn't there any more").into())
+            }
             _ => Ok(Look::Nothing),
         }
     }
@@ -372,7 +375,7 @@ impl Copied {
         let mut read = 0;
         loop {
             if self.shared.stop.load(Ordering::Relaxed) {
-                return Err(io::Error::other("it isn't followed any more"));
+                return Err(io::Error::other(tr!("it isn't followed any more")));
             }
             let there = file.metadata()?.len();
             let n = (there - read).min(CHUNK as u64) as usize;
@@ -393,7 +396,7 @@ impl Copied {
 }
 
 fn undecodable(why: RepairError) -> io::Error {
-    io::Error::other(format!("not while the recording is written: {why}"))
+    io::Error::other(tr!("not while the recording is written: {why}", why))
 }
 
 /// The first `keep` bytes of `file`, and `tail` after them.

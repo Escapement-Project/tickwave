@@ -15,6 +15,7 @@ use escapement_tickwave_import::derive::{self, Derive, Offered};
 use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::merge;
 use escapement_tickwave_import::saleae::SampleRate;
+use escapement_tickwave_words::{Language, tr};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 
@@ -50,6 +51,14 @@ extern "C" {
     /// How much of an export is done, of how much. Both start again as its next pass does.
     #[wasm_bindgen(js_namespace = tickwaveConvert)]
     fn exporting(done: f64, total: f64);
+}
+
+/// Has the module say its texts in the language whose file is `json`.
+#[wasm_bindgen]
+pub fn speak(json: &str) -> Result<(), JsError> {
+    let language = Language::read(json).map_err(|why| JsError::new(&why))?;
+    escapement_tickwave_words::speak(Some(language));
+    Ok(())
 }
 
 /// A file the worker holds, by its index there.
@@ -772,7 +781,7 @@ pub fn export_as(request: &str) -> Result<String, JsError> {
         Ok(wrote) => Exported::Whole {
             missing: wrote.missing(),
         },
-        Err(e) => match e.too_large("sample rate").filter(|_| rate.is_none()) {
+        Err(e) => match e.too_large(tr!("sample rate")).filter(|_| rate.is_none()) {
             Some((why, rate)) => Exported::TooLarge { why, rate },
             None => return Err(js(e)),
         },

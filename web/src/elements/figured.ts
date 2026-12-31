@@ -8,6 +8,7 @@ import { isAbort, type AnalogChannel, type RecordingInfo, type Source } from "..
 import type { ListSource } from "./list.ts";
 import { figureColumn, NONE } from "./measure-rows.ts";
 import { SAMPLES_AT_MOST } from "./measured.ts";
+import { tr } from "../tr.ts";
 
 /** One of a channel's figures, over each row. */
 export interface Figured {
@@ -18,6 +19,8 @@ export interface Figured {
   readonly channel: AnalogChannel;
   /** The name the channel shows under. */
   readonly name: string;
+  /** Its place in the channel's `statistics.figures`, and its word there. */
+  readonly figure: number;
   readonly word: string;
   /** It is the total: what the most and the least of it are called. */
   readonly orders: readonly [most: string, least: string] | null;
@@ -32,7 +35,7 @@ export function saysFigure({ channel: c, orders }: Figured, v: number | null): s
 
 /** `of` over the first of `spans`, two ticks each, as many as a turn takes, as they are shown. */
 export async function readFigures(of: Figured, spans: Float64Array, signal: AbortSignal): Promise<string[]> {
-  const got = await of.source.figures!(of.index, of.word, spans, SAMPLES_AT_MOST, signal);
+  const got = await of.source.figures!(of.index, of.figure, spans, SAMPLES_AT_MOST, signal);
   return Array.from(got, (v) => saysFigure(of, v));
 }
 
@@ -170,9 +173,9 @@ export class Totals {
   /** They all together, as that is shown, and why there is none; undefined until all are read. */
   get sum(): { readonly says: string; readonly why: string | null } | undefined {
     const r = this.#read;
-    if (this.#failed) return { says: NONE.says, why: "It can't be read" };
+    if (this.#failed) return { says: NONE.says, why: tr("It can't be read") };
     if (!r?.done) return undefined;
-    const why = r.sum === null ? "None of them holds a sample" : Number.isFinite(r.sum) ? null : "One of them holds too many samples to read";
+    const why = r.sum === null ? tr("None of them holds a sample") : Number.isFinite(r.sum) ? null : tr("One of them holds too many samples to read");
     return { says: saysFigure(this.#of!.figured, r.sum), why };
   }
 

@@ -7,6 +7,7 @@
 import { TIME_UNITS, formatBytes, formatInterval, formatScaled, formatSourceInterval, roundAt, tickPlace, unitFor } from "../web/src/readouts.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
+import { tr, trIn, trMark, trN } from "../web/src/tr.ts";
 import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
 import { timeText } from "./editor-fields.ts";
 
@@ -14,7 +15,7 @@ import { timeText } from "./editor-fields.ts";
 export const count = (n: number) => n.toLocaleString("en-GB");
 
 /** Names in a sentence: "A", "A and B", "A, B and C". */
-export const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+export const listed = (names: readonly string[]) => (names.length < 2 ? names.join("") : tr("{first} and {second}", { first: names.slice(0, -1).join(", "), second: names.at(-1)! }));
 
 /** The capture as its heading names it: a Saleae export by its recording's name, a file by its own. */
 export const captureName = (kind: SourceKind, stem: string, file: string) => (kind === "saleae" ? stem : file);
@@ -22,24 +23,30 @@ export const captureName = (kind: SourceKind, stem: string, file: string) => (ki
 /** What the capture is and how many channels it offers, and where an analog channel's capture gives
  * no unit, that one can be typed: `unitless` names those channels. */
 export function captureFacts(kind: SourceKind, channels: number, unitless: readonly string[]): string {
-  const what = kind === "saleae" ? "a Saleae Logic 2 binary export" : kind === "sigrok" ? "a sigrok session" : kind === "vcd" ? "a value change dump" : "a CSV table";
-  const noUnit = unitless.length === 0 ? "" : ` ${listed(unitless)} ${unitless.length === 1 ? "has" : "have"} no unit in the capture: type one under Unit to give ${unitless.length === 1 ? "its values" : "their values"} one.`;
-  return `${what}, with ${channels === 1 ? "one channel" : `${channels} channels`} tickwave can take.${noUnit}`;
+  const what = kind === "saleae" ? tr("a Saleae Logic 2 binary export") : kind === "sigrok" ? tr("a sigrok session") : kind === "vcd" ? tr("a value change dump") : tr("a CSV table");
+  const takes = trN(channels, "{what}, with one channel tickwave can take.", "{what}, with {n} channels tickwave can take.", { what, n: channels });
+  if (unitless.length === 0) return takes;
+  const noUnit = trN(unitless.length, "{names} has no unit in the capture: type one under Unit to give its values one.", "{names} have no unit in the capture: type one under Unit to give their values one.", { names: listed(unitless) });
+  return `${takes} ${noUnit}`;
 }
 
 /** A channel's place in the capture, after its name: "digital, 15,286 edges", or "analog" where
  * the capture states no count. */
-export const channelAbout = (analog: boolean, n: number | null) => `${analog ? "analog" : "digital"}${n === null ? "" : `, ${count(n)} ${analog ? "sample" : "edge"}${n === 1 ? "" : "s"}`}`;
+export function channelAbout(analog: boolean, n: number | null): string {
+  if (n === null) return analog ? tr("analog") : tr("digital");
+  const given = { n: count(n) };
+  return analog ? trN(n, "analog, {n} sample", "analog, {n} samples", given) : trN(n, "digital, {n} edge", "digital, {n} edges", given);
+}
 
 /** A channel's place in its recording, after its name in a merge's table: "analog, V", "analog"
  * where it states no unit, or "digital". */
-export const recordingAbout = (analog: boolean, unit: string | null) => (analog ? `analog${unit ? `, ${unit}` : ""}` : "digital");
+export const recordingAbout = (analog: boolean, unit: string | null) => (!analog ? tr("digital") : unit ? tr("analog, {unit}", { unit }) : tr("analog"));
 
 /** How many edges a channel has, at its row: exact below a million, which its sheet is above it too. */
-export const edgesSaid = (n: number) => (n === 0 ? "still" : n === 1 ? "1 edge" : n < 1e6 ? `${count(n)} edges` : `${(Math.floor(n / 1e5) / 10).toFixed(1)}M edges`);
+export const edgesSaid = (n: number) => (n === 0 ? trIn("a channel with no edges", "still") : n < 1e6 ? trN(n, "{n} edge", "{n} edges", { n: count(n) }) : tr("{n}M edges", { n: (Math.floor(n / 1e5) / 10).toFixed(1) }));
 
 /** How many of a capture's channels are kept. */
-export const keptSaid = (taken: number, of: number) => `${count(taken)} of ${count(of)} kept`;
+export const keptSaid = (taken: number, of: number) => tr("{taken} of {of} kept", { taken: count(taken), of: count(of) });
 
 /** How far a channel is moved, later or earlier, at its row: four figures, which it has room for. Its
  * sheet has the move to the tick. */
@@ -49,39 +56,46 @@ export function movedSaid(ticks: number, tb: Ratio): string {
 }
 
 /** The files and signals the reader left out, each with why; empty where it left none. */
-export const leftOut = (skipped: readonly (readonly [string, string])[]) => (skipped.length ? `Left out: ${skipped.map(([name, why]) => `${name}: ${why}`).join("; ")}.` : "");
+export const leftOut = (skipped: readonly (readonly [string, string])[]) => (skipped.length ? tr("Left out: {what}.", { what: skipped.map(([name, why]) => `${name}: ${why}`).join("; ") }) : "");
 
 /** `skipped` as a merge says it of the capture `input`, each by its name there. */
-export const skippedIn = (skipped: readonly (readonly [string, string])[], input: string) => skipped.map(([name, why]) => [`${name} in ${input}`, why] as const);
+export const skippedIn = (skipped: readonly (readonly [string, string])[], input: string) => skipped.map(([name, why]) => [tr("{name} in {input}", { name, input }), why] as const);
 
 /** `notes` as a merge says them of the capture `input`. */
-export const notesIn = (notes: readonly string[], input: string) => notes.map((note) => `in ${input}, ${note}`);
+export const notesIn = (notes: readonly string[], input: string) => notes.map((note) => tr("in {input}, {note}", { input, note }));
 
 /** What a list says of its captures under their facts: what the reader left out, then its notes. */
 export const besideFacts = (skipped: readonly (readonly [string, string])[], notes: readonly string[]) => `${leftOut(skipped)} ${mergeReport(notes)}`.trim();
 
 /** A capture with nothing to take. */
-export const noChannels = (name: string) => `${name} has no channels tickwave can take.`;
+export const noChannels = (name: string) => tr("{name} has no channels tickwave can take.", { name });
 
 /** A capture its reader refused: an export, or the one file `file`. */
-export const unread = (kind: SourceKind, file: string, message: string) => `${kind === "saleae" ? "The export" : file} couldn't be read: ${message}`;
+export const unread = (kind: SourceKind, file: string, why: string) => (kind === "saleae" ? tr("The export couldn't be read: {why}", { why }) : tr("{file} couldn't be read: {why}", { file, why }));
 
 /** A conversion, or a merge, that failed. */
-export const failed = (message: string, merging: boolean) => `${merging ? "The merge" : "The conversion"} failed: ${message}`;
+export const failed = (why: string, merging: boolean) => (merging ? tr("The merge failed: {why}", { why }) : tr("The conversion failed: {why}", { why }));
 
 /** A pass under way, `channel` the analog channel whose codes it looks for. */
-export const passLabel = (pass: Pass, channel: string, merging: boolean) =>
-  ({
-    check: "Checking the export's edges",
-    codes: `Looking for exact codes in ${channel}`,
-    encode: merging ? "Merging" : "Encoding",
-    bundle: "Putting its notes in",
-    read: `Reading ${channel}`,
-    decode: "Decoding",
-  })[pass];
+export function passLabel(pass: Pass, channel: string, merging: boolean): string {
+  switch (pass) {
+    case "check":
+      return tr("Checking the export's edges");
+    case "codes":
+      return tr("Looking for exact codes in {channel}", { channel });
+    case "encode":
+      return merging ? tr("Merging") : tr("Encoding");
+    case "bundle":
+      return tr("Putting its notes in");
+    case "read":
+      return tr("Reading {name}", { name: channel });
+    case "decode":
+      return tr("Decoding");
+  }
+}
 
 /** How far a pass has got. */
-export const passCount = (taken: number, total: number) => `${count(taken)} of ${count(total)}`;
+export const passCount = (taken: number, total: number) => tr("{n} of {all}", { n: count(taken), all: count(total) });
 
 /** A time from a Time field in ticks: ticks as written, or a time such as -40 ns. Null when empty,
  * NaN when it reads as neither. */
@@ -137,17 +151,17 @@ function within(scaled: bigint, p: number, whole: bigint, tb: { num: number; den
 }
 
 /** A Time field, or an alignment's, that reads as no time. */
-export const badTime = (name: string) => `${name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.`;
+export const badTime = (name: string) => tr("{name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.", { name });
 
 /** What is wrong with the channels a Save takes, each `[its name in the capture, its name as
  * typed]`, in order; null where nothing is. */
 export function takenProblem(taken: readonly (readonly [string, string])[]): string | null {
-  if (taken.length === 0) return "Take at least one channel.";
+  if (taken.length === 0) return tr("Take at least one channel.");
   const blank = taken.find(([, to]) => to === "");
-  if (blank) return `Give ${blank[0]} a name.`;
+  if (blank) return tr("Give {name} a name.", { name: blank[0] });
   const names = taken.map(([, to]) => to);
   const twice = names.find((n, i) => names.indexOf(n) !== i);
-  return twice ? `Two channels are named ${twice}: each needs its own name.` : null;
+  return twice ? tr("Two channels are named {name}: each needs its own name.", { name: twice }) : null;
 }
 
 /** The metadata field's lines, `key = value` each, empty lines passed over; or what is wrong
@@ -158,7 +172,7 @@ export function metaOf(text: string): [string, string][] | string {
     if (!line.trim()) continue;
     const at = line.indexOf("=");
     const [k, v] = at < 0 ? ["", ""] : [line.slice(0, at).trim(), line.slice(at + 1).trim()];
-    if (!k || !v) return `Each metadata line is key = value; this one isn't: ${line.trim()}`;
+    if (!k || !v) return tr("Each metadata line is key = value; this one isn't: {line}", { line: line.trim() });
     meta.push([k, v]);
   }
   return meta;
@@ -178,11 +192,14 @@ export function trimmed(channels: readonly Trimmed[], tb: { num: number; den: nu
   if (!channels.some((c) => c.keep)) return null;
   const across = (spans: readonly (readonly [number, number])[]) => timeOf(Math.max(...spans.map((s) => s[1])) - Math.min(...spans.map((s) => s[0])), tb);
   const kept = across(channels.map((c) => [(c.keep?.from ?? c.start) + c.moved, (c.keep?.to ?? c.end) + c.moved]));
-  return `Save writes ${kept} of ${across(channels.map((c) => [c.start, c.end]))}`;
+  return tr("Save writes {kept} of {whole}", { kept, whole: across(channels.map((c) => [c.start, c.end])) });
 }
 
 /** The recording's size, and the seconds its conversion or merge took. */
-export const took = (size: number, seconds: number, merged: boolean) => `${formatBytes(size)}, ${merged ? "merged" : "converted"} in ${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
+export function took(size: number, seconds: number, merged: boolean): string {
+  const given = { size: formatBytes(size), seconds: seconds < 10 ? seconds.toFixed(1) : Math.round(seconds) };
+  return merged ? tr("{size}, merged in {seconds} s", given) : tr("{size}, converted in {seconds} s", given);
+}
 
 /** What a merge brought along, left out or renamed, after Save: as import writes it, clauses, each a
  * sentence. */
@@ -190,31 +207,30 @@ export const mergeReport = (notes: readonly string[]) =>
   notes
     .map((note) => {
       const text = note.charAt(0).toUpperCase() + note.slice(1);
-      return /[.!?]$/.test(text) ? text : `${text}.`;
+      return /\p{Sentence_Terminal}$/u.test(text) ? text : `${text}.`;
     })
     .join(" ");
 
 /** How each analog channel is stored: `codes` names each, with the bits of its exact codes, or null
  * where it is stored as floats. Empty where there are none. */
 export function stored(codes: readonly (readonly [string, number | null])[]): string {
-  const exact = codes.filter(([, bits]) => bits !== null).map(([n, bits]) => `${n} (${bits} ${bits === 1 ? "bit" : "bits"})`);
+  const exact = codes.filter(([, bits]) => bits !== null).map(([name, bits]) => trN(bits!, "{name} ({n} bit)", "{name} ({n} bits)", { name, n: bits! }));
   const f32 = codes.filter(([, bits]) => bits === null).map(([n]) => n);
-  const are = (n: number) => (n === 1 ? "is" : "are");
   return [
-    exact.length ? `${listed(exact)} ${are(exact.length)} stored exactly, as whole-number codes.` : "",
-    f32.length ? `${listed(f32)} ${are(f32.length)} stored as 32-bit floating point, to about 7 significant digits.` : "",
+    exact.length ? trN(exact.length, "{names} is stored exactly, as whole-number codes.", "{names} are stored exactly, as whole-number codes.", { names: listed(exact) }) : "",
+    f32.length ? trN(f32.length, "{names} is stored as 32-bit floating point, to about 7 significant digits.", "{names} are stored as 32-bit floating point, to about 7 significant digits.", { names: listed(f32) }) : "",
   ]
     .filter(Boolean)
     .join(" ");
 }
 
 /** The Merging table's heading over `n` recordings. */
-export const mergingHeading = (n: number) => `Merging ${n} recordings`;
+export const mergingHeading = (n: number) => trN(n, "Merging {n} recording", "Merging {n} recordings", { n });
 
 /** The Merging table's facts: each recording by its name, with one tick of its own, `timebase` its
  * ticks a second and `step` the ticks of it one tick of its finest source spans. */
 export const mergingFacts = (inputs: readonly { readonly name: string; readonly timebase: Ratio; readonly step: Ratio }[]) =>
-  `On one time axis, each at its own tick: ${inputs.map((i) => `${i.name}, ${formatSourceInterval(1, i.timebase, i.step)}`).join("; ")}.`;
+  tr("On one time axis, each at its own tick: {inputs}.", { inputs: inputs.map((i) => `${i.name}, ${formatSourceInterval(1, i.timebase, i.step)}`).join("; ") });
 
 /** A recording's name in a merge: `name`, or `name (2)`, `name (3)` and on, the first that none of
  * the recordings already in it, named `names`, has. */
@@ -229,22 +245,22 @@ export const mergedName = (stems: readonly string[]) => stems.join("+");
 
 /** The accessible names of a recording's alignment field, of what holds it where it is, `drift` how far
  * its clock is off, of its × and of the control that puts its rows away, on its head. */
-export const alignLabel = (name: string) => `Align ${name} by`;
-export const holdLabel = (name: string, drift = "") => `Hold ${name} where it is${drift && `, its clock ${drift}`}`;
-export const removeLabel = (name: string) => `Remove ${name}`;
-export const foldLabel = (name: string) => `${name}: its rows`;
+export const alignLabel = (name: string) => tr("Align {name} by", { name });
+export const holdLabel = (name: string, drift = "") => (drift ? tr("Hold {name} where it is, its clock {drift}", { name, drift }) : tr("Hold {name} where it is", { name }));
+export const removeLabel = (name: string) => tr("Remove {name}", { name });
+export const foldLabel = (name: string) => tr("{name}: its rows", { name });
 
 /** Files that couldn't be added, `message` saying why. */
-export const notAdded = (message: string) => `That can't be added: ${message}`;
+export const notAdded = (why: string) => tr("That can't be added: {why}", { why });
 
 /** A capture to add, as its name has it, that its reader refused. */
-export const unreadToAdd = (name: string, message: string) => `${name} couldn't be read: ${message}`;
+export const unreadToAdd = (file: string, why: string) => tr("{file} couldn't be read: {why}", { file, why });
 
 /** A capture to add whose conversion won't open. */
-export const addedUnopened = (name: string, message: string) => `${name} was converted, but it won't open: ${message}`;
+export const addedUnopened = (name: string, why: string) => tr("{name} was converted, but it won't open: {why}", { name, why });
 
 /** Recordings that can't share a time axis. */
-export const notMerged = (message: string) => `These recordings can't be merged: ${message}`;
+export const notMerged = (why: string) => tr("These recordings can't be merged: {why}", { why });
 
 /** Save asked of a merge before its preview is shown. */
-export const MERGE_NOT_READY = "The merge isn't ready yet.";
+export const MERGE_NOT_READY = trMark("The merge isn't ready yet.");

@@ -18,6 +18,7 @@ use escapement_tickwave_view::probe::{
 use escapement_tickwave_view::readouts::format_value;
 use escapement_tickwave_view::spans::Tick;
 use escapement_tickwave_view::{ChannelInfo, Crowded, Drawn, Point, Resolution, SpanEdges};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::draw::{
     Frame, Mark, Read, SPOT, Spot, Swatch, TraceRow, overlay_pen, swatch, text_width,
@@ -31,12 +32,12 @@ use crate::viewer::{Facts, Held, Measure, Measured};
 /// this long, in seconds.
 pub(crate) const REST: f64 = 0.15;
 /// The reading where one pixel holds several edges, after its edges and its share of time high.
-const ZOOM_IN: &str = "zoom in to measure";
-const UNMEASURED: &str = "unmeasured";
+const ZOOM_IN: Marked = tr_mark!("zoom in to measure");
+const UNMEASURED: Marked = tr_mark!("unmeasured");
 /// An overlaid row's line for a trace that holds no value at the pointer.
 const NONE_READ: &str = "–";
-const EDGES_LOST: &str = "edges lost";
-const MEASURING: &str = "measuring…";
+const EDGES_LOST: Marked = tr_mark!("edges lost");
+const MEASURING: Marked = tr_mark!("measuring…");
 /// Room between the reading and what it sits beside, and inside its box, in points.
 const GAP: f32 = 4.0;
 const PAD: f32 = 4.0;
@@ -80,6 +81,8 @@ pub struct Reading {
     pub tick: i64,
     /// The reading's lines, as drawn.
     pub lines: Vec<String>,
+    /// The level whose word the first line begins with, where it begins with one.
+    pub level: Option<bool>,
     /// The pulse's edges are being found on the viewer's query thread: the lines give its level
     /// and "measuring…" meanwhile.
     pub measuring: bool,
@@ -188,20 +191,25 @@ fn pulse_lines(
     lost: (bool, bool),
 ) -> Vec<String> {
     let f = pulse_figures(p, timebase, known, step);
-    let mut lines = vec![format!("{} {}", f.level, f.width)];
+    let level = if f.level == "high" {
+        tr!("high")
+    } else {
+        tr!("low")
+    };
+    let mut lines = vec![format!("{level} {}", f.width)];
     if let Some(period) = &f.period {
-        lines.push(format!("period {period}"));
-        lines.push(format!("duty {}", f.duty.as_deref().unwrap_or("–")));
+        lines.push(tr!("period {period}", period));
+        lines.push(tr!("duty {duty}", duty = f.duty.as_deref().unwrap_or("–")));
         lines.push(f.frequency.clone().unwrap_or_else(|| "–".into()));
     }
     if let Some(w) = &f.inverse_width {
-        lines.push(format!("1/width {w}"));
+        lines.push(tr!("1/width {inverse}", inverse = w));
     }
     if lost.0 && p.start == EdgeAt::Open {
-        lines.push("edges lost before".into());
+        lines.push(tr!("edges lost before").into());
     }
     if lost.1 && p.end == EdgeAt::Open {
-        lines.push("edges lost after".into());
+        lines.push(tr!("edges lost after").into());
     }
     lines
 }
@@ -209,7 +217,7 @@ fn pulse_lines(
 /// A crowded pixel's lines: its figures, then the ask to zoom in.
 fn dense_lines(d: Option<&Dense>, timebase: Ratio, step: Ratio) -> Vec<String> {
     let mut lines = d.map_or_else(Vec::new, |d| dense_figures(d, timebase, step));
-    lines.push(ZOOM_IN.into());
+    lines.push(of(ZOOM_IN).into());
     lines
 }
 
@@ -279,6 +287,7 @@ pub(crate) fn read(
             traces: vec![channel],
             tick,
             lines: Vec::new(),
+            level: None,
             measuring: false,
         },
         mark: None,
@@ -330,7 +339,7 @@ pub(crate) fn said_at(f: &Frame<'_>, c: usize, tick: i64) -> Option<Vec<String>>
     match held.drawn(c)? {
         Drawn::Digital { columns, gaps, .. } => {
             let high = level_in(columns, grid, k, tick).filter(|_| !gone(gaps))?;
-            Some(vec![if high { "high" } else { "low" }.to_owned()])
+            Some(vec![if high { tr!("high") } else { tr!("low") }.to_owned()])
         }
         Drawn::Analog {
             columns,
@@ -424,7 +433,7 @@ fn read_trace(
     } = *head;
     let flag = Flag::of(flags, channel);
     if lost.iter().any(|l| l.start <= tick && tick < l.end) {
-        probed.reading.lines = vec![UNMEASURED.into()];
+        probed.reading.lines = vec![of(UNMEASURED).into()];
         return Some(probed);
     }
     let (value, flagged) = match samples {
@@ -448,7 +457,10 @@ fn read_trace(
         // can't tell them apart.
         AnalogAt::Range { min, max } => match (v(min)?, v(max)?) {
             (a, b) if a == b => (vec![a], Spot::Value((min + max) / 2.0)),
-            (a, b) => (vec![format!("{a} to {b}")], Spot::Range(min, max)),
+            (a, b) => (
+                vec![tr!("{first} to {second}", first = a, second = b)],
+                Spot::Range(min, max),
+            ),
         },
         AnalogAt::None => return None,
     };
@@ -488,7 +500,7 @@ fn read_lane(
     let (grid, around) = (held.answer.grid, &held.answer.around);
     let timebase = facts.timebase;
     if gaps.iter().any(|g| g.start <= tick && tick < g.end) {
-        probed.reading.lines = vec![EDGES_LOST.into()];
+        probed.reading.lines = vec![of(EDGES_LOST).into()];
         return Some(probed);
     }
     let state = columns.state[k];
@@ -599,8 +611,9 @@ fn read_lane(
         _ => (pulse, known),
     };
     if !probe::complete(&pulse) {
-        let level = if pulse.level { "high" } else { "low" };
-        probed.reading.lines = vec![level.into(), MEASURING.into()];
+        let level = if pulse.level { tr!("high") } else { tr!("low") };
+        probed.reading.lines = vec![level.into(), of(MEASURING).into()];
+        probed.reading.level = Some(pulse.level);
         probed.reading.measuring = true;
         probed.wants = Some(Measure {
             channel,
@@ -611,6 +624,7 @@ fn read_lane(
         return Some(probed);
     }
     probed.reading.lines = pulse_lines(&pulse, timebase, known, step, lost);
+    probed.reading.level = Some(pulse.level);
     if let (EdgeAt::Tick(start), EdgeAt::Tick(end)) = (pulse.start, pulse.end) {
         let next = pulse.next.tick();
         probed.mark = Some(Mark {
@@ -744,7 +758,12 @@ pub(crate) fn tallest(
             .collect(),
         Row::Lane(_) | Row::Held(_) | Row::Under(_) | Row::Made(_) => vec!["0".to_owned(); 6],
     };
-    size_of(&lay_out(ui, &lines, palette, false, false), &[], false).y
+    size_of(
+        &lay_out(ui, (&lines, None), palette, false, false),
+        &[],
+        false,
+    )
+    .y
 }
 
 /// Where the reading goes, `size` points on its lines or `one` on one line, for the row `probed`
@@ -871,28 +890,31 @@ pub(crate) fn place(
     (keep(r), true)
 }
 
-/// The reading's lines laid out: the first in `ink`, the rest in `ink_2`, a level word set as
-/// wide as "high"; an overlaid row's, `swatched`, alike in ink. On one line, joined, where `one`:
-/// an overlaid row's each its own, followed by a comma, so its swatch goes before it.
+/// The reading's lines laid out: the first in `ink`, the rest in `ink_2`, the word of its `level`
+/// set as wide as the wider of "high" and "low"; an overlaid row's, `swatched`, alike in ink. On one
+/// line, joined, where `one`: an overlaid row's each its own, followed by a comma, so its swatch goes
+/// before it.
 pub(crate) fn lay_out(
     ui: &Ui,
-    lines: &[String],
+    (lines, level): (&[String], Option<bool>),
     palette: &Palette,
     one: bool,
     swatched: bool,
 ) -> Vec<Arc<Galley>> {
     let font = palette.figures.clone();
     let width = |s: &str| text_width(ui.painter(), palette, s, &font);
-    let job = |text: &str, colour| {
+    let job = |text: &str, level: Option<bool>, colour| {
         let mut job = LayoutJob::default();
         let format = TextFormat::simple(font.clone(), colour);
-        let (word, rest) = match text.find(' ') {
-            Some(i) => text.split_at(i),
+        let levels = [tr!("high"), tr!("low")];
+        let word = level.map(|high| levels[usize::from(!high)]);
+        let (word, rest) = match word.and_then(|word| text.strip_prefix(word)) {
+            Some(rest) => (&text[..text.len() - rest.len()], rest),
             None => (text, ""),
         };
-        let pad = match word {
-            "low" => (width("high") - width("low")).max(0.0),
-            _ => 0.0,
+        let pad = match level {
+            Some(_) => width(levels[0]).max(width(levels[1])) - width(word),
+            None => 0.0,
         };
         job.append(word, 0.0, format.clone());
         if !rest.is_empty() || pad > 0.0 {
@@ -900,24 +922,24 @@ pub(crate) fn lay_out(
         }
         ui.fonts_mut(|f| f.layout_job(job))
     };
+    // The level is the first line's alone.
+    let at = |i: usize| level.filter(|_| i == 0);
     match (one, swatched) {
-        (true, false) => vec![job(&lines.join(", "), palette.ink)],
+        (true, false) => vec![job(&lines.join(", "), level, palette.ink)],
         (true, true) => (lines.iter().enumerate())
             .map(|(i, l)| match i + 1 < lines.len() {
-                true => job(&format!("{l}, "), palette.ink),
-                false => job(l, palette.ink),
+                true => job(&format!("{l}, "), at(i), palette.ink),
+                false => job(l, at(i), palette.ink),
             })
             .collect(),
         (false, _) => (lines.iter().enumerate())
             .map(|(i, l)| {
-                job(
-                    l,
-                    if i == 0 || swatched {
-                        palette.ink
-                    } else {
-                        palette.ink_2
-                    },
-                )
+                let ink = if i == 0 || swatched {
+                    palette.ink
+                } else {
+                    palette.ink_2
+                };
+                job(l, at(i), ink)
             })
             .collect(),
     }
@@ -948,13 +970,13 @@ impl LaidOut {
     /// `probed`'s reading, with room for the word that one of `flags` has for its trace.
     pub(crate) fn of(ui: &Ui, probed: &Probed, flags: &[Flag<'_>], palette: &Palette) -> Self {
         let flag_word = Flag::of(flags, probed.reading.channel).and_then(|f| f.word);
-        let lines = &probed.reading.lines;
+        let (lines, level) = (&probed.reading.lines, probed.reading.level);
         let swatched = !probed.swatches.is_empty();
         let traces = probed.reading.traces.len();
         let tallest = tallest(ui, probed.row, traces, flag_word, palette);
         Self {
-            lines: lay_out(ui, lines, palette, false, swatched),
-            one: lay_out(ui, lines, palette, true, swatched),
+            lines: lay_out(ui, (lines, level), palette, false, swatched),
+            one: lay_out(ui, (lines, level), palette, true, swatched),
             tall: tall(probed.rect, tallest),
         }
     }

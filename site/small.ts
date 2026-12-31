@@ -5,6 +5,7 @@ import { recordingInfo, TickwaveView, type RecordingInfo } from "tickwave";
 import { SMALL } from "../web/src/elements/small-recording.ts";
 import { formatBrief } from "../web/src/readouts.ts";
 import { readingStep } from "../web/src/source.ts";
+import { trN } from "../web/src/tr.ts";
 
 /** What `smallRecording` gives. */
 export const draw = (TickwaveView as unknown as { [SMALL](src: string, width: number, height: number): Promise<string | null> })[SMALL];
@@ -21,11 +22,18 @@ const seen = new IntersectionObserver((entries) => {
   }
 }, { rootMargin: NEAR });
 
-/** A recording's length and channels. */
-export function brief(info: RecordingInfo): string {
-  const n = info.channels.length;
-  return `${formatBrief(info.length, info.timebase, readingStep(info))}, ${n} ${n === 1 ? "channel" : "channels"}`;
+/** How long a recording is and how many channels it has. */
+export interface Brief {
+  readonly length: string;
+  readonly channels: number;
 }
+
+export const briefOf = (info: RecordingInfo): Brief => ({ length: formatBrief(info.length, info.timebase, readingStep(info)), channels: info.channels.length });
+
+export const saidOf = ({ length, channels: n }: Brief): string => trN(n, "{length}, {n} channel", "{length}, {n} channels", { length, n });
+
+/** A recording's length and channels. */
+export const brief = (info: RecordingInfo): string => saidOf(briefOf(info));
 
 /** Puts `png`, black on nothing, in `box`, in the page's ink. */
 export function ink(box: HTMLElement, png: string): void {

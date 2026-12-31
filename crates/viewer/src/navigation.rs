@@ -12,6 +12,7 @@ use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::view::time::{TimeSpec, parse_span, parse_time, to_ticks};
 use escapement_tickwave_egui::{Aliased, Decode, Look, NoteMoves, Viewer};
 use escapement_tickwave_import::sidecar::is_agents;
+use escapement_tickwave_words::{Marked, tr, tr_mark};
 
 #[derive(Clone, Debug, Default)]
 pub struct OpenAt {
@@ -58,7 +59,7 @@ pub fn window_ticks(window: Range<TimeSpec>, rate: Ratio) -> Result<Range<i64>, 
         {
             Ok(start..end)
         }
-        _ => Err("The requested window must increase and stay within the tick range.".into()),
+        _ => Err(tr!("The requested window must increase and stay within the tick range.").into()),
     }
 }
 
@@ -73,9 +74,9 @@ pub fn around(span: Range<i64>, length: i64) -> Range<i64> {
 }
 
 /// What a card calls the program that wrote an annotation, what it names, and what names it.
-const WRITER: &str = "written by";
-const NAMES: &str = "names";
-const NAMED: &str = "named by";
+const WRITER: Marked = tr_mark!("written by");
+const NAMES: Marked = tr_mark!("names");
+const NAMED: Marked = tr_mark!("named by");
 
 struct Entry {
     id: String,
@@ -88,7 +89,7 @@ struct Entry {
     moved: i64,
     /// The program that wrote it, where one did, and what it names or is named by, as its card
     /// says it.
-    about: Vec<(&'static str, String)>,
+    about: Vec<(Marked, String)>,
     text: Option<String>,
     /// A span's measure, and the span: an alias's comes with its item.
     measure: Option<(Measure, Range<i64>)>,
@@ -210,9 +211,9 @@ impl Entry {
     fn waits(&self, active: bool) -> &'static str {
         match (&self.target, self.decoded().map(|alias| alias.look)) {
             (EntryTarget::Marker(_), _) | (_, Some(Look::Current)) => "",
-            (_, Some(Look::Missing)) => "Unavailable",
-            (_, None) if !active => "Decoder inactive",
-            (_, Some(Look::Pending) | None) => "Resolving",
+            (_, Some(Look::Missing)) => tr!("Unavailable"),
+            (_, None) if !active => tr!("Decoder inactive"),
+            (_, Some(Look::Pending) | None) => tr!("Resolving"),
         }
     }
 
@@ -282,7 +283,7 @@ impl Reading {
     }
 
     fn poll(&self) -> Option<Result<Catalog, String>> {
-        let stopped = |Stopped| Err("The annotation reader stopped.".into());
+        let stopped = |Stopped| Err(tr!("The annotation reader stopped.").into());
         Some(self.0.poll()?.unwrap_or_else(stopped))
     }
 }
@@ -456,7 +457,7 @@ impl Catalog {
     }
 }
 
-pub const READING: &str = "Reading annotations…";
+pub const READING: Marked = tr_mark!("Reading annotations…");
 
 /// Where an annotation shows: its span, or the decoded item an alias cites, which the decode
 /// finds.
@@ -784,7 +785,7 @@ impl Navigation {
         Some(if Citation::parse(id).is_ok() {
             Ok(Destination::Citation(id.to_owned()))
         } else {
-            Err(format!("No annotation named {id:?}."))
+            Err(tr!("No annotation named {name}.", name = format!("{id:?}")))
         })
     }
 
@@ -822,7 +823,7 @@ pub struct Selected<'a> {
     pub when: (String, Option<String>),
     pub channels: &'a [String],
     pub kind: Option<&'a str>,
-    pub about: &'a [(&'static str, String)],
+    pub about: &'a [(Marked, String)],
     pub text: Option<&'a str>,
     pub measure: Option<(&'a Measure, Range<i64>)>,
     pub values: Option<&'a BTreeMap<String, String>>,

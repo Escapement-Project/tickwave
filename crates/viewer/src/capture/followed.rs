@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Rect};
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::{Viewer, Window};
+use escapement_tickwave_words::tr;
 
 use self::notes::{Kept, StandIn};
 use super::{Capture, Opened, Stage};
@@ -247,7 +248,7 @@ impl Capture {
             return false;
         };
         let name = source.name();
-        let stopped = |why: &dyn std::fmt::Display| format!("Could not open {name}: {why}");
+        let stopped = |why: &dyn std::fmt::Display| tr!("Could not open {name}: {why}", name, why);
         let Some(kept) = kept else {
             return false;
         };
@@ -281,7 +282,7 @@ impl Capture {
             }
         };
         if opened.channels != self.channels || opened.timebase != self.timebase {
-            followed.stop(stopped(&"another recording took its place"));
+            followed.stop(stopped(&tr!("another recording took its place")));
             return false;
         }
         self.become_finished(ctx, opened, &opening.kept);
@@ -364,6 +365,9 @@ impl Capture {
 impl Capture {
     pub fn details(&self) -> Vec<(String, String)> {
         crate::facts::rows(&self.described)
+            .into_iter()
+            .map(|(label, value)| (label.said().to_owned(), value))
+            .collect()
     }
 
     /// How many annotations the list has.

@@ -3,6 +3,7 @@
 // has one of its own: dropped, it gives back all it grew to, and a fault stays with its recording.
 
 import { instance } from "../../../crates/wasm/pkg/instance.js";
+import { tell } from "../module.ts";
 
 type Exports = ReturnType<typeof instance>;
 
@@ -17,8 +18,9 @@ export type Module = () => WasmApi;
 
 /** The instances of a compiled module. */
 export const instances = (module: WebAssembly.Module): Module => () => {
-  const { initSync, footerStart, cutOff, setCacheBytes, shownNames, Recording } = instance();
+  const { initSync, speak, footerStart, cutOff, setCacheBytes, shownNames, Recording } = instance();
   const { memory } = initSync({ module });
+  tell(speak);
   return { footerStart, cutOff, setCacheBytes, shownNames, Recording, memory: () => memory.buffer.byteLength };
 };
 

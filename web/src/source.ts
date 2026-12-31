@@ -1077,11 +1077,11 @@ export interface Source {
    * overview keeps sums takes few however long the span, and any other takes them all. */
   statistics?(channel: number, start: number, end: number, atMost: number, signal?: AbortSignal): Promise<SpanStatistics>;
 
-  /** One of an analog channel's figures, by its word in `statistics.figures`, over each of `spans`, two
+  /** One of an analog channel's figures, by its place in `statistics.figures`, over each of `spans`, two
    * ticks each: of the first of them, as many as one turn takes, and one at the least. NaN where no
    * sample counts, and infinite where it takes more than `atMost`. A source with `statistics` has it,
    * and `totals`. */
-  figures?(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array>;
+  figures?(channel: number, figure: number, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array>;
 
   /** Starts on the last of them, the total, over many stretches. */
   totals?(ask: TotalsAsk): Promise<TotalsReading>;

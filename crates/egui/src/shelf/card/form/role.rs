@@ -7,6 +7,7 @@ use egui::{
 };
 use escapement_tickwave_present::new_role::NewLook;
 use escapement_tickwave_view::format::annotations::Role;
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::{Chip, One};
 use crate::draw::{Pen, along, role_pen_of};
@@ -18,8 +19,8 @@ const CHIP: egui::Vec2 = vec2(64.0, 28.0);
 const TRACE: egui::Vec2 = vec2(54.0, 9.0);
 /// How long a role's label can be, however many bytes its letters take.
 const LONG: usize = 60;
-const SUCH: &str = "who, such as bootloader";
-const NAMED: &str = "Who it is";
+const SUCH: Marked = tr_mark!("who, such as bootloader");
+const NAMED: Marked = tr_mark!("Who it is");
 
 pub(super) fn field(id: Id) -> Id {
     id.with("a role of its own")
@@ -28,10 +29,14 @@ pub(super) fn field(id: Id) -> Id {
 /// What a look is called for a reader that doesn't see it.
 fn says(look: &NewLook) -> String {
     match &look.dash {
-        None => format!("{}, solid", look.called),
+        None => tr!("{colour}, solid", colour = of(look.called)),
         Some(dash) => {
             let dash: Vec<String> = dash.iter().map(f64::to_string).collect();
-            format!("{}, dashed {}", look.called, dash.join(" "))
+            tr!(
+                "{colour}, dashed {pattern}",
+                colour = of(look.called),
+                pattern = dash.join(" ")
+            )
         }
     }
 }
@@ -44,10 +49,12 @@ impl One<'_, '_> {
         };
         let chip = Chip {
             mark: Some(Mark::Plus),
-            ..Chip::new("name one", adding.on)
+            ..Chip::new(tr!("name one"), adding.on)
         };
         let r = self.chip(ui, chip);
-        if r.on_hover_text("Add one, by a name and a look").clicked() {
+        if r.on_hover_text(tr!("Add one, by a name and a look"))
+            .clicked()
+        {
             self.form.press_role();
         }
     }
@@ -61,7 +68,7 @@ impl One<'_, '_> {
         let edit = TextEdit::singleline(&mut adding.label)
             .id(field(self.id))
             .char_limit(LONG)
-            .hint_text(SUCH)
+            .hint_text(of(SUCH))
             .align(Align2::LEFT_CENTER);
         let r = ui.add_sized(vec2(ui.available_width(), 30.0), edit);
         if r.changed() {
@@ -69,7 +76,7 @@ impl One<'_, '_> {
         }
         let wrong = adding.wrong.clone();
         let (looks, on) = (adding.looks().to_vec(), adding.look);
-        icons::named(&r, NAMED);
+        icons::named(&r, of(NAMED));
         self.held(&r);
         if r.changed() {
             self.form.wrote();

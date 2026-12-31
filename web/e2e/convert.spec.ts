@@ -309,7 +309,7 @@ test("a sidecar chosen alone over a converted capture is refused in words, and t
   const moved = await move.inputValue();
   await noteAtA(page, "Kept");
   await page.locator("#files").setInputFiles({ name: "notes.annotations.toml", mimeType: "text/plain", buffer: Buffer.from('format = "tickwave-annotations/1"\n') });
-  await expect(refused(page)).toHaveText(SIDECAR_ALONE);
+  await expect(refused(page)).toHaveText(String(SIDECAR_ALONE));
   await page.keyboard.press("Escape");
   expect(asked).toEqual([]);
   await expect(page.locator("#stage tickwave-view")).toBeVisible();

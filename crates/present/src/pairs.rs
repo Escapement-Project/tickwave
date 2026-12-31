@@ -5,11 +5,12 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairUnit};
 use escapement_tickwave_view::readouts::format_count;
 use escapement_tickwave_view::time::{TimeSpec, parse_time, typed_time};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use crate::spread::Spread;
 
 /// What a limit's field says of text that is no time.
-pub const NO_TIME: &str = "Write a time as \"10 us\"";
+pub const NO_TIME: Marked = tr_mark!("Write a time as \"10 us\"");
 
 /// The arrow that stands for an edge of `kind`.
 pub fn arrow(kind: EdgeKind) -> &'static str {
@@ -22,11 +23,10 @@ pub fn arrow(kind: EdgeKind) -> &'static str {
 
 /// "rise", or "rises" of another number of them than one.
 pub fn edges(kind: EdgeKind, n: u64) -> &'static str {
-    match (kind, n) {
-        (_, 1) => kind.word(),
-        (EdgeKind::Rise, _) => "rises",
-        (EdgeKind::Fall, _) => "falls",
-        (EdgeKind::Edge, _) => "edges",
+    match kind {
+        EdgeKind::Rise => tr_n!(n, "rise", "rises"),
+        EdgeKind::Fall => tr_n!(n, "fall", "falls"),
+        EdgeKind::Edge => tr_n!(n, "edge", "edges"),
     }
 }
 
@@ -35,34 +35,47 @@ pub fn heading(ends: &[PairEnd; 2], names: [&str; 2]) -> String {
     let [a, b] = ends;
     let [first, second] = names;
     match a.channel == b.channel {
-        false => format!("{first} to {second}"),
-        true if a.kind == b.kind && a.kind != EdgeKind::Edge => format!("{first} period"),
-        true => format!("{first} pulse"),
+        false => tr!("{first} to {second}", first, second),
+        true if a.kind == b.kind && a.kind != EdgeKind::Edge => tr!("{first} period", first),
+        true => tr!("{first} pulse", first),
     }
 }
 
 /// What an edge of `kind` on the channel `name` is called that is in no pair, or where that isn't
 /// `sure`, one whose partner may lie where nothing was recorded.
 pub fn alone(name: &str, kind: EdgeKind, sure: bool) -> String {
-    let tail = if sure { ", in no pair" } else { "" };
-    format!("{name} {}{tail}", kind.word())
+    let edge = of(kind.word());
+    match sure {
+        true => tr!("{name} {edge}, in no pair", name, edge),
+        false => format!("{name} {edge}"),
+    }
 }
 
 /// "3 pairs", "1 pair".
 pub fn counted(n: u64) -> String {
-    let pairs = if n == 1 { "pair" } else { "pairs" };
-    format!("{} {pairs}", format_count(n as i64))
+    tr_n!(n, "{n} pair", "{n} pairs", n = format_count(n as i64))
 }
 
 /// A bar of `n` pairs that last from `from` ticks of `unit` up to `to`: "3 pairs from 10 µs to
 /// 12 µs", or of one time where no other lies in it.
 pub fn bar(n: u64, (from, to): (i64, i64), (unit, timebase): (PairUnit, Ratio)) -> String {
     let time = |ticks| unit.format(ticks, timebase);
-    let span = match to - from > 1 {
-        true => format!("from {} to {}", time(from), time(to - 1)),
-        false => format!("of {}", time(from)),
-    };
-    format!("{} {span}", counted(n))
+    let pairs = counted(n);
+    match to - from > 1 {
+        true => tr!(
+            "{pairs} from {from} to {to}",
+            pairs,
+            from = time(from),
+            to = time(to - 1)
+        ),
+        false => tr_n!(
+            n,
+            "{n} pair of {time}",
+            "{n} pairs of {time}",
+            n = format_count(n as i64),
+            time = time(from)
+        ),
+    }
 }
 
 /// How many ticks of `unit` make a second.

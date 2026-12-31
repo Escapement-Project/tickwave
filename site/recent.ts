@@ -3,7 +3,7 @@
 // itself.
 
 import type { RecordingInfo } from "tickwave";
-import { brief, draw } from "./small.ts";
+import { briefOf, draw, type Brief } from "./small.ts";
 
 const KEY = "tickwave-recent";
 /** The most listed, beside the one that is open. */
@@ -11,11 +11,10 @@ const MOST = 3;
 /** The size of a picture in a list's row (.ones in site.css), CSS px. */
 const [WIDTH, HEIGHT] = [148, 44];
 
-export interface Recent {
+export interface Recent extends Brief {
   readonly src: string;
   readonly annotations: string | null;
   readonly name: string;
-  readonly facts: string;
   readonly picture: string | null;
 }
 
@@ -24,7 +23,7 @@ const tried = () => [...document.querySelectorAll<HTMLElement>("#examples .try")
 
 function isRecent(r: Partial<Record<keyof Recent, unknown>> | null): r is Recent {
   const text = (v: unknown) => typeof v === "string";
-  return !!r && [r.src, r.name, r.facts].every(text) && [r.annotations, r.picture].every((v) => v === null || text(v));
+  return !!r && [r.src, r.name, r.length].every(text) && typeof r.channels === "number" && [r.annotations, r.picture].every((v) => v === null || text(v));
 }
 
 /** What is kept, the last opened first. */
@@ -45,7 +44,7 @@ export async function remember(src: string, annotations: string | null, name: st
   const picture = await draw(src, WIDTH, HEIGHT).catch(() => null);
   const others = kept().filter((r) => at(r.src) !== at(src));
   try {
-    localStorage.setItem(KEY, JSON.stringify([{ src, annotations, name, facts: brief(info), picture }, ...others].slice(0, MOST + 1)));
+    localStorage.setItem(KEY, JSON.stringify([{ src, annotations, name, ...briefOf(info), picture }, ...others].slice(0, MOST + 1)));
   } catch { /* the browser keeps nothing for this page */ }
 }
 

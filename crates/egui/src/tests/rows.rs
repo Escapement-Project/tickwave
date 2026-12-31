@@ -640,7 +640,7 @@ fn an_unavailable_channels_row_keeps_its_place_and_says_so() {
     assert_eq!(viewer(&h).failure(), None);
     let l = drawn(&h).layout;
     assert!(stacked(&rows(&h)));
-    let notes = painted(&h, UNAVAILABLE);
+    let notes = painted(&h, UNAVAILABLE.english());
     for k in [0, 2] {
         let lane = l.lanes[k];
         assert!((lane.height() - 24.0).abs() < 0.01);

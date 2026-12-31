@@ -5,20 +5,21 @@ import { words } from "./note-id.ts";
 import { FURTHER } from "./one-row.ts";
 import { NEUTRAL, TOKEN_LINE } from "./render/overlay.ts";
 import type { Colour, Role } from "./roles.ts";
+import { type Marked, trMark } from "./tr.ts";
 
 export interface NewLook {
   readonly colour: Colour;
   /** What its colour is called. */
-  readonly called: string;
+  readonly called: Marked;
   /** (dash, gap) pairs in line widths; null for a solid line. */
   readonly dash: readonly number[] | null;
 }
 
 /** The data colours of site/tokens.css: `--series-verge`, `--series-nxp` and `--series-context`. */
 export const COLOURS: readonly Omit<NewLook, "dash">[] = [
-  { called: "green", colour: { day: "#0f8a6c", night: "#1aa384" } },
-  { called: "blue", colour: { day: "#2a78d6", night: "#3987e5" } },
-  { called: "grey", colour: { day: "#47525c", night: "#aab5be" } },
+  { called: trMark("green"), colour: { day: "#0f8a6c", night: "#1aa384" } },
+  { called: trMark("blue"), colour: { day: "#2a78d6", night: "#3987e5" } },
+  { called: trMark("grey"), colour: { day: "#47525c", night: "#aab5be" } },
 ];
 
 /** The design's line patterns, those of the traces in one row. */

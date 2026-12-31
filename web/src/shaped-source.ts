@@ -184,7 +184,7 @@ export class ShapedSource implements Source {
     return this.#inner.statistics!(channel, s, e, atMost, signal);
   }
 
-  async figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+  async figures(channel: number, figure: number, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
     return this.#inner.figures!(channel, figure, spansBy(spans, await this.#measured(channel)), atMost, signal);
   }
 

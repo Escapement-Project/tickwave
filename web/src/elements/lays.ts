@@ -16,6 +16,7 @@ import { LAYS } from "./shelf.ts";
 import { anchorKey, HOLDS_NOTHING, type Ask, type Holds, type Laying, type LayingPage, type Setup, type Stand, type Stood } from "./laying.ts";
 import type { TableShown } from "./persistence.ts";
 import { wholeTicks, type Ticks } from "./showing.ts";
+import { of, tr, trMark } from "../tr.ts";
 
 export interface LaysHost {
   loaded(): Loaded | null;
@@ -64,7 +65,7 @@ interface Count {
 /** The least part of the recording that a view looks at, as a share of it. */
 const PIECES = 200;
 
-const FULL = "A recording holds no more persistence views: take one away first";
+const FULL = trMark("A recording holds no more persistence views: take one away first");
 
 export class Lays implements Laying {
   readonly #host: LaysHost;
@@ -457,7 +458,7 @@ export class Lays implements Laying {
   /** Shows the view taken at `at`: the one there is, else a new one; from A to B alone where they
    * are set. */
   async lay(at: PersistenceAnchor): Promise<void> {
-    if ((await this.load()) && this.#ask({ lay: [at, this.#stretch()] })?.did === false) this.#host.say(FULL, 5000);
+    if ((await this.load()) && this.#ask({ lay: [at, this.#stretch()] })?.did === false) this.#host.say(of(FULL), 5000);
   }
 
   /** From A to B, where they are set, and that isn't the whole recording. */
@@ -547,11 +548,11 @@ export class Lays implements Laying {
     const table = id === null ? null : (this.table(id)?.table ?? null);
     const none = { key: LAYS, icon: "fold", count: null, fault: false, done: null, on } as const;
     const count = id === null ? undefined : this.#countOf(id);
-    if (count === null) return { ...none, name: "persistence" };
+    if (count === null) return { ...none, name: tr("persistence") };
     // One left before all were counted says none.
     const counted = (on || count?.all ? count : null) ?? (on ? { n: 0, total: 0, done: false } : null);
     // The first one's name comes with its count: what stands beside it moves once.
-    if (!table || (counted?.n === 0 && !counted.done && !this.#named)) return { ...none, name: "persistence" };
+    if (!table || (counted?.n === 0 && !counted.done && !this.#named)) return { ...none, name: tr("persistence") };
     this.#named = true;
     return {
       ...none,

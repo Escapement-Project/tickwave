@@ -413,7 +413,7 @@ fn what_cant_convert_says_why() {
                 data().join("import/demo-logic.vcd"),
                 data().join("import/demo-mixed.sr"),
             ],
-            files::ONE_CAPTURE.to_owned(),
+            files::ONE_CAPTURE.english().to_owned(),
         ),
         (vec![broken], "broken.sr couldn't be read: ".to_owned()),
         (vec![empty], "empty.vcd ".to_owned()),
@@ -677,11 +677,17 @@ fn what_a_capture_cant_take_is_said() {
     let mut app = app(None);
     app.tab
         .open_given(&mut app.shared, &ctx, sal.clone(), None, OpenAt::default());
-    assert_eq!(app.tab.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    assert_eq!(
+        app.tab.error.as_deref(),
+        Some(crate::files::LOGIC2_OWN.english())
+    );
     app.tab.error = None;
     let files = |paths| Files::of(crate::source::items(paths), None);
     app.tab.take(&mut app.shared, &ctx, files(vec![sal]));
-    assert_eq!(app.tab.error.as_deref(), Some(crate::files::LOGIC2_OWN));
+    assert_eq!(
+        app.tab.error.as_deref(),
+        Some(crate::files::LOGIC2_OWN.english())
+    );
     let dsl = dir.path().join("bench.dsl");
     std::fs::write(&dsl, "PK").unwrap();
     app.tab.error = None;

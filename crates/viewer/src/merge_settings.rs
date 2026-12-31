@@ -7,6 +7,7 @@ use escapement_tickwave_egui::two_clocks::Lie;
 use escapement_tickwave_egui::view::format::mapping::Mapping;
 use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_import::merge;
+use escapement_tickwave_words::tr;
 
 use crate::capture_words::setting_time;
 use crate::merge::stretch_setting;
@@ -142,7 +143,7 @@ pub fn merge_settings(
     for r in rows.iter().filter(|r| r.take) {
         let to = r.name.trim();
         if to.is_empty() {
-            return Err(format!("Give {} a name.", r.key));
+            return Err(tr!("Give {name} a name.", name = r.key));
         }
         let Some(taken) = channels.get_mut(r.input) else {
             continue;
@@ -170,15 +171,16 @@ pub fn merge_settings(
         }
     }
     if let Some(empty) = channels.iter().position(Vec::is_empty) {
-        return Err(format!(
-            "Take at least one channel of {}, or remove it.",
-            inputs[empty].name
+        return Err(tr!(
+            "Take at least one channel of {name}, or remove it.",
+            name = inputs[empty].name
         ));
     }
     let twice = (names.iter().enumerate()).find(|(i, n)| names[..*i].contains(n));
     if let Some((_, twice)) = twice {
-        return Err(format!(
-            "Two channels are named {twice}: each needs its own name."
+        return Err(tr!(
+            "Two channels are named {name}: each needs its own name.",
+            name = twice
         ));
     }
     Ok(MergeChoice {

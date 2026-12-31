@@ -19,6 +19,7 @@ use escapement_tickwave_view::persistence::{
 use escapement_tickwave_view::readouts::{format_marks, widest_mark};
 use escapement_tickwave_view::roles::Dash;
 use escapement_tickwave_view::scale::{Rounded, ScaleLimits, ValueRange, edge_place};
+use escapement_tickwave_words::tr;
 
 use super::{Folded, FoldedAnchor, Graph, Memory, Shown, resolution};
 use crate::cursors::{apart, paint_ticks};
@@ -706,7 +707,7 @@ pub(crate) fn line_words(
     let total = s.total.get(a).copied().flatten();
     (refused.map(str::to_owned))
         .or_else(|| s.error.clone())
-        .or_else(|| (s.failed.as_ref()).map(|why| format!("the decode failed: {why}")))
+        .or_else(|| (s.failed.as_ref()).map(|why| tr!("the decode failed: {why}", why)))
         .or_else(|| unreadable.map(unreadable_words))
         .or_else(|| s.waiting.clone())
         .unwrap_or_else(|| key_words(folded, total, s.complete, spanned))
@@ -906,9 +907,11 @@ fn grid(
     let laid_at = at(ratio);
     if past(&laid_at) {
         let tallest = laid_at.1.iter().map(|&(_, h)| h).max().unwrap_or(0);
-        return Err(format!(
-            "its grid, {} by {tallest} pixels, is past the {side} a side a texture holds",
-            laid_at.0
+        return Err(tr!(
+            "its grid, {wide} by {tall} pixels, is past the {side} a side a texture holds",
+            wide = laid_at.0,
+            tall = tallest,
+            side
         ));
     }
     let (columns, rows) = laid_at;

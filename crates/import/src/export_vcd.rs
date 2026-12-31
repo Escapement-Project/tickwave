@@ -12,6 +12,7 @@ use std::io::{self, BufWriter, Write};
 use std::ops::{ControlFlow, Range};
 
 use escapement_tickwave_format::model::{Ratio, Sample};
+use escapement_tickwave_words::{tr, tr_n};
 
 use crate::export::{Asked, Blocks, Changes, Value, thousandths};
 use crate::input::Input;
@@ -44,22 +45,28 @@ impl From<Written> for Wrote {
     fn from(written: Written) -> Self {
         let (n, unit) = written.timescale;
         let mut lost: Vec<String> = (written.renamed.iter())
-            .map(|(from, to)| format!("{from:?} is {to:?} in the VCD, whose names can't hold it"))
+            .map(|(from, to)| {
+                tr!(
+                    "{from} is {to} in the VCD, whose names can't hold it",
+                    from = format!("{from:?}"),
+                    to = format!("{to:?}")
+                )
+            })
             .collect();
         if written.error > 0 {
-            lost.push(format!(
-                "times are rounded to {n} {unit}, by {} {unit} at most: no timescale of a VCD \
-                 holds the recording's ticks",
-                thousandths(written.error)
+            lost.push(tr!(
+                "times are rounded to {step}, by {most} at most: no timescale of a VCD holds the \
+                 recording's ticks",
+                step = format!("{n} {unit}"),
+                most = format!("{} {unit}", thousandths(written.error))
             ));
         }
         if written.hidden > 0 {
-            lost.push(format!(
-                "{} in the VCD, as the channel changes again at the same time",
-                match written.hidden {
-                    1 => "1 change isn't".into(),
-                    n => format!("{n} changes aren't"),
-                }
+            lost.push(tr_n!(
+                written.hidden,
+                "{n} change isn't in the VCD, as the channel changes again at the same time",
+                "{n} changes aren't in the VCD, as the channel changes again at the same time",
+                n = written.hidden
             ));
         }
         Self {

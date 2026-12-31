@@ -109,20 +109,21 @@ pub struct Totals {
 
 #[wasm_bindgen]
 impl Recording {
-    /// Analog or derived channel `channel`'s `figure`, by its word, over each of `spans`, two ticks
-    /// each, from the first on for as many as one turn takes: NaN where no sample counts, and
-    /// infinite where it takes more than `at_most` samples read one by one.
+    /// Analog or derived channel `channel`'s `figure`, by its place among those that
+    /// `statisticsNames` gives, over each of `spans`, two ticks each, from the first on for as many
+    /// as one turn takes: NaN where no sample counts, and infinite where it takes more than `at_most`
+    /// samples read one by one.
     pub fn figures(
         &self,
         channel: usize,
-        figure: &str,
+        figure: usize,
         spans: &[f64],
         at_most: f64,
     ) -> Result<Option<Vec<f64>>, JsError> {
-        let channels = self.view.channels();
-        let unit = channels.get(channel).map_or("", |c| &c.unit);
-        let figure = Figure::of(figure, unit)
-            .ok_or_else(|| JsError::new(&format!("{figure:?} is no figure of a channel")))?;
+        // The first of them is what it reads as the stretch starts, of one sample alone.
+        let one = figure.checked_sub(1).and_then(|k| Figure::ALL.get(k));
+        let &figure =
+            one.ok_or_else(|| JsError::new(&format!("{figure} is no figure of a stretch")))?;
         let of = Measured {
             channel,
             by: 0,

@@ -71,17 +71,17 @@ test("a trimmed channel's figures in a merge are the merged file's, from the fir
     const [shown, saved] = [named(info, name), named(file.info, name)];
     const c = file.info.channels[saved];
     assert.ok(c.kind === "analog" && c.statistics);
-    for (const word of c.statistics.figures.slice(1)) {
-      const want = await file.figures(saved, word, spans, ANY);
+    for (const figure of [1, 2, 3, 4]) {
+      const want = await file.figures(saved, figure, spans, ANY);
       assert.deepEqual([...want].map(Number.isNaN), [false, true, false, false, true]);
-      assert.deepEqual(await page.figures(shown, word, spans, ANY), want, `${name} ${word}`);
+      assert.deepEqual(await page.figures(shown, figure, spans, ANY), want, `${name} ${c.statistics.figures[figure]}`);
     }
     assert.equal((await whole(page, { channel: shown, over: spans })).sum, (await whole(asSource(file), { channel: saved, over: spans })).sum);
     assert.deepEqual(await page.statistics(shown, 0, info.length, ANY), await file.statistics(saved, 0, info.length, ANY));
   }
   for (const one of ["V", "I"]) {
     page.keep(keeping(info, { [one]: cut }));
-    assert.deepEqual([...(await page.figures(named(info, "P"), "energy", spans, ANY))], Array(5).fill(NaN), one);
+    assert.deepEqual([...(await page.figures(named(info, "P"), 4, spans, ANY))], Array(5).fill(NaN), one);
     const other = one === "V" ? "I" : "V";
     assert.equal(page.kept(named(info, other)), null);
   }

@@ -12,6 +12,7 @@ use escapement_tickwave_present::spread::{Spread, height};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::pairs::{Limit as Cut, Pairs};
 use escapement_tickwave_view::readouts::format_count;
+use escapement_tickwave_words::{Marked, tr, tr_mark};
 
 use crate::graph::{says_wrong, select_all};
 use crate::keys::{self, KEYS};
@@ -38,9 +39,9 @@ const FIELD: f32 = 84.0;
 const CONTROL: f32 = 22.0;
 const GAP: f32 = 8.0;
 const LEAST: f32 = 2.0;
-const HINT: &str = "a limit";
-const TIP: &str = "Drag it over the bars, or type a time";
-const MANY: &str = "Too many different times to draw";
+const HINT: Marked = tr_mark!("a limit");
+const TIP: Marked = tr_mark!("Drag it over the bars, or type a time");
+const MANY: Marked = tr_mark!("Too many different times to draw");
 
 /// What it is drawn of.
 pub(super) struct Of<'s> {
@@ -214,7 +215,7 @@ impl View {
         let count = |side: Side| past.map(|(past, l)| (side, side.count(past), l));
         let pad = 2.0 * ui.spacing().button_padding.x + 1.0;
         let chips = Side::BOTH.map(count);
-        let worded = |side: Side, n: u64| format!("{} {}", format_count(n as i64), side.word());
+        let worded = |side: Side, n: u64| side.counted(n);
         let alone = |_: Side, n: u64| format_count(n as i64);
         let room = |says: &dyn Fn(Side, u64) -> String| {
             let of = |c: Option<(Side, u64, &Limit)>| {
@@ -267,7 +268,7 @@ impl View {
         };
         (ui.painter()).rect(at, 2.0, p.surface, edge, StrokeKind::Inside);
         let mut text = self.typed.clone().unwrap_or_else(|| says.to_owned());
-        let hint = egui::RichText::new(HINT).font(p.figures.clone());
+        let hint = egui::RichText::new(escapement_tickwave_words::of(HINT)).font(p.figures.clone());
         let edit = TextEdit::singleline(&mut text)
             .id(own)
             .font(egui::FontSelection::FontId(p.figures.clone()))
@@ -287,15 +288,20 @@ impl View {
         }
         let wrong = self.wrong;
         ui.ctx().accesskit_node_builder(own, |n| {
-            n.set_label("Limit");
+            n.set_label(tr!("Limit"));
             if wrong {
                 n.set_invalid(egui::accesskit::Invalid::True);
-                n.set_description(NO_TIME);
+                n.set_description(escapement_tickwave_words::of(NO_TIME));
             }
         });
         if wrong {
             let across = egui::Rangef::new(at.left() - 80.0, line.right().max(at.right()));
-            says_wrong(ui.painter(), p, (at, across), NO_TIME);
+            says_wrong(
+                ui.painter(),
+                p,
+                (at, across),
+                escapement_tickwave_words::of(NO_TIME),
+            );
         }
         let grip = Sense::CLICK | Sense::DRAG;
         let mut lines = [
@@ -315,9 +321,14 @@ impl View {
             (Some(limit), Some(past)) => {
                 let under = format_count(past.under as i64);
                 let over = present::counted(past.over);
-                format!("{over} over {}, {under} under it", limit.says)
+                tr!(
+                    "{over} over {limit}, {under} under it",
+                    over,
+                    limit = limit.says,
+                    under
+                )
             }
-            _ => TIP.to_owned(),
+            _ => escapement_tickwave_words::of(TIP).to_owned(),
         };
         for line in &lines {
             line.clone().on_hover_text(&says);
@@ -493,20 +504,26 @@ fn past_it(
     (spacing.interact_size.y, spacing.button_padding.y) = (at.height(), 0.0);
     let r = ui.put(at, chip);
     *ui.spacing_mut() = own;
-    let side = side.word();
-    let named = format!("{} {side} {}", format_count(n as i64), l.says);
+    let (count, limit) = (format_count(n as i64), &l.says);
+    let (named, lists) = match side {
+        Side::Under => (
+            tr!("{n} under {limit}", n = count, limit),
+            tr!("List only the pairs under {limit}", limit),
+        ),
+        Side::Over => (
+            tr!("{n} over {limit}", n = count, limit),
+            tr!("List only the pairs over {limit}", limit),
+        ),
+    };
     r.widget_info(|| WidgetInfo::selected(Role::Button, true, alone, &named));
-    r.on_hover_text(format!("List only the pairs {side} {}", l.says))
-        .clicked()
+    r.on_hover_text(lists).clicked()
 }
 
 /// What a press on a bar goes to.
 fn press(ui: &mut Ui, id: Id, at: Rect, (bars, of): (&Bars, &Of<'_>)) -> Option<Asked> {
     let r = ui.interact(at, id.with("bars"), Sense::CLICK);
-    let says = format!(
-        "How long the pairs are: {}",
-        present::counted(of.pairs.count)
-    );
+    let pairs = present::counted(of.pairs.count);
+    let says = tr!("How long the pairs are: {pairs}", pairs);
     r.widget_info(|| WidgetInfo::labeled(Role::Image, true, &says));
     let to = r.interact_pointer_pos().or(r.hover_pos())?;
     let bar = bars.told.then(|| bars.under(to.x, at)).flatten()?;
@@ -559,7 +576,13 @@ fn draw(painter: &Painter, at: Rect, bars: &Bars, of: &Of<'_>) {
         }
     } else {
         let left = pos2(at.left(), at.top() + 14.0);
-        painter.text(left, Align2::LEFT_TOP, MANY, p.labels.clone(), p.ink_2);
+        painter.text(
+            left,
+            Align2::LEFT_TOP,
+            escapement_tickwave_words::of(MANY),
+            p.labels.clone(),
+            p.ink_2,
+        );
     }
     let rule = Stroke::new(1.0, p.rule);
     painter.hline(at.x_range(), base + 0.5, rule);

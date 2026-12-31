@@ -6,7 +6,7 @@
 //! the merged recording's start, and its stretch. The header states all of it, so `expected`
 //! rebuilds the merge from the header and its inputs alone.
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Seek, SeekFrom, Write};
 use std::ops::Range;
@@ -27,6 +27,7 @@ use escapement_tickwave_format::mapping::{Mapping, axis_ratio};
 use escapement_tickwave_format::model::{
     Channel, ChannelData, Grid, Kept, Levels, Offset, Ratio, Recording, Shaping, Source,
 };
+use escapement_tickwave_words::{Marked, of, tr, tr_n};
 
 use crate::convert::{Pass, Progress, Step, counted_by, stopped, total};
 use crate::derive;
@@ -482,6 +483,47 @@ impl Default for Settings {
 /// The most that a note names one by one.
 const NAMED: usize = 8;
 
+/// What of a sidecar a note counts or names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    Generated,
+    Written,
+    Decoder,
+    Overlay,
+    View,
+    ExpectedError,
+    Table,
+    Generator,
+    Role,
+}
+
+impl Held {
+    /// `n` of them, in words.
+    fn counted(self, n: usize) -> String {
+        match self {
+            Held::Generated => tr_n!(
+                n,
+                "{n} generated annotation",
+                "{n} generated annotations",
+                n
+            ),
+            Held::Written => tr_n!(
+                n,
+                "{n} hand-written annotation",
+                "{n} hand-written annotations",
+                n
+            ),
+            Held::Decoder => tr_n!(n, "{n} decoder", "{n} decoders", n),
+            Held::Overlay => tr_n!(n, "{n} overlay", "{n} overlays", n),
+            Held::View => tr_n!(n, "{n} persistence view", "{n} persistence views", n),
+            Held::ExpectedError => tr_n!(n, "{n} expected error", "{n} expected errors", n),
+            Held::Table => tr_n!(n, "{n} hand-written table", "{n} hand-written tables", n),
+            Held::Generator => tr_n!(n, "{n} generator", "{n} generators", n),
+            Held::Role => tr_n!(n, "{n} role", "{n} roles", n),
+        }
+    }
+}
+
 /// Something the merge did that its settings didn't say, or that a capture's files do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Note {
@@ -497,7 +539,7 @@ pub enum Note {
     /// role is renamed only where the two are declared differently.
     Renamed {
         input: usize,
-        what: &'static str,
+        what: Held,
         names: Vec<(String, String)>,
     },
     /// A sidecar file that doesn't read, left out.
@@ -511,15 +553,15 @@ pub enum Note {
     Carried {
         input: usize,
         stem: String,
-        counts: Vec<(usize, &'static str)>,
+        counts: Vec<(usize, Held)>,
     },
     /// What of an input's sidecar has no place in the merge, as an annotation on no channel it takes.
     LeftOut {
         input: usize,
         stem: String,
         count: usize,
-        what: &'static str,
-        why: &'static str,
+        what: Held,
+        why: Marked,
     },
     /// Lines of generators' files, or a hand-written file's tables, left out since the input's own
     /// readers leave them out: they don't read, or break a rule against its recording. `why` gives
@@ -527,7 +569,7 @@ pub enum Note {
     LinesLeftOut {
         input: usize,
         stem: String,
-        what: &'static str,
+        what: Held,
         count: usize,
         why: Vec<String>,
     },
@@ -591,51 +633,72 @@ impl Note {
 
 impl std::fmt::Display for Note {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        let says: Cow<'_, str> = match self {
             Note::DerivedLeftOut {
                 input,
                 stem,
                 name,
                 why,
-            } => write!(
-                f,
-                "input {input} ({stem}): derived channel {name} left out: {why}"
-            ),
-            Note::Renamed { input, what, names } => {
-                write!(f, "input {input}: {}", renamed(what, names))
-            }
-            Note::Unread { input, stem, file } => write!(
-                f,
-                "input {input} ({stem}): its sidecar's {file} does not read, and is left out"
-            ),
+            } => tr!(
+                "input {input} ({name}): derived channel {channel} left out: {why}",
+                input,
+                name = stem,
+                channel = name,
+                why
+            )
+            .into(),
+            Note::Renamed { input, what, names } => tr!(
+                "input {input}: {what}",
+                input,
+                what = renamed(*what, names)
+            )
+            .into(),
+            Note::Unread { input, stem, file } => tr!(
+                "input {input} ({name}): its sidecar's {file} does not read, and is left out",
+                input,
+                name = stem,
+                file
+            )
+            .into(),
             Note::Carried {
                 input,
                 stem,
                 counts,
-            } => write!(f, "input {input} ({stem}): {} carried", counted(counts)),
+            } => tr!(
+                "input {input} ({name}): {list} carried",
+                input,
+                name = stem,
+                list = counted(counts)
+            )
+            .into(),
             Note::LeftOut {
                 input,
                 stem,
                 count,
                 what,
                 why,
-            } => write!(
-                f,
-                "input {input} ({stem}): {} left out: {why}",
-                counted(&[(*count, *what)])
-            ),
+            } => tr!(
+                "input {input} ({name}): {list} left out: {why}",
+                input,
+                name = stem,
+                list = what.counted(*count),
+                why = of(*why)
+            )
+            .into(),
             Note::LinesLeftOut {
                 input,
                 stem,
                 what,
                 count,
                 why,
-            } => write!(
-                f,
-                "input {input} ({stem}): {} left out for breaking ANNOTATIONS.md's rules: {}",
-                counted(&[(*count, *what)]),
-                first(why, "; ")
-            ),
+            } => tr!(
+                "input {input} ({name}): {list} left out for breaking ANNOTATIONS.md's rules: {why}",
+                input,
+                name = stem,
+                list = what.counted(*count),
+                why = first(why, "; ")
+            )
+            .into(),
             Note::OtherRecording {
                 input,
                 stem,
@@ -643,80 +706,172 @@ impl std::fmt::Display for Note {
                 whole,
                 made_for,
                 recording,
-            } => {
-                let left_out = match whole {
-                    true => format!("its sidecar is left out: {file}"),
-                    false => format!("its sidecar's {file} is left out: it"),
-                };
-                write!(
-                    f,
-                    "input {input} ({stem}): {left_out} was made for {made_for}, but the \
-                     recording is {recording}"
+            } => match whole {
+                true => tr!(
+                    "input {input} ({name}): its sidecar is left out: {file} was made for \
+                     {made_for}, but the recording is {recording}",
+                    input,
+                    name = stem,
+                    file,
+                    made_for,
+                    recording
                 )
-            }
+                .into(),
+                false => tr!(
+                    "input {input} ({name}): its sidecar's {file} is left out: it was made for \
+                     {made_for}, but the recording is {recording}",
+                    input,
+                    name = stem,
+                    file,
+                    made_for,
+                    recording
+                )
+                .into(),
+            },
             Note::KeysCarried {
                 input,
                 stem,
                 generator,
                 keys,
-            } => write!(
-                f,
-                "input {input} ({stem}): generator {generator}'s annotations carried what this \
-                 version doesn't know, {}",
-                keys.join(", ")
-            ),
+            } => tr!(
+                "input {input} ({name}): generator {generator}'s annotations carried what this \
+                 version doesn't know, {list}",
+                input,
+                name = stem,
+                generator,
+                list = keys.join(", ")
+            )
+            .into(),
             Note::HandWrittenLater {
                 input,
                 stem,
                 says,
                 gone,
-            } => {
-                let but = if gone.is_empty() { "" } else { ", but for " };
-                let gone = gone.join(", ");
-                write!(
-                    f,
-                    "input {input} ({stem}): {says}. The merge carries it as it is{but}{gone}"
+            } => match gone.is_empty() {
+                true => tr!(
+                    "input {input} ({name}): {says}. The merge carries it as it is",
+                    input,
+                    name = stem,
+                    says
                 )
-            }
-            Note::NoOverlays => write!(
-                f,
+                .into(),
+                false => tr!(
+                    "input {input} ({name}): {says}. The merge carries it as it is, but for {list}",
+                    input,
+                    name = stem,
+                    says,
+                    list = gone.join(", ")
+                )
+                .into(),
+            },
+            Note::NoOverlays => tr!(
                 "no two inputs give an analog or derived channel one name, so no overlay is \
                  written, and the sidecar is bundled"
-            ),
-            Note::OverlaysLeftOut { shared } => write!(
-                f,
-                "the inputs share {shared} names, and a sidecar holds {OVERLAYS_AT_MOST} overlays \
-                 at most: the first {OVERLAYS_AT_MOST} are written"
-            ),
-            Note::StartsApart { first, later, by } => write!(
-                f,
-                "the files start at different times: {later} {by} after {first}. A Logic MSO's two \
-                 ports do that, but files of two captures don't belong in one folder"
-            ),
+            )
+            .into(),
+            Note::OverlaysLeftOut { shared } => tr_n!(
+                *shared,
+                "the inputs share {n} name, and a sidecar holds {most} overlays at most: the \
+                 first {most} are written",
+                "the inputs share {n} names, and a sidecar holds {most} overlays at most: the \
+                 first {most} are written",
+                n = shared,
+                most = OVERLAYS_AT_MOST
+            )
+            .into(),
+            Note::StartsApart { first, later, by } => tr!(
+                "the files start at different times: {later} {by} after {first}. A Logic MSO's \
+                 two ports do that, but files of two captures don't belong in one folder",
+                first,
+                later,
+                by
+            )
+            .into(),
             // Not the name first: the viewers write a note's first letter as a capital.
-            Note::EndsEarly { channel, at } => write!(
-                f,
-                "channel {channel} ends at {at}: nothing is known of it after that"
-            ),
-        }
+            Note::EndsEarly { channel, at } => tr!(
+                "channel {channel} ends at {at}: nothing is known of it after that",
+                channel,
+                at
+            )
+            .into(),
+        };
+        f.write_str(&says)
     }
 }
 
 /// What `Note::Renamed` says of `names`.
-fn renamed(what: &str, names: &[(String, String)]) -> String {
-    let why = match (what, names.len()) {
-        ("role", 1) => "since an earlier input declares it differently",
-        ("role", _) => "since an earlier input declares them differently",
-        (_, 1) => "since an earlier input's has its name",
-        _ => "since earlier inputs' have their names",
-    };
+fn renamed(what: Held, names: &[(String, String)]) -> String {
     if let [(from, to)] = names {
-        return format!("{what} {from} renamed {to}, {why}");
+        return match what {
+            Held::Generator => tr!(
+                "generator {from} renamed {to}, since an earlier input's has its name",
+                from,
+                to
+            ),
+            Held::Decoder => tr!(
+                "decoder {from} renamed {to}, since an earlier input's has its name",
+                from,
+                to
+            ),
+            Held::Written => tr!(
+                "hand-written annotation {from} renamed {to}, since an earlier input's has its name",
+                from,
+                to
+            ),
+            Held::View => tr!(
+                "persistence view {from} renamed {to}, since an earlier input's has its name",
+                from,
+                to
+            ),
+            Held::Role => tr!(
+                "role {from} renamed {to}, since an earlier input declares it differently",
+                from,
+                to
+            ),
+            _ => unreachable!("a merge renames no other kind"),
+        };
     }
-    let each = |(from, to): &(String, String)| format!("{from} is {to}");
+    let each = |(from, to): &(String, String)| tr!("{from} is {to}", from, to);
     let each: Vec<String> = names.iter().map(each).collect();
-    let (count, first) = (names.len(), first(&each, ", "));
-    format!("{count} {what}s renamed, {why}: {first}")
+    let (n, list) = (names.len(), first(&each, ", "));
+    match what {
+        Held::Generator => tr_n!(
+            n,
+            "{n} generator renamed, since earlier inputs' have their names: {list}",
+            "{n} generators renamed, since earlier inputs' have their names: {list}",
+            n,
+            list
+        ),
+        Held::Decoder => tr_n!(
+            n,
+            "{n} decoder renamed, since earlier inputs' have their names: {list}",
+            "{n} decoders renamed, since earlier inputs' have their names: {list}",
+            n,
+            list
+        ),
+        Held::Written => tr_n!(
+            n,
+            "{n} hand-written annotation renamed, since earlier inputs' have their names: {list}",
+            "{n} hand-written annotations renamed, since earlier inputs' have their names: {list}",
+            n,
+            list
+        ),
+        Held::View => tr_n!(
+            n,
+            "{n} persistence view renamed, since earlier inputs' have their names: {list}",
+            "{n} persistence views renamed, since earlier inputs' have their names: {list}",
+            n,
+            list
+        ),
+        Held::Role => tr_n!(
+            n,
+            "{n} role renamed, since an earlier input declares them differently: {list}",
+            "{n} roles renamed, since an earlier input declares them differently: {list}",
+            n,
+            list
+        ),
+        _ => unreachable!("a merge renames no other kind"),
+    }
 }
 
 /// The first few of `all`, each after `mark`, and how many more there are.
@@ -724,16 +879,31 @@ fn first(all: &[String], mark: &str) -> String {
     let first = &all[..all.len().min(NAMED)];
     let more = match all.len() - first.len() {
         0 => String::new(),
-        more => format!("{mark}and {more} more"),
+        more => format!("{mark}{}", tr_n!(more, "and {n} more", n = more)),
     };
     first.join(mark) + &more
 }
 
-/// How many of each, by what one is called.
-fn counted(counts: &[(usize, &'static str)]) -> String {
-    let each = |&(n, what): &(usize, &str)| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-    let each: Vec<String> = counts.iter().map(each).collect();
+/// How many of each.
+fn counted(counts: &[(usize, Held)]) -> String {
+    let each: Vec<String> = counts.iter().map(|&(n, what)| what.counted(n)).collect();
     each.join(", ")
+}
+
+/// Names in a sentence: "A", "A and B", "A, B and C".
+pub(crate) fn listed<S: AsRef<str>>(names: &[S]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.as_ref().to_owned(),
+        [rest @ .., last] => {
+            let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
+            tr!(
+                "{first} and {second}",
+                first = rest.join(", "),
+                second = last.as_ref()
+            )
+        }
+    }
 }
 
 pub struct Merged {
@@ -1525,7 +1695,10 @@ fn choose(inputs: &[Input], settings: &Settings) -> Result<(Chosen, Vec<Note>), 
                     input: number,
                     stem: input.stem.clone(),
                     name: d.name.clone(),
-                    why: format!("its operand {} is not taken", d.operands[i]),
+                    why: tr!(
+                        "its operand {channel} is not taken",
+                        channel = d.operands[i]
+                    ),
                 }),
             }
         }
@@ -2142,9 +2315,9 @@ fn derived_notes(inputs: &[Input], chosen: &Chosen, layout: &Layout) -> Vec<Note
             input: j + 1,
             stem: inputs[*j].stem.clone(),
             name: input_derived.name.clone(),
-            why: format!(
-                "its operands {} are moved or cut apart",
-                input_derived.operands.join(" and ")
+            why: tr!(
+                "its operands {list} are moved or cut apart",
+                list = listed(&input_derived.operands)
             ),
         })
         .collect()

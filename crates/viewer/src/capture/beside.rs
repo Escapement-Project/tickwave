@@ -4,6 +4,7 @@ use eframe::egui::{Context, Rect, Vec2, vec2};
 use escapement_tickwave_egui::shelf::Writes;
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{RecordLine, Settings, Shown};
+use escapement_tickwave_words::{of, tr, tr_n};
 
 use super::writing::{About, Then};
 use super::{Capture, Offer};
@@ -68,7 +69,7 @@ impl Capture {
     /// Whether a note can be written on it, or why not now; None where it takes none.
     pub fn may_note(&self) -> Option<Result<(), &'static str>> {
         let ever = self.off(Offer::Annotate).is_none();
-        ever.then(|| self.off(Offer::NewNote).map_or(Ok(()), Err))
+        ever.then(|| self.off(Offer::NewNote).map_or(Ok(()), |why| Err(of(why))))
     }
 
     /// Whether the reader writes a note, or has asked to while the sidecar is read.
@@ -96,7 +97,7 @@ impl Capture {
     pub fn notes_counted(&self) -> String {
         let navigation = &self.navigating.navigation;
         if navigation.failed().is_some() {
-            return "could not be read".into();
+            return tr!("could not be read").into();
         }
         if navigation.reading() && navigation.notes().is_empty() {
             return "…".into();
@@ -104,7 +105,12 @@ impl Capture {
         let count = format_count(navigation.notes().len() as i64);
         match navigation.left_out().len() {
             0 => count,
-            n => format!("{count}, {} left out", format_count(n as i64)),
+            n => tr_n!(
+                n,
+                "{all}, {n} left out",
+                all = count,
+                n = format_count(n as i64)
+            ),
         }
     }
 

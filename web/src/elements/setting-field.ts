@@ -2,6 +2,7 @@
 
 import type { SettingInfo } from "../decode/protocol.ts";
 import { el } from "./dom.ts";
+import { tr, trIn } from "../tr.ts";
 
 /** What a setting's control says and does. */
 export interface SettingAt {
@@ -26,13 +27,10 @@ export const settingText = (s: SettingInfo): unknown => (s.type === "flag" ? Boo
 
 /** A setting's value or default as a form says it: a flag on or off, a list's rows by commas. */
 export function settingWords(v: unknown): string {
-  if (typeof v === "boolean") return v ? "on" : "off";
-  if (Array.isArray(v)) return v.length === 0 ? "none" : v.map(String).join(", ");
+  if (typeof v === "boolean") return v ? trIn("a setting", "on") : trIn("a setting", "off");
+  if (Array.isArray(v)) return v.length === 0 ? tr("none") : v.map(String).join(", ");
   return v === null || v === undefined ? "" : String(v);
 }
-
-/** What a control takes for the value `words` says of setting `s`. */
-export const settingFrom = (s: SettingInfo, words: string): unknown => (s.type === "flag" ? words === "on" : s.type === "list" ? (words === "none" ? [] : words.split(", ")) : words);
 
 export function settingField(s: SettingInfo, at: SettingAt): HTMLElement {
   const named = s.label ?? s.name;
@@ -88,11 +86,11 @@ export function settingField(s: SettingInfo, at: SettingAt): HTMLElement {
         const input = typed(rows[r] ?? "", widest, `${named}: ${entry} ${r}`, hold, `${at.key} ${r}`);
         if (r > 0) input.removeAttribute("id");
         line.append(el("span", "quiet", `${entry} ${r}`), input);
-        if (r >= rows.length) input.placeholder = "new";
+        if (r >= rows.length) input.placeholder = tr("new");
         else {
           const remove = at.keyed(el("button", null, "×"), `${at.key} ${r} remove`);
-          Object.assign(remove, { type: "button", title: "Remove this row" });
-          remove.setAttribute("aria-label", `${named}: remove ${entry} ${r}`);
+          Object.assign(remove, { type: "button", title: tr("Remove this row") });
+          remove.setAttribute("aria-label", tr("{name}: remove {entry} {number}", { name: named, entry, number: r }));
           remove.addEventListener("click", () => at.less(rows.filter((_, i) => i !== r), `${at.key} ${Math.max(0, r - 1)}`));
           line.append(remove);
         }
@@ -101,6 +99,6 @@ export function settingField(s: SettingInfo, at: SettingAt): HTMLElement {
       return box;
     }
     default:
-      return el("span", "quiet", "not shown here");
+      return el("span", "quiet", tr("not shown here"));
   }
 }

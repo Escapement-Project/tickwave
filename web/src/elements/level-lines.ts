@@ -6,8 +6,9 @@ import type { ValueRange } from "../render/scale.ts";
 import type { Thresholds } from "../source.ts";
 import { dragged, levelSays, onStep, stepped, type End, type LevelScale } from "../two-levels.ts";
 import { browserKey } from "../keys.ts";
-import { el } from "./dom.ts";
+import { el, held } from "./dom.ts";
 import { byFinger } from "./finger.ts";
+import { tr } from "../tr.ts";
 
 /** How high a flag is, CSS pixels. */
 const FLAG = 21;
@@ -28,7 +29,7 @@ export const LEVEL_LINES_CSS = `
 .levels-over.still .level-line { cursor: default; }
 .level-flag { position: absolute; right: 100%; top: calc(${REACH - FLAG / 2}px + var(--off, 0px)); display: flex; align-items: center; box-sizing: border-box; height: ${FLAG}px; margin-right: 7px; padding: 0 7px;
   border-radius: 4px; background: var(--ink, CanvasText); color: var(--page, Canvas); font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; }
-.level-flag .word { width: 2.6em; opacity: .8; }
+.level-flag .word { min-width: 2.6em; opacity: .8; }
 .level-flag .figures { text-align: right; }
 .level-flag .to { position: absolute; left: 100%; top: 50%; width: 5px; height: 9px; margin-top: -4.5px; background: inherit; clip-path: polygon(0 0, 100% 50%, 0 100%); }
 .level-line:focus-visible .level-flag { outline: var(--focus-width, 2px) solid var(--ink, CanvasText); outline-offset: 2px; }
@@ -90,6 +91,8 @@ export class LevelLines {
   readonly #between = el("div", "between");
   readonly #ends: Readonly<Record<End, Line>>;
   #shown: LevelsAt | null = null;
+  /** The high flag says that both levels are at it. */
+  #one = false;
   /** The one held, the levels as it was taken, and how far from its line. */
   #drag: { readonly id: number; readonly held: End; readonly was: Thresholds; readonly from: number; readonly off: number } | null = null;
 
@@ -141,17 +144,19 @@ export class LevelLines {
     }
     // The one under the other keeps the pointer it was dragged by.
     this.#ends.low.line.style.visibility = one ? "hidden" : "";
-    const name = one ? "both" : "high";
-    if (this.#ends.high.word.textContent === name) return;
-    this.#ends.high.word.textContent = name;
+    if (this.#one === one) return;
+    this.#one = one;
+    const name = one ? tr("both") : tr("high");
+    this.#ends.high.word.firstElementChild!.textContent = name;
     this.#ends.high.line.setAttribute("aria-label", name);
   }
 
   #end(end: End): Line {
     const line = el("div", `level-line ${end}`);
-    const said = { role: "slider", tabindex: "0", "aria-orientation": "vertical", "aria-label": end, part: `level level-${end}` };
+    const name = end === "high" ? tr("high") : tr("low");
+    const said = { role: "slider", tabindex: "0", "aria-orientation": "vertical", "aria-label": name, part: `level level-${end}` };
     for (const [name, value] of Object.entries(said)) line.setAttribute(name, value);
-    const [flag, word, says] = [el("span", "level-flag"), el("span", "word", end), el("span", "figures")];
+    const [flag, word, says] = [el("span", "level-flag"), held(name, [tr("high"), tr("low"), tr("both")], "word"), el("span", "figures")];
     flag.append(word, says, el("i", "to"));
     line.append(flag);
     line.addEventListener("pointerdown", (e) => this.#grab(end, line, e));

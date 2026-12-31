@@ -8,6 +8,7 @@ use eframe::egui::{
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::command::{Command, Next};
 use crate::row::entry;
@@ -29,7 +30,7 @@ const CHOOSE_ELSE: Size = Size {
     ..CHOOSE
 };
 pub const TALL: f32 = CHOOSE.tall;
-const FILES: &str = "Choose files";
+const FILES: Marked = tr_mark!("Choose files");
 /// Between two that stand side by side, or one over the other.
 const BESIDE: f32 = 10.0;
 /// The way back: how tall it is, the room at its sides, its words and what is drawn before them.
@@ -50,7 +51,7 @@ pub enum First {
 impl First {
     fn words(self) -> &'static str {
         match self {
-            First::Folder => "Choose the folder it wrote",
+            First::Folder => tr!("Choose the folder it wrote"),
             First::Way(way) => way.words(),
         }
     }
@@ -72,7 +73,7 @@ pub fn height(ui: &Ui, first: Option<First>) -> f32 {
 }
 
 fn wide(ui: &Ui, first: First) -> f32 {
-    CHOOSE.wide(ui, first.words()) + BESIDE + CHOOSE.wide(ui, FILES) + CHOOSE.more
+    CHOOSE.wide(ui, first.words()) + BESIDE + CHOOSE.wide(ui, of(FILES)) + CHOOSE.more
 }
 
 fn side_by_side(ui: &Ui, first: First) -> bool {
@@ -114,7 +115,7 @@ fn one(ui: &mut Ui, p: &Palette, first: First, idle: bool) -> Response {
     let button = CHOOSE.button(ui, p, (id, at), words, false);
     let says = match first {
         First::Folder => None,
-        First::Way(way) => way.off().or(way.says()),
+        First::Way(way) => way.off().map(of).or(way.says()),
     };
     match says {
         Some(says) => button.on_hover_text(says).on_disabled_hover_text(says),
@@ -124,20 +125,20 @@ fn one(ui: &mut Ui, p: &Palette, first: First, idle: bool) -> Response {
 
 /// The button that chooses files, and behind its ▾ the one for a folder.
 fn choose(ui: &mut Ui, p: &Palette, (size, idle): (&Size, bool), pressed: &mut Vec<Command>) {
-    let wide = size.wide(ui, FILES);
+    let wide = size.wide(ui, of(FILES));
     let (id, at) = ui.allocate_space(vec2(wide + size.more, size.tall));
     let (files, more) = at.split_left_right_at_x(at.left() + wide);
     let ui = &mut ui.new_child(UiBuilder::new().id_salt(id).max_rect(at));
     if !idle {
         ui.disable();
     }
-    let button = size.button(ui, p, (id.with("files"), files), FILES, true);
+    let button = size.button(ui, p, (id.with("files"), files), of(FILES), true);
     let button = button.on_hover_text(keys::OPEN.text(ui.ctx()));
     if button.clicked() {
         pressed.push(Command::Open(Next::Pick));
     }
-    let more = size.arrow(ui, p, (id.with("more"), more), "More ways to choose");
-    let menu = Popup::menu(&more).show(|ui| entry(ui, "Choose a folder", None, None, None));
+    let more = size.arrow(ui, p, (id.with("more"), more), tr!("More ways to choose"));
+    let menu = Popup::menu(&more).show(|ui| entry(ui, tr!("Choose a folder"), None, None, None));
     if menu.is_some_and(|chosen| chosen.inner) {
         more.request_focus();
         pressed.push(Command::Open(Next::Folder));
@@ -149,14 +150,13 @@ pub fn back(ui: &mut Ui, p: &Palette, to: &str, pressed: &mut Vec<Command>) {
     let font = FontId::new(WORDS, desktop::Role::Body.font().family);
     let before = AT_SIDES + MARK + AFTER_MARK;
     let most = ui.available_width() - before - AT_SIDES;
-    let words = format!("Back to {to}");
-    let line = WidgetText::from(RichText::new(&words).font(font.clone()).color(p.ink));
+    let line = WidgetText::from(RichText::new(to).font(font.clone()).color(p.ink));
     let line = line.into_galley(ui, Some(TextWrapMode::Truncate), most, font);
     let size = vec2(before + line.size().x + AT_SIDES, BACK);
     let (_, row) = ui.allocate_space(vec2(ui.available_width(), BACK));
     let at = Rect::from_center_size(row.center(), size);
     let r = lines::in_sight(ui.interact(at, ui.scope_id().with("back"), Sense::click()));
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &words));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), to));
     if ui.is_enabled() && (r.hovered() || r.is_pointer_button_down_on()) {
         ui.painter().rect_filled(at, 6, p.wash);
     }

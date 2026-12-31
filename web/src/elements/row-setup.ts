@@ -6,7 +6,7 @@ import { loadDecoders, rank } from "../decode/client.ts";
 import type { Plot } from "../render/plot.ts";
 import type { Track } from "../render/track.ts";
 import type { Loaded } from "./base.ts";
-import { ChannelForm, TAKE_OUT, fitWords, lengthsWords, type ChannelRow } from "./channel-form.ts";
+import { ChannelForm, fitWords, lengthsWords, takeOut, type ChannelRow } from "./channel-form.ts";
 import { takesOff } from "./decoder-form.ts";
 import { DecoderSheet } from "./decoders.ts";
 import type { Decoding } from "./decoding.ts";
@@ -21,6 +21,7 @@ import { hides, placeEntries } from "./row-place.ts";
 import { foldWords, type RowsList } from "./rows-list.ts";
 import type { Sharing } from "./sharing.ts";
 import type { Entry } from "./sheet.ts";
+import { tr } from "../tr.ts";
 
 export interface RowSetupHost {
   readonly root: ShadowRoot;
@@ -65,7 +66,7 @@ export interface PageRows {
 }
 
 export class RowSetup {
-  readonly addRow = el("button", "add-row", "Row");
+  readonly addRow = el("button", "add-row", tr("Row"));
   readonly decoders: DecoderSheet;
   readonly #channel: ChannelForm;
   readonly #host: RowSetupHost;
@@ -126,7 +127,7 @@ export class RowSetup {
     });
     const { addRow } = this;
     addRow.type = "button";
-    const said = { part: "button add-row", title: "A decoder, a hidden channel, or another row", "aria-haspopup": "dialog", "aria-expanded": "false" };
+    const said = { part: "button add-row", title: tr("A decoder, a hidden channel, or another row"), "aria-haspopup": "dialog", "aria-expanded": "false" };
     for (const [name, value] of Object.entries(said)) addRow.setAttribute(name, value);
     addRow.prepend(icon("plus"));
     addRow.addEventListener("click", () => {
@@ -160,9 +161,9 @@ export class RowSetup {
     const levels = this.#host.levels();
     if (!levels?.can(index)) return [];
     const run = () => levels.open(index);
-    if (channel.kind !== "analog") return [{ label: "Change its levels…", run }];
+    if (channel.kind !== "analog") return [{ label: tr("Change its levels…"), run }];
     const { shown, whole } = this.#host.plot.names.of(channel.name);
-    return [{ label: `Digital from ${shown}…`, whole: `Digital from ${whole}…`, run }];
+    return [{ label: tr("Digital from {name}…", { name: shown }), whole: tr("Digital from {name}…", { name: whole }), run }];
   }
 
   #rowOf(c: number): ChannelRow | null {
@@ -195,9 +196,9 @@ export class RowSetup {
     const { id, label } = decoding.decode!.analyses!.analyses[k];
     const fold = rows.foldOf(k);
     return [
-      { label: "Settings…", of: label, run: () => this.decoders.openEdit(k, () => rows.nameOf(k)) },
+      { label: tr("Settings…"), of: label, run: () => this.decoders.openEdit(k, () => rows.nameOf(k)) },
       ...(fold ? [{ label: foldWords(fold.open), run: () => fold.turn() }] : []),
-      { label: listed(id) ? "Shut its list" : "List what it found", run: () => pressList(id) },
+      { label: listed(id) ? tr("Shut its list") : tr("List what it found"), run: () => pressList(id) },
       ...placeEntries(rows.placeOf({ analysis: k }), () => {}),
       hides(() => hiddenDecoders.hide(id)),
       { ...takesOff(label), run: () => void this.decoders.change({ remove: id }) },
@@ -218,7 +219,7 @@ export class RowSetup {
     const { hide } = r;
     const items: MenuItem[] = [];
     const rename = this.#host.rename(index);
-    if (rename) items.push({ label: "Rename…", run: rename });
+    if (rename) items.push({ label: tr("Rename…"), run: rename });
     if (r.zoomed !== null) items.push({ label: fitWords(r.zoomed), run: () => r.fit(!r.zoomed) });
     const { lengths } = r;
     if (lengths) items.push({ label: lengthsWords(lengths.on), run: () => lengths.show(!lengths.on) });
@@ -228,7 +229,7 @@ export class RowSetup {
     if (lay) items.push(lay);
     items.push(...placeEntries(r.place, () => {}));
     if (rename === null) items.push(hides(hide));
-    if (r.remove) items.push({ ...TAKE_OUT, run: r.remove });
+    if (r.remove) items.push({ ...takeOut(), run: r.remove });
     return items.map((item, i) => (i === 0 ? { ...item, of: r.name } : item));
   }
 }

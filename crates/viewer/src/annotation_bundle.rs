@@ -16,6 +16,7 @@ use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_format::recut::Recutter;
 use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::sidecar::beside;
+use escapement_tickwave_words::tr;
 
 use crate::folders::filename;
 use crate::sidecar::Sidecar;
@@ -73,7 +74,7 @@ fn written(
         Ok(out.write_all(chunk)?)
     })?;
     if footer(out.file())?.header.content_id != expected {
-        return Err(io::Error::other("The capture changed while it was copied.").into());
+        return Err(io::Error::other(tr!("The capture changed while it was copied.")).into());
     }
     Ok((out, None))
 }
@@ -81,7 +82,7 @@ fn written(
 /// What becomes a copy of the recording `capture` holds, at `path`, over a file there where `over`.
 fn staged(capture: &Source, path: &Path, over: bool) -> Result<Staged, Error> {
     if over && same_file(&capture.path(), path) {
-        let why = "The copy can't take the place of the recording it copies.";
+        let why = tr!("The copy can't take the place of the recording it copies.");
         return Err(io::Error::other(why).into());
     }
     match fs::symlink_metadata(path) {
@@ -89,7 +90,7 @@ fn staged(capture: &Source, path: &Path, over: bool) -> Result<Staged, Error> {
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "The destination already exists.",
+                tr!("The destination already exists."),
             )
             .into());
         }
@@ -124,11 +125,11 @@ pub fn put_in(
     let path = &*of.at;
     let changed = match now {
         // Reopened, it would be without what is to go into it.
-        Some(_) => format!(
-            "{} changed on disk since you saved it. Save yours in a copy of the recording.",
-            filename(path)
+        Some(_) => tr!(
+            "{file} changed on disk since you saved it. Save yours in a copy of the recording.",
+            file = filename(path)
         ),
-        None => "The recording's notes changed on disk. Reopen it before saving.".to_owned(),
+        None => tr!("The recording's notes changed on disk. Reopen it before saving.").to_owned(),
     };
     let file = fs::File::open(path)?;
     let was = Original::of(&file)?;
@@ -146,10 +147,10 @@ pub fn put_in(
     let (out, notes) = written(capture, Staged::replacing(path)?, expected, within)?;
     let placed = out.place_if(|| {
         if beside(path).is_file() {
-            return Err(io::Error::other(
+            return Err(io::Error::other(tr!(
                 "Another program has put a sidecar beside the recording, which is read instead of \
-                 the notes in it. Save yours in a copy of the recording, then reopen this one.",
-            ));
+                 the notes in it. Save yours in a copy of the recording, then reopen this one."
+            )));
         }
         was.still_at(path)
     });
@@ -178,9 +179,10 @@ pub fn bundled(
     let source = &*source;
     let head = footer(source)?;
     if head.header.content_id != expected {
-        return Err(
-            io::Error::other("The capture changed on disk. Reopen it before bundling.").into(),
-        );
+        return Err(io::Error::other(tr!(
+            "The capture changed on disk. Reopen it before bundling."
+        ))
+        .into());
     }
     let footer_record = read(source, head.trailer.footer_offset, head.trailer.footer_len)?;
     let options = WriteOptions::default();
@@ -206,10 +208,10 @@ pub fn bundled(
     }
     let check = footer(out.file())?;
     if check.header.content_id != expected {
-        return Err(io::Error::other("Bundling changed the capture's content ID.").into());
+        return Err(io::Error::other(tr!("Bundling changed the capture's content ID.")).into());
     }
     let notes = notes(&check, out.file())?
-        .ok_or_else(|| io::Error::other("The saved capture has no annotation bundle."))?;
+        .ok_or_else(|| io::Error::other(tr!("The saved capture has no annotation bundle.")))?;
     Ok((out, notes))
 }
 
@@ -238,7 +240,7 @@ fn chunks(
             .read_at(at, &mut chunk[..n])
             .map_err(|e| match e.kind() {
                 io::ErrorKind::UnexpectedEof => {
-                    io::Error::other("The capture changed while it was read.")
+                    io::Error::other(tr!("The capture changed while it was read."))
                 }
                 _ => e,
             })?;

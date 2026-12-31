@@ -21,7 +21,7 @@ import { DEFAULT_PAD, INSET_ATTRIBUTES, parseChannels, parsePad, parseScale, par
 import { escapeHtml as esc } from "../escape.ts";
 import { reducedMotion } from "../face.ts";
 import { byId } from "../host.ts";
-import { Prober, ZOOM_IN, type Probed } from "../prober.ts";
+import { LEVELS, Prober, ZOOM_IN, saidRead, type Probed } from "../prober.ts";
 import { formatInterval, measureReading, type SourceEdges } from "../readouts.ts";
 import { laidOut, NOTHING_DECODED, windowLayout, type KeptAnswers, type TrackAnswer, type TrackSpec, type WindowLayout } from "../render/decoded.ts";
 import { fitParts } from "../render/fit.ts";
@@ -36,6 +36,7 @@ import { DRAG_PX, printCss, readingCss, SCALE_CSS, TickwaveElement, loadAnnotati
 import { PERSISTENCE_CSS, PersistenceView } from "./persistence.ts";
 import { deepActiveElement, intoSight } from "./dom.ts";
 import type { TickwaveView } from "./view.ts";
+import { tr, trParts } from "../tr.ts";
 
 const CSS = `
 :host { max-width: 100%; }
@@ -77,8 +78,10 @@ canvas { display: block; }
 /* A level is as wide as "high" either way, so what follows it holds still as the pointer crosses
    edges. */
 .level { display: inline-grid; }
-.level > span, .level::after { grid-area: 1 / 1; }
-.level::after { content: "high"; visibility: hidden; }
+.level > span { grid-area: 1 / 1; }
+.level::before { content: attr(data-high); }
+.level::after { content: attr(data-low); }
+.level::before, .level::after { grid-area: 1 / 1; visibility: hidden; }
 .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .key { display: flex; gap: 12px; flex-basis: 100%; justify-content: flex-end; }
 /* Opens the recording as a click on the plot does: the way a finger opens it. It sits on the held
@@ -134,6 +137,10 @@ const CAPTION_WAIT_MS = 500;
 
 /** A reading's item: its pieces, each plain, a name (`what`), a level or a figure. */
 type Item = readonly (readonly ["" | "what" | "level" | "figures", string])[];
+
+/** A text with one figure in it, as an item of a reading. */
+const figured = (parts: readonly ({ readonly text: string } | { readonly name: string })[], figure: string): Item =>
+  parts.map((p) => ("text" in p ? ["", p.text] : ["figures", figure]));
 
 export class TickwaveInset extends TickwaveElement {
   static observedAttributes = INSET_ATTRIBUTES;
@@ -1311,7 +1318,7 @@ export class TickwaveInset extends TickwaveElement {
     hit.classList.toggle("opens", opens);
     const open = this.#open;
     open.hidden = (table ? !this.#readable : hit.hidden) || !opens;
-    this.#tableOpens = !table || open.hidden ? "" : address ? "Enter opens it on its page." : "Enter opens it in the view.";
+    this.#tableOpens = !table || open.hidden ? "" : address ? tr("Enter opens it on its page.") : tr("Enter opens it in the view.");
     this.#labelFrame();
     if (address) {
       open.href = address;
@@ -1320,7 +1327,7 @@ export class TickwaveInset extends TickwaveElement {
       open.removeAttribute("href");
       open.setAttribute("role", "button");
     }
-    open.setAttribute("aria-label", "Open the recording");
+    open.setAttribute("aria-label", tr("Open the recording"));
     const popped = this.closest("[popover]") !== null;
     if (popped) hit.setAttribute("tabindex", "-1");
     else if (address) hit.removeAttribute("tabindex");
@@ -1331,7 +1338,9 @@ export class TickwaveInset extends TickwaveElement {
     const notes = this.#plot.laneNotes().length > 0;
     hit.setAttribute(
       "aria-description",
-      `The up and down arrow keys zoom, and left and right move along it${notes ? "; Shift with left and right steps through its parts" : ""}.`,
+      notes
+        ? tr("The up and down arrow keys zoom, and left and right move along it; Shift with left and right steps through its parts.")
+        : tr("The up and down arrow keys zoom, and left and right move along it."),
     );
   }
 
@@ -1423,31 +1432,32 @@ export class TickwaveInset extends TickwaveElement {
     const name: Item = [["what", this.#plot.shownName(track.channel)]];
     if (r.kind === "text" && r.traces) {
       // An overlaid row's every trace, its name and its value.
-      this.#read(r.traces.map((t, k): Item => [["what", t.name], ["", " "], ["", r.lines[k]]]));
+      this.#read(r.traces.map((t, k): Item => [["what", t.name], ["", " "], ["", saidRead(r.lines[k])]]));
       return;
     }
     if (r.kind === "text") {
       // The ask to zoom in says how, in one item after the figures, where the line has room.
       const lines = r.lines.filter((t) => t !== ZOOM_IN);
-      const items = [name, ...lines.map((t): Item => [[t === "high" || t === "low" ? "level" : "", t]])];
-      if (lines.length < r.lines.length) items.push([["what", `${this.#pointerType === "touch" ? "pinch" : `${zoomKey()} + scroll`} to measure`]]);
+      const items = [name, ...lines.map((t): Item => [[LEVELS.includes(t) ? "level" : "", saidRead(t)]])];
+      if (lines.length < r.lines.length) items.push([["what", this.#pointerType === "touch" ? tr("pinch to measure") : tr("{command} + scroll to measure", { command: zoomKey() })]]);
       this.#read(items);
       return;
     }
     const f = r.figures;
-    const items: Item[] = [[...name, ["", " "], ["level", f.level], ["", " "], ["figures", f.width]]];
+    const items: Item[] = [[...name, ["", " "], ["level", saidRead(f.level)], ["", " "], ["figures", f.width]]];
     const a = this.#annotation;
     const start = r.pulse.start;
     if (a && start) {
       const d = start.axis - a.start;
-      items.push([["", "starts "], ["figures", formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info, [track.index]))], ["", d < 0 ? " before" : " in"]]);
+      const parts = d < 0 ? trParts("starts {time} before") : trParts("starts {time} in");
+      items.push(figured(parts, formatInterval(Math.abs(d), l.info.timebase, readingStep(l.info, [track.index]))));
     }
-    if (f.period) items.push([["", "period "], ["figures", f.period]]);
+    if (f.period) items.push(figured(trParts("period {period}"), f.period));
     if (f.frequency) items.push([["figures", f.frequency]]);
-    if (f.duty) items.push([["", "duty "], ["figures", f.duty]]);
-    if (f.inverseWidth) items.push([["", "1/width "], ["figures", f.inverseWidth]]);
-    if (r.lost.before) items.push([["what", "edges lost before"]]);
-    if (r.lost.after) items.push([["what", "edges lost after"]]);
+    if (f.duty) items.push(figured(trParts("duty {duty}"), f.duty));
+    if (f.inverseWidth) items.push(figured(trParts("1/width {inverse}"), f.inverseWidth));
+    if (r.lost.before) items.push([["what", tr("edges lost before")]]);
+    if (r.lost.after) items.push([["what", tr("edges lost after")]]);
     this.#read(items);
   }
 
@@ -1471,7 +1481,10 @@ export class TickwaveInset extends TickwaveElement {
         const span = document.createElement("span");
         for (const [cls, text] of item) {
           const piece = cls ? Object.assign(document.createElement("span"), { className: cls, textContent: text }) : text;
-          if (cls === "level") (piece as HTMLElement).replaceChildren(Object.assign(document.createElement("span"), { textContent: text }));
+          if (cls === "level") {
+            Object.assign((piece as HTMLElement).dataset, { high: saidRead("high"), low: saidRead("low") });
+            (piece as HTMLElement).replaceChildren(Object.assign(document.createElement("span"), { textContent: text }));
+          }
           span.append(piece);
         }
         return span;
@@ -1580,7 +1593,7 @@ export class TickwaveInset extends TickwaveElement {
     }
     frame.setAttribute("aria-label", this.#tableOpens ? `${this.#tableSaid} ${this.#tableOpens}` : this.#tableSaid);
     frame.setAttribute("role", "group");
-    frame.setAttribute("aria-roledescription", "capture");
+    frame.setAttribute("aria-roledescription", tr("capture"));
     frame.tabIndex = 0;
   }
 

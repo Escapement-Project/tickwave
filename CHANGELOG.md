@@ -37,6 +37,8 @@
 
 ### The Rust crates
 
+- **New: `words`.** The viewers' texts can be said in another language. A program that shows `egui`'s
+  widgets hands a language to `escapement_tickwave_words::speak`. There is none beside English yet.
 - **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
   be compared, and one `Pictures` can draw from several viewers.
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{Color32, FontId, Galley, TextStyle};
+use escapement_tickwave_words::{Marked, either_side, of, tr, tr_parts};
 
 use super::overview::{Icon, Lies, paint_icon};
 use super::*;
@@ -22,8 +23,8 @@ const APART: f32 = 6.0;
 const BREATH: f64 = 1.4;
 const DRAWN_EVERY: Duration = Duration::from_millis(66);
 
-const FOLLOW: &str = "Follow";
-const STAYS: &str = "Stay at the end as it grows (End)";
+const FOLLOW: Marked = tr_mark!("Follow");
+const STAYS: Marked = tr_mark!("Stay at the end as it grows (End)");
 /// Follow's height, and the room left of its mark, between that and its word, and after it.
 const TALL: f32 = 28.0;
 const PAD: (f32, f32, f32) = (6.0, 5.0, 10.0);
@@ -99,7 +100,11 @@ impl Graph<'_> {
         }
         let r = ui.interact(rect, id.with("quiet"), Sense::hover());
         r.widget_info(|| {
-            WidgetInfo::labeled(egui::Role::Label, true, "Nothing more is being written")
+            WidgetInfo::labeled(
+                egui::Role::Label,
+                true,
+                tr!("Nothing more is being written"),
+            )
         });
         ui.ctx().accesskit_node_builder(r.id, |node| {
             node.set_live(egui::accesskit::Live::Polite);
@@ -110,8 +115,8 @@ impl Graph<'_> {
     /// What the toggle is called, and says under the pointer where it `follows` or not.
     pub(super) fn live_words(&self, follows: bool) -> (&'static str, Option<&'static str>) {
         match self.overview {
-            Some(_) => (FOLLOW, Some(STAYS)),
-            None => (LIVE, (!follows).then_some("End follows it again")),
+            Some(_) => (of(FOLLOW), Some(of(STAYS))),
+            None => (of(LIVE), (!follows).then_some(tr!("End follows it again"))),
         }
     }
 
@@ -188,11 +193,11 @@ impl Graph<'_> {
 
 fn follow_word(ui: &Ui, ink: Color32) -> Arc<Galley> {
     let font = TextStyle::Button.resolve(ui.style());
-    ui.painter().layout_no_wrap(FOLLOW.into(), font, ink)
+    ui.painter().layout_no_wrap(of(FOLLOW).into(), font, ink)
 }
 
 /// "nothing for 15 s", the figure in a font of its own.
-struct NothingFor([Arc<Galley>; 3]);
+struct NothingFor(Vec<Arc<Galley>>);
 
 impl NothingFor {
     fn of(ui: &Ui, p: &Palette, (count, unit, _): (u64, &str, Duration)) -> Self {
@@ -201,11 +206,15 @@ impl NothingFor {
             let painter = ui.painter();
             painter.layout_no_wrap(text, font.clone(), p.ink)
         };
-        Self([
-            laid("nothing for ".into(), &words),
-            laid(count.to_string(), &p.figures),
-            laid(format!(" {unit}"), &words),
-        ])
+        let parts = tr_parts!("nothing for {count} {unit}");
+        let (before, after) = either_side(parts, "count", &[("unit", &unit)]);
+        let three = [
+            (before, &words),
+            (count.to_string(), &p.figures),
+            (after, &words),
+        ];
+        let some = three.into_iter().filter(|(text, _)| !text.is_empty());
+        Self(some.map(|(text, font)| laid(text, font)).collect())
     }
 
     fn wide(&self) -> f32 {

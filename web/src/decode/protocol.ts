@@ -388,12 +388,12 @@ export interface SettingInfo {
   /** The value as the tab shows it: a whole number in its notation, a list's rows so, a time as
    * it reads, a flag or a name as it is. */
   readonly text: unknown;
-  /** The value the recording's tables set, in words ("off", "20 ms", "1, 2"), where this differs
-   * from it; null where it doesn't, or the recording's tables hold no analysis of its id. */
-  readonly recorded: string | null;
-  /** Where the recording's tables hold no analysis of its id, its decoder's default in words, where
-   * this differs from it; null otherwise. */
-  readonly byDefault: string | null;
+  /** The value the recording's tables set, as `text` has it, where this differs from it; null where
+   * it doesn't, or the recording's tables hold no analysis of its id. */
+  readonly recorded: unknown;
+  /** Where the recording's tables hold no analysis of its id, its decoder's default so, where this
+   * differs from it; null otherwise. */
+  readonly byDefault: unknown;
   /** What it takes, as a sentence, as a refused value is told. */
   readonly takes: string;
   readonly type: "flag" | "int" | "choice" | "list" | "time" | "decimal" | "other";
@@ -874,8 +874,10 @@ export interface Selected {
   /** Whether its kind is a summary kind, as a session is: what the List can list the span of. */
   readonly summary: boolean;
   readonly heading: string;
-  readonly when: string;
-  readonly status: string;
+  /** When it starts, and how long it lasts where its end is recorded. */
+  readonly when: readonly [string, string | null];
+  /** Null where it is complete. */
+  readonly status: string | null;
   /** Why its track marks it, where it is a condition. */
   readonly marked: string | null;
   readonly citation: string;
@@ -948,8 +950,8 @@ export interface FootEntry {
   readonly opens: "find" | "errors" | "decoder" | "notes";
   readonly analysis: number | null;
   readonly name: string;
-  /** What a single one is called, where that is another word. */
-  readonly one: string | null;
+  /** Each word that `name` is beside one count or another, where the count changes it. */
+  readonly forms: readonly string[];
   readonly count: { readonly says: string; readonly widest: string; readonly grows: boolean } | null;
   /** Whether its list is of lines of text. */
   readonly text: boolean;

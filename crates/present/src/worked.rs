@@ -3,6 +3,8 @@
 //! a shunt's resistance times its amplifier's gain, and the two levels of a digital channel as they are
 //! dragged.
 
+use escapement_tickwave_words::tr;
+
 use crate::free_name;
 
 /// What can be worked out.
@@ -90,10 +92,13 @@ pub fn inputs(make: Make, all: &[Choice]) -> Vec<(&'static str, Vec<&Choice>)> {
     match make {
         Make::Current => {
             let sensors = stored().filter(|c| !c.unit.ends_with('A'));
-            vec![("Sensor", sensors.collect())]
+            vec![(tr!("Sensor"), sensors.collect())]
         }
-        Make::Power => vec![("Voltage", within("V")), ("Current", within("A"))],
-        Make::Difference => vec![("This", stored().collect()), ("less", stored().collect())],
+        Make::Power => vec![(tr!("Voltage"), within("V")), (tr!("Current"), within("A"))],
+        Make::Difference => vec![
+            (tr!("This"), stored().collect()),
+            (tr!("less"), stored().collect()),
+        ],
     }
 }
 

@@ -13,6 +13,7 @@ use escapement_tickwave_present::pairs::{arrow, edges};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_view::pairs::{EdgeKind, Pair, PairEnd, Pairs as Counted};
 use escapement_tickwave_view::readouts::format_count;
+use escapement_tickwave_words::{Marked, either_side, in_english, of, tr, tr_mark, tr_n, tr_parts};
 
 use super::go::{By, Does};
 use super::rows::{Alone, Order, Side, most, tally};
@@ -37,14 +38,14 @@ const PAD: f32 = 4.0;
 const CHIP: f32 = 24.0;
 const BETWEEN: f32 = 6.0;
 const KINDS: [EdgeKind; 3] = [EdgeKind::Rise, EdgeKind::Fall, EdgeKind::Edge];
-const ORDERS: [(Order, &str); 3] = [
-    (Order::Time, "In order of time"),
-    (Order::Longest, "Longest first"),
-    (Order::Shortest, "Shortest first"),
+const ORDERS: [(Order, Marked); 3] = [
+    (Order::Time, tr_mark!("In order of time")),
+    (Order::Longest, tr_mark!("Longest first")),
+    (Order::Shortest, tr_mark!("Shortest first")),
 ];
 /// How many seconds a reading takes that says how far it is.
 const SLOW: f64 = 0.3;
-const BOTH_WIRES: &str = "both wires";
+const BOTH_WIRES: Marked = tr_mark!("both wires");
 /// The name a file of them is offered under.
 const FILE: &str = "pairs.tsv";
 
@@ -208,10 +209,14 @@ impl Pairs {
         let now = self.now.as_ref()?;
         Some(match (&self.limit, self.alone) {
             (Some(limit), Some(Alone::Past(side))) => {
-                format!("None {} {}.", side.word(), limit.says)
+                let limit = &limit.says;
+                match side {
+                    Side::Under => tr!("None under {limit}.", limit),
+                    Side::Over => tr!("None over {limit}.", limit),
+                }
             }
-            _ if now.pairs.as_ref().is_none_or(|p| !p.done) => "None so far.".to_owned(),
-            _ => "No pairs of these edges.".to_owned(),
+            _ if now.pairs.as_ref().is_none_or(|p| !p.done) => tr!("None so far.").to_owned(),
+            _ => tr!("No pairs of these edges.").to_owned(),
         })
     }
 
@@ -261,7 +266,7 @@ impl Pairs {
             .map(|&c| scene.channel(c).to_owned())
             .collect();
         let (names, kinds) = (pick::width(ui, &names), KINDS.map(|kind| kinded(ui, kind)));
-        let words = ["From", "to the next"];
+        let words = [tr!("From"), tr!("to the next")];
         let [first, second] = words.map(|words| {
             let words = (ui.painter()).layout_no_wrap(words.into(), p.labels.clone(), p.ink_2);
             words.size().x + pick::width(ui, &kinds) + 4.0 * gap
@@ -313,11 +318,11 @@ impl Pairs {
         let (p, scene) = (on.scene.p, on.scene);
         ui.label(RichText::new(words).color(p.ink_2));
         let names: Vec<Choice<'_>> = wires.iter().map(|&c| scene.choice(c)).collect();
-        let name = ["From wire", "To wire"][k];
+        let name = [tr!("From wire"), tr!("To wire")][k];
         let now = scene.named(to[k].channel);
         let id = ui.scope_id().with(("wire", k));
         let at = wires.iter().position(|&c| c == to[k].channel);
-        let choose = Pick::new(id, now.shown, "Wire", &names);
+        let choose = Pick::new(id, now.shown, tr!("Wire"), &names);
         let choose = choose.width(wide).most(wide).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
         icons::named(&button, &format!("{name}: {}", now.whole));
@@ -332,11 +337,11 @@ impl Pairs {
             .unwrap_or(0);
         let id = ui.scope_id().with(("edge", k));
         // It holds its place whichever it says.
-        let choose = Pick::new(id, &*kinds[now], "Edges", &choices)
+        let choose = Pick::new(id, &*kinds[now], tr!("Edges"), &choices)
             .width(pick::width(ui, &kinds))
             .current(now);
         let (button, taken) = pick::pick(ui, p, &choose);
-        let name = ["From which of its edges", "To which of its edges"][k];
+        let name = [tr!("From which of its edges"), tr!("To which of its edges")][k];
         icons::named(&button, &format!("{name}: {}", edges(KINDS[now], 2)));
         if let Some(n) = taken {
             to[k].kind = KINDS[n];
@@ -347,16 +352,16 @@ impl Pairs {
     fn ends(&mut self, ui: &mut Ui, on: &On<'_>, figures: &Figures, did: &mut Did) {
         let (p, scene) = (on.scene.p, on.scene);
         let mut orders = ORDERS
-            .map(|(order, says)| (order, says.to_owned()))
+            .map(|(order, says)| (order, of(says).to_owned()))
             .to_vec();
         if let Some(unit) = figures.total(scene.facts) {
-            let names = order_names(unit).map(|name| capital(&name) + " first");
+            let names = order_names(unit).map(|name| tr!("{order} first", order = capital(&name)));
             orders.extend([Order::Most, Order::Least].into_iter().zip(names));
         }
         let now = orders.iter().find(|(order, _)| *order == self.order);
         let says = now.map_or("", |(_, says)| says);
         let button = icons::pressed(ui, p, Mark::Order, says, self.order != Order::Time);
-        icons::named(&button, &format!("Order: {says}"));
+        icons::named(&button, &tr!("Order: {order}", order = says));
         Popup::menu(&button).show(|ui| {
             for (order, says) in &orders {
                 if menu_item(ui, true, Button::selectable(*order == self.order, says)) {
@@ -375,13 +380,13 @@ impl Pairs {
         match pressed.inner.zip(listing) {
             Some((to, _)) if now == Some(to) => did.acts.push(Act::WriteNoMore),
             Some((to, listing)) => {
-                let (filename, text) = (FILE.to_owned(), listing.text(scene));
+                let (filename, text) = (FILE.to_owned(), in_english(|| listing.text(scene)));
                 let rows = figures.on().then(|| Rows::Pairs(listing).spans(scene));
                 puts(ui, (to, Export { filename, text }), rows, did);
             }
             None => {}
         }
-        if icons::button(ui, p, Mark::Shut, "Shut the list").clicked() {
+        if icons::button(ui, p, Mark::Shut, tr!("Shut the list")).clicked() {
             did.acts.push(Act::Toggle(List::Pairs));
         }
     }
@@ -468,9 +473,17 @@ impl Pairs {
         };
         let first = |pairs: Option<&Vec<Pair>>| Some(pairs?.first()?.ticks);
         let three = [
-            (By::Shortest, "shortest", first(pairs.map(|p| &p.shortest))),
-            (By::Median, "median", pairs.and_then(|p| p.median)),
-            (By::Longest, "longest", first(pairs.map(|p| &p.longest))),
+            (
+                By::Shortest,
+                tr!("shortest"),
+                first(pairs.map(|p| &p.shortest)),
+            ),
+            (By::Median, tr!("median"), pairs.and_then(|p| p.median)),
+            (
+                By::Longest,
+                tr!("longest"),
+                first(pairs.map(|p| &p.longest)),
+            ),
         ]
         .map(|(by, name, ticks)| (by, name, says(ticks), ticks.is_some()));
         for (_, _, figure, _) in &three {
@@ -502,7 +515,7 @@ impl Pairs {
             let says = tally(of, how);
             let mut job = LayoutJob::default();
             let quiet = in_line(&p.labels, p.ink_2);
-            job.append(says.0, 0.0, quiet.clone());
+            job.append(&says.0, 0.0, quiet.clone());
             job.append(&says.1, 0.0, in_line(&p.figures, p.ink));
             job.append(&(says.2 + tail), 0.0, quiet);
             ui.painter().layout_job(job)
@@ -554,10 +567,14 @@ impl Pairs {
         let (p, (held, count, _)) = (scene.p, self.held);
         let laid = |says: &str| {
             let mut job = LayoutJob::default();
+            let (before, after) = match held > 0 && (held as u64) < count {
+                true => either_side(tr_parts!("{sum} in all"), "sum", &[]),
+                false => Default::default(),
+            };
+            let quiet = in_line(&p.labels, p.ink_2);
+            job.append(&before, 0.0, quiet.clone());
             job.append(says, 0.0, in_line(&p.figures, p.ink));
-            if held > 0 && (held as u64) < count {
-                job.append(" in all", 0.0, in_line(&p.labels, p.ink_2));
-            }
+            job.append(&after, 0.0, quiet);
             ui.painter().layout_job(job)
         };
         let sum = laid(sum);
@@ -617,34 +634,62 @@ impl Pairs {
         for (k, left) in pairs.alone.iter().enumerate() {
             // Of one wire each edge between two pairs is of both.
             if left.count > 0 && ends[0].channel != ends[1].channel {
-                let kind = edges(ends[k].kind, left.count);
-                let says = says(k, &|name| format!("{name} {kind} in no pair"));
+                let (kind, count) = (ends[k].kind, left.count);
+                let says = says(k, &|name| match kind {
+                    EdgeKind::Rise => tr_n!(
+                        count,
+                        "{name} rise in no pair",
+                        "{name} rises in no pair",
+                        name
+                    ),
+                    EdgeKind::Fall => tr_n!(
+                        count,
+                        "{name} fall in no pair",
+                        "{name} falls in no pair",
+                        name
+                    ),
+                    EdgeKind::Edge => tr_n!(
+                        count,
+                        "{name} edge in no pair",
+                        "{name} edges in no pair",
+                        name
+                    ),
+                });
                 chips.push((Some(Alone::End(k)), format_count(left.count as i64), says));
             }
         }
         if pairs.unsure.count > 0 {
             let n = pairs.unsure.count;
-            let edges = edges(EdgeKind::Edge, n);
-            let says = format!("{edges} whose partner may not be recorded");
+            let says = tr_n!(
+                n,
+                "edge whose partner may not be recorded",
+                "edges whose partner may not be recorded"
+            )
+            .to_owned();
             let n = format_count(n as i64);
             chips.push((Some(Alone::Unsure), n, [says.clone(), says]));
         }
         let cut = (self.limit.as_ref()).map(|l| pairs.unit.limit(&l.time, scene.timebase));
         let (n, says) = if let Some(wider) = &pairs.wider {
             let shortest = pairs.unit.format(wider.shortest.ticks, scene.timebase);
-            let under = match (&self.limit, cut.and_then(|cut| pairs.wider_past(cut))) {
-                (Some(limit), Some(past)) => {
-                    format!(", {} under {}", format_count(past.under as i64), limit.says)
-                }
-                _ => String::new(),
-            };
-            let past = format!("the shortest {shortest}{under}");
-            let says = says(wider.end, &|name| {
-                format!("with both edges of {name}, {past}")
+            let under = (self.limit.as_ref()).zip(cut.and_then(|cut| pairs.wider_past(cut)));
+            let says = says(wider.end, &|name| match under {
+                Some((limit, past)) => tr!(
+                    "with both edges of {name}, the shortest {shortest}, {n} under {limit}",
+                    name,
+                    shortest,
+                    n = format_count(past.under as i64),
+                    limit = limit.says
+                ),
+                None => tr!(
+                    "with both edges of {name}, the shortest {shortest}",
+                    name,
+                    shortest
+                ),
             });
             (wider.count, says)
         } else if let Some((end, _)) = self.widened {
-            let says = says(end, &|name| format!("with both edges of {name}"));
+            let says = says(end, &|name| tr!("with both edges of {name}", name));
             (pairs.count, says)
         } else {
             return chips;
@@ -726,17 +771,17 @@ impl Pairs {
         let one = (a.channel == b.channel).then_some(a.channel);
         let other = |c: &usize| channels[*c].unavailable.is_none() && Some(*c) != one;
         let others: Vec<usize> = (0..channels.len()).filter(other).collect();
-        let mut choices = vec![one.map_or(Choice::new(BOTH_WIRES), |c| scene.choice(c))];
+        let mut choices = vec![one.map_or(Choice::new(of(BOTH_WIRES)), |c| scene.choice(c))];
         choices.extend(others.iter().map(|&c| scene.choice(c)));
         let now = (self.wire.or(one)).map(|c| scene.named(c));
-        let now = now.map_or([BOTH_WIRES; 2], |now| [now.shown, now.whole]);
+        let now = now.map_or([of(BOTH_WIRES); 2], |now| [now.shown, now.whole]);
         let id = ui.scope_id().with("trace");
         // After both wires' own.
         let at = (self.wire).map_or(Some(0), |c| Some(1 + others.iter().position(|&o| o == c)?));
-        let choose = Pick::new(id, now[0], "Channel", &choices).current(at);
+        let choose = Pick::new(id, now[0], tr!("Channel"), &choices).current(at);
         let (button, taken) = pick::pick(ui, p, &choose);
-        icons::named(&button, &format!("Channel: {}", now[1]));
-        button.on_hover_text("The channel of the small traces");
+        icons::named(&button, &tr!("Channel: {channel}", channel = now[1]));
+        button.on_hover_text(tr!("The channel of the small traces"));
         if let Some(k) = taken {
             self.wire = k.checked_sub(1).map(|k| others[k]);
         }

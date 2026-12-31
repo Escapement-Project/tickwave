@@ -14,6 +14,7 @@ import { LEVEL_LINES_CSS, LevelLines, placeIn } from "./level-lines.ts";
 import { LEVELS_TRACE_CSS, LevelsEdge, LevelsTrace, type EdgePlace, type LevelsTraceHost, type TraceOf } from "./levels-trace.ts";
 import type { Point } from "./menu.ts";
 import { closeButton } from "./sheet.ts";
+import { tr, trN } from "../tr.ts";
 
 /** A digital channel as the form asks for it: its name, and the channel it is from by its own. */
 export interface DigitalAsk extends Thresholds {
@@ -167,9 +168,9 @@ export class LevelsForm {
     const at = levels && { low: Number(levels.low), high: Number(levels.high) };
     this.#on = { channel: from, instead, at, asked: at !== null, stop: new AbortController() };
     this.#name.value = levels ? host.plot.shownName(c) : digitalName(host.plot.shownName(of), host.page()!.names());
-    this.#add.textContent = levels ? "Change the row" : "Add the row";
+    this.#add.textContent = levels ? tr("Change the row") : tr("Add the row");
     this.#number.style.minWidth = `${formatCount(of.kind === "analog" ? of.count : 0).length}ch`;
-    this.el.setAttribute("aria-label", `Digital from ${host.plot.shownName(of)}`);
+    this.el.setAttribute("aria-label", tr("Digital from {name}", { name: host.plot.shownName(of) }));
     this.#put(this.#lines.el, -1);
     this.#put(this.el, -1);
     host.shows(of.name);
@@ -381,7 +382,7 @@ export class LevelsForm {
   /** How many edges there are; null while that isn't known. */
   #counted(n: number | null): void {
     this.#number.textContent = n === null ? WAITS : formatCount(n);
-    this.#count.replaceChildren(this.#number, held(n === 1 ? "edge" : "edges", ["edge", "edges"]));
+    this.#count.replaceChildren(this.#number, held(trN(n ?? 0, "edge", "edges"), [trN(1, "edge", "edges"), trN(2, "edge", "edges")]));
   }
 
   /** Says why something can't be, in the place of the count. */
@@ -430,7 +431,7 @@ export class LevelsForm {
     const { high, low } = this.#fields;
     const said = { role: "group", tabindex: "-1", part: "levels-row" };
     for (const [name, value] of Object.entries(said)) this.el.setAttribute(name, value);
-    Object.assign(this.#name, { type: "text", spellcheck: false, autocomplete: "off", ariaLabel: "Name" });
+    Object.assign(this.#name, { type: "text", spellcheck: false, autocomplete: "off", ariaLabel: tr("Name") });
     this.#add.type = "button";
     this.#count.setAttribute("role", "status");
     this.#why.setAttribute("role", "alert");
@@ -440,7 +441,7 @@ export class LevelsForm {
       return of;
     };
     const [fields, acts] = [el("div", "fields"), el("div", "acts")];
-    fields.append(label("High from", high), label("and low from", low));
+    fields.append(label(tr("High from"), high), label(tr("and low from"), low));
     acts.append(this.#count, this.#why, this.#add, this.#close);
     this.#says.append(fields, acts);
     this.el.append(this.#name, this.#says, this.#trace.el);

@@ -1,6 +1,7 @@
 //! Undo of what Save makes of a capture and of a merge, and in a window of several tabs.
 
 use escapement_tickwave_egui::Clock;
+use escapement_tickwave_words::Marked;
 
 use super::adding::showing;
 use super::carrying::capture;
@@ -17,7 +18,7 @@ const REDO: egui::Modifiers = CTRL.plus(egui::Modifiers::SHIFT);
 
 /// What Undo names, and Redo.
 pub(super) fn ways(app: &mut App) -> [Option<&'static str>; 2] {
-    [false, true].map(|forth| capture(app).undoes(forth))
+    [false, true].map(|forth| capture(app).undoes(forth).map(Marked::english))
 }
 
 /// Undo by its key, or with `forth` Redo, until it's done.
@@ -332,7 +333,8 @@ fn a_setup_undone_leaves_a_decoder_hidden() {
     using(&mut app, &ctx, last);
     until(&mut app, &ctx, "its decoder", |app| {
         let capture = app.tab.capture.as_ref().unwrap();
-        capture.undoes(false) == Some("names and decoders taken") && !capture.notes_busy()
+        capture.undoes(false).map(Marked::english) == Some("names and decoders taken")
+            && !capture.notes_busy()
     });
     assert_eq!(decoders_hidden(&mut app), hid(false, "swd"));
     for _ in 0..2 {

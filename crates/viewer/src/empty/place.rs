@@ -7,19 +7,22 @@ use eframe::egui::{
     Align, Label, Layout, Pos2, Rect, RichText, Shape, Stroke, Ui, UiBuilder, Vec2, vec2,
 };
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 use super::refused::{self, Refused};
 use super::several::{self, Several};
-use super::ways;
 use super::words::{self, WIDE};
+use super::{Unopened, ways};
 use crate::command::Command;
 use crate::said::{Said, Way};
 use crate::{lines, told};
 
 /// What it says opens: the Open page's words.
-const HINT: &str = "A Logic 2 export's folder, a sigrok .sr, .vcd or .csv file, or a \
-                        .tickwave recording with its sidecar. A .zip of these opens too.";
-const TITLE: &str = "Drop a capture here";
+const HINT: Marked = tr_mark!(
+    "A Logic 2 export's folder, a sigrok .sr, .vcd or .csv file, or a \
+     .tickwave recording with its sidecar. A .zip of these opens too."
+);
+const TITLE: Marked = tr_mark!("Drop a capture here");
 /// The room inside it, and between what it holds.
 const INSIDE: Vec2 = vec2(24.0, 30.0);
 const APART: f32 = 13.0;
@@ -38,8 +41,8 @@ const HIGH: f32 = 14.0;
 pub struct Place<'a> {
     /// What it says in place of what opens, and what the reader can do about it.
     pub said: Option<&'a (Said, Option<Way>)>,
-    /// The name of what didn't open, where that is what is wrong.
-    pub unopened: Option<&'a str>,
+    /// What didn't open, where that is what is wrong.
+    pub unopened: Option<&'a Unopened>,
     /// It takes a press.
     pub idle: bool,
     /// What it lists while nothing is wrong.
@@ -63,8 +66,8 @@ pub fn show(
     let wide = ui.available_width();
     let within = (wide - 2.0 * INSIDE.x).max(0.0);
     let opens = [
-        words::title(ui, p, TITLE, within),
-        words::quiet(ui, p, HINT, within.min(WIDE)),
+        words::title(ui, p, of(TITLE), within),
+        words::quiet(ui, p, of(HINT), within.min(WIDE)),
     ];
     let tall = WIRE.y + opens.iter().map(|g| g.size().y).sum::<f32>() + ways::TALL;
     let tall = tall + 3.0 * APART;
@@ -86,8 +89,15 @@ pub fn show(
                 ways::show(ui, p, (None, idle), pressed);
             }
             (Some((Said::Problem(why), way)), _) => {
-                let (name, way) = (unopened, *way);
-                let refused = Refused { name, why, way };
+                let name = unopened.map(|it| it.name.as_str());
+                let logic2 = unopened.is_some_and(|it| it.logic2);
+                let way = *way;
+                let refused = Refused {
+                    name,
+                    why,
+                    logic2,
+                    way,
+                };
                 refused::show(ui, p, &refused, (tall, idle), pressed);
             }
             (said, Some(several)) => {

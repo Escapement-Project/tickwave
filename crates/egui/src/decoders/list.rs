@@ -5,6 +5,7 @@
 use egui::{Label, RichText, Ui, UiBuilder};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input};
 use escapement_tickwave_present::decoding::Offer;
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use super::{Stack, cited, cited_id};
 use crate::graph::Placing;
@@ -19,7 +20,7 @@ use crate::viewer::Viewer;
 const RECENT_AT_MOST: usize = 3;
 /// How far a choice's wash reaches past the field on either side.
 const REACH: f32 = 8.0;
-const FROM_A_MODULE: &str = "A decoder from a module…";
+const FROM_A_MODULE: Marked = tr_mark!("A decoder from a module…");
 
 /// What can have a row besides decoders, for the list that `DecodeState::add_row` opens
 /// (`Decode::sheet`).
@@ -158,15 +159,27 @@ impl List {
     pub(super) fn loaded(&mut self, file: &str, gave: Result<Vec<String>, String>) {
         match gave {
             Ok(names) => {
-                let gave = match names.len() {
-                    0..=2 => names.join(" and "),
-                    n => format!("{n} decoders"),
+                self.loaded = match &names[..] {
+                    [first, second] => {
+                        tr!(
+                            "Loaded {first} and {second} from {file}",
+                            first,
+                            second,
+                            file
+                        )
+                    }
+                    [..] if names.len() > 2 => tr_n!(
+                        names.len(),
+                        "Loaded {n} decoders from {file}",
+                        n = names.len(),
+                        file
+                    ),
+                    _ => tr!("Loaded {name} from {file}", name = names.concat(), file),
                 };
-                self.loaded = format!("Loaded {gave} from {file}");
                 self.led = names;
                 self.opening = true;
             }
-            Err(why) => self.loaded = format!("Couldn't load {file}: {why}"),
+            Err(why) => self.loaded = tr!("Couldn't load {file}: {why}", file, why),
         }
     }
 
@@ -204,11 +217,11 @@ impl List {
         stack: Option<&Stack<'_>>,
         offers: &[Offer],
     ) -> Vec<Can> {
-        let now = || Some("hidden now".to_owned());
+        let now = || Some(tr!("hidden now").to_owned());
         let mut all = vec![];
         if hidden.len() > 1 {
             all.push(Can {
-                says: format!("All {} hidden channels", hidden.len()),
+                says: tr_n!(hidden.len(), "All {n} hidden channels", n = hidden.len()),
                 whole: None,
                 hint: None,
                 mark: Mark::Channel,
@@ -273,7 +286,7 @@ impl List {
             Decoders::None(why) => Some(*why),
             _ => None,
         };
-        let module = Entry::new(Mark::File, FROM_A_MODULE).off(cannot);
+        let module = Entry::new(Mark::File, of(FROM_A_MODULE)).off(cannot);
         let module = self.modules.then_some(module);
         let ways: Vec<Entry<'_>> = others.own.iter().copied().chain(module).collect();
         let (taken, lit) = self.pick(ui, p, decoders, &can, &ways);
@@ -331,14 +344,14 @@ impl List {
             .collect();
         let says = match decoders {
             Decoders::Waits => Some("…".to_owned()),
-            Decoders::None(why) => Some(format!("Decoders: {why}")),
-            Decoders::Some(_) if can.is_empty() => Some("Every row is here".to_owned()),
+            Decoders::None(why) => Some(tr!("Decoders: {why}", why)),
+            Decoders::Some(_) if can.is_empty() => Some(tr!("Every row is here").to_owned()),
             Decoders::Some(_) => None,
         };
         let id = ui.make_persistent_id("tickwave rows to add");
-        let name = "Find a decoder, a preset or a hidden channel";
+        let name = tr!("Find a decoder, a preset or a hidden channel");
         let mut pick = Pick::new(id, "", name, &choices);
-        pick.such_as = Some("I2C, CAN, a hidden channel");
+        pick.such_as = Some(tr!("I2C, CAN, a hidden channel"));
         pick.says = says.as_deref();
         pick.reach = REACH;
         let (places, words): (Vec<usize>, Vec<&str>) = (ways.iter().enumerate())
@@ -376,7 +389,7 @@ impl List {
     /// The entry that has the host load a module, which leaves the sheet open for what comes of it.
     fn module(&mut self, ui: &mut Ui, p: &Palette, entry: Entry<'_>, entered: bool) {
         // It would lie over what came of the module, with the pointer still here.
-        let tip = "A WASM module of decoders, for this window until it closes";
+        let tip = tr!("A WASM module of decoders, for this window until it closes");
         let entry = entry.says(self.loaded.is_empty().then_some(tip));
         let own = UiBuilder::new().closable();
         let pressed = ui.scope_builder(own, |ui| entry.show(ui, p)).inner;

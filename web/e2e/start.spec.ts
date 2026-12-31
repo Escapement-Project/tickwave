@@ -395,7 +395,7 @@ test("the list has no example, no file from this computer and nothing tickwave o
   expect(await keptOf("uart")).toBeNull();
   await openAt(page, "/fixtures/uart.tickwave");
   await page.goto(PAGE);
-  for (const [stored, listed] of [["{", 0], ["{}", 0], ['[null, 7, {"src": "a.tickwave"}, {"src": "b.tickwave", "annotations": null, "name": "b", "facts": "1 s", "picture": null}]', 1]] as const) {
+  for (const [stored, listed] of [["{", 0], ["{}", 0], ['[null, 7, {"src": "a.tickwave"}, {"src": "b.tickwave", "annotations": null, "name": "b", "length": "1 s", "channels": 1, "picture": null}]', 1]] as const) {
     await page.evaluate((s) => localStorage.setItem("tickwave-recent", s), stored);
     await page.reload();
     await expect(page.locator("#examples .drawn"), stored).toHaveCount(2);

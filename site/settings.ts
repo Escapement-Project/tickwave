@@ -4,6 +4,7 @@
 import type { CornerView, Decoded, Ways } from "../web/src/elements/corner.ts";
 import { zoomKey } from "../web/src/elements/base.ts";
 import { Sheet } from "../web/src/elements/sheet.ts";
+import { tr } from "../web/src/tr.ts";
 
 const KEY = "tickwave-settings";
 /** What a decoder's list may hold, MB. A page's WebAssembly has 4 GB at most and gives none back, so the
@@ -63,10 +64,10 @@ const itemsOf = (s: Settings) => s.memory * ITEMS_A_MB;
 
 /** What stays decoded, in words; `most` for the longest they get as the memory changes. */
 function says(s: Settings, d: Decoded | null, most: boolean): string {
-  const again = "The rest is decoded again when you go there";
-  if (!d) return `A decoder's list holds ${grouped(itemsOf(s))} items at most. ${again}`;
-  if (d.rows >= d.all && !most) return `All ${grouped(d.all)} items of ${d.name} stay decoded`;
-  return `${grouped(most ? d.all : d.rows)} of the ${grouped(d.all)} items of ${d.name} stay decoded around the window. ${again}`;
+  if (!d) return tr("A decoder's list holds {n} items at most. The rest is decoded again when you go there", { n: grouped(itemsOf(s)) });
+  const of = { all: grouped(d.all), name: d.name };
+  if (d.rows >= d.all && !most) return tr("All {all} items of {name} stay decoded", of);
+  return tr("{n} of the {all} items of {name} stay decoded around the window. The rest is decoded again when you go there", { n: grouped(most ? d.all : d.rows), ...of });
 }
 
 /** The columns of `d` that `on` holds of, as the outline of a bar each. */

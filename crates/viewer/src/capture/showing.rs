@@ -18,6 +18,7 @@ use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_viewing::{
     Channel, Decoding, Item, Persistence, Shown, Times, Viewer, Viewing, decoding, stamp,
 };
+use escapement_tickwave_words::tr;
 
 use super::Capture;
 use crate::annotation_edit::Document;
@@ -197,7 +198,7 @@ fn named(source: &Source) -> Option<String> {
         Source::File(path) => Some(absolute(path)),
         Source::Zipped(_) => {
             let zip = absolute(source.read_from()?);
-            Some(format!("{} in {zip}", source.name()))
+            Some(tr!("{name} in {input}", name = source.name(), input = zip))
         }
         Source::Url(http) => Some(http.url().to_owned()),
         Source::Converted(_) => None,

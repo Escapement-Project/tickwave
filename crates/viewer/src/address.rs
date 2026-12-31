@@ -3,6 +3,7 @@
 
 use eframe::egui::{self, Align2, Context, Response, TextEdit, Ui, Vec2, vec2};
 use escapement_tickwave_egui::{Palette, modal};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use crate::command::Next;
 use crate::http::is_address;
@@ -12,8 +13,8 @@ use crate::lines;
 /// How wide the form is, which has room beside its names for a long address.
 const WIDTH: f32 = 640.0;
 /// What Open says to a field that holds no address.
-pub const NOT_AN_ADDRESS: &str = "Give an address starting http:// or https://.";
-pub const SIDECARS: &str = "Its sidecar's address, if it has one";
+pub const NOT_AN_ADDRESS: Marked = tr_mark!("Give an address starting http:// or https://.");
+pub const SIDECARS: Marked = tr_mark!("Its sidecar's address, if it has one");
 
 #[derive(Default)]
 pub struct Addresses {
@@ -23,7 +24,7 @@ pub struct Addresses {
 
 impl Addresses {
     /// What opens them, or why they can't be.
-    pub fn next(&self) -> Result<Next, &'static str> {
+    pub fn next(&self) -> Result<Next, Marked> {
         let recording = self.recording.trim().to_owned();
         let sidecar = Some(self.sidecar.trim().to_owned()).filter(|s| !s.is_empty());
         let given = || std::iter::once(&recording).chain(&sidecar);
@@ -59,7 +60,7 @@ fn field(ui: &mut Ui, (text, hint): (&mut String, &str), size: Vec2) -> (Respons
 pub struct AddressForm {
     pub given: Addresses,
     /// Why the last Open was refused.
-    pub problem: Option<&'static str>,
+    pub problem: Option<Marked>,
     /// The form's first frame has put the keyboard in the recording's field.
     pub focused: bool,
 }
@@ -78,8 +79,8 @@ impl AddressForm {
         let mut cancel = false;
         let id = egui::Id::unique("open an address");
         let modal = modal::show(ctx, palette, id, WIDTH, |ui| {
-            modal::title(ui, palette, "Open an address");
-            let names = ["The recording's address", SIDECARS];
+            modal::title(ui, palette, tr!("Open an address"));
+            let names = [tr!("The recording's address"), of(SIDECARS)];
             let rows = modal::Rows::new(ui, names);
             let given = &mut self.given;
             let size = |ui: &Ui| vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -97,14 +98,14 @@ impl AddressForm {
             }
             open = first || second;
             if let Some(problem) = self.problem {
-                let text = egui::RichText::new(problem).color(ui.visuals().error_fg_color);
+                let text = egui::RichText::new(of(problem)).color(ui.visuals().error_fg_color);
                 let said = ui.label(text);
                 lines::live(ui, said.id);
             }
-            modal::buttons(ui, &["Cancel", "Open"], |ui| {
-                cancel = ui.button("Cancel").clicked();
+            modal::buttons(ui, &[tr!("Cancel"), tr!("Open")], |ui| {
+                cancel = ui.button(tr!("Cancel")).clicked();
                 let given = !self.given.recording.trim().is_empty();
-                open |= modal::primary(ui, palette, given, "Open").clicked();
+                open |= modal::primary(ui, palette, given, tr!("Open")).clicked();
             });
         });
         if cancel || (modal.should_close() && !open) {

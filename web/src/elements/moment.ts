@@ -18,6 +18,7 @@ import { el, named, sayName } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 import { valueAt } from "./measured.ts";
+import { tr, trN } from "../tr.ts";
 
 /** A row's height, CSS pixels: at least, at most, and for a finger. */
 const LEAST = 24;
@@ -109,7 +110,7 @@ export function valueOver(c: AnalogChannel, s: SpanStatistics, over: number | nu
   const [lo, hi] = [says(s.min), says(s.max)];
   if (lo === hi) return lo;
   const unit = hi.slice(hi.lastIndexOf("\u00a0"));
-  return `${hi.includes("\u00a0") && lo.endsWith(unit) ? lo.slice(0, -unit.length) : lo} to ${hi}`;
+  return tr("{first} to {second}", { first: hi.includes("\u00a0") && lo.endsWith(unit) ? lo.slice(0, -unit.length) : lo, second: hi });
 }
 
 export class Moment {
@@ -143,11 +144,11 @@ export class Moment {
   constructor(host: MomentHost) {
     this.#host = host;
     this.el.setAttribute("role", "group");
-    this.el.setAttribute("aria-label", "At the same moment");
+    this.el.setAttribute("aria-label", tr("At the same moment"));
     const head = el("div", "mhead");
     const drivers = el("span", "drivers");
     drivers.append(this.#key);
-    head.append(el("span", null, "At the same moment"), drivers, this.#long);
+    head.append(el("span", null, tr("At the same moment")), drivers, this.#long);
     this.#canvas.setAttribute("aria-hidden", "true");
     this.#more.type = "button";
     this.#more.dataset.key = "moment more";
@@ -245,8 +246,8 @@ export class Moment {
     const shown = this.#all ? n : Math.min(n, fit);
     const each = narrow || byFinger() ? FINGER_PX : this.#all && n > fit ? LEAST : Math.max(LEAST, Math.min(MOST, Math.floor((room - (shown < n ? MORE : 0)) / Math.max(1, shown))));
     this.#more.hidden = n <= fit;
-    const left = `${n - fit} more`;
-    this.#more.textContent = this.#all ? "Fewer" : left;
+    const left = trN(n - fit, "{n} more", { n: n - fit });
+    this.#more.textContent = this.#all ? tr("Fewer") : left;
     this.#more.setAttribute("aria-expanded", String(this.#all));
     const rows = this.#list.slice(0, shown);
     const names = Math.min(narrow ? 64 : 110, Math.ceil(Math.max(0, ...this.#list.map((r) => this.#host.plot().measure(r.name.shown, `600 13px ${p.fontText}`)))) + 10);
@@ -285,10 +286,10 @@ export class Moment {
           if (beside.error) words.append(icon("errors"));
           words.append(el("b", null, this.#fitting(beside.texts, beside.when)), el("small", null, beside.when));
         } else if (presses) {
-          row.title = "Zoom to the item, for what this decoder read then";
+          row.title = tr("Zoom to the item, for what this decoder read then");
           row.addEventListener("click", () => this.#host.frame());
-          words.append(el("span", "quiet", "zoom in to read it"));
-        } else words.append(el("span", "quiet", "nothing"));
+          words.append(el("span", "quiet", tr("zoom in to read it")));
+        } else words.append(el("span", "quiet", tr("nothing")));
       } else if (r.kind === "wire") words.append(el("span", null, m.wires[r.at].did ?? ""));
       else words.append(el("b", null, this.#values.get(r.channel) ?? ""));
       return row;

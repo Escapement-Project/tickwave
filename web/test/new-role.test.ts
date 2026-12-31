@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { COLOURS, newLooks, roleName } from "../src/new-role.ts";
 import type { Role } from "../src/roles.ts";
+import { englishOf } from "../src/tr.ts";
 
 const role = (name: string, colour: Role["colour"] = null, dash: Role["dash"] = null): Role => ({ name, label: name, colour, weight: 0, dash });
 
@@ -20,7 +21,7 @@ test("a role's name comes from its label, as a paint takes it, and is none of th
 
 test("the looks offered are the shared table's", () => {
   assert.deepEqual(COLOURS.map(({ called, colour }) => ({ called, ...colour })), table.colours);
-  const faces = (of: string) => COLOURS.find((c) => c.called === of)!.colour;
+  const faces = (of: string) => COLOURS.find((c) => englishOf(c.called) === of)!.colour;
   for (const { name, roles, expect } of table.looks) {
     const there = roles.map((r) => role(r.name, typeof r.colour === "string" ? faces(r.colour) : (r.colour ?? null), r.dash ?? null));
     assert.deepEqual(newLooks(there).map(({ called, dash }) => ({ called, dash })), expect, name);

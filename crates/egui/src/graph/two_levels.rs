@@ -8,6 +8,7 @@ use egui::{Align2, FontSelection, Frame as Around, Id, Margin, Popup, Shape, Tex
 use escapement_tickwave_look::Edge;
 use escapement_tickwave_present::worked::End;
 use escapement_tickwave_view::readouts::{format_count, format_value};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use super::flags::put_over;
 use super::*;
@@ -17,11 +18,11 @@ use crate::modal;
 use crate::two_levels::{ENDS, Steps};
 use crate::{TwoLevels, cells};
 
-const ADD: &str = "Add the row";
-const CHANGE: &str = "Change the row";
-const SHUT: &str = "Shut";
+const ADD: Marked = tr_mark!("Add the row");
+const CHANGE: Marked = tr_mark!("Change the row");
+const SHUT: Marked = tr_mark!("Shut");
 /// Why what is typed is no level: a share isn't one here.
-const NO_LEVEL: &str = "Not a level, such as 0.8 V";
+const NO_LEVEL: Marked = tr_mark!("Not a level, such as 0.8 V");
 const WAITS: &str = "\u{2026}";
 
 /// The line's distance from the row's top, how tall its controls are, and how far apart its parts are.
@@ -287,7 +288,7 @@ struct Line {
     shut: Rect,
 }
 
-const WORDS: [&str; 2] = ["High from", "and low from"];
+const WORDS: [Marked; 2] = [tr_mark!("High from"), tr_mark!("and low from")];
 
 impl On<'_> {
     /// Where a level is on the trace's row: at its end, where it lies past the scale.
@@ -410,9 +411,9 @@ impl On<'_> {
 
     fn word(form: &TwoLevels, end: End) -> &'static str {
         match end {
-            _ if form.is_one() => "both",
-            End::High => "high",
-            End::Low => "low",
+            _ if form.is_one() => tr!("both"),
+            End::High => tr!("high"),
+            End::Low => tr!("low"),
         }
     }
 
@@ -531,7 +532,7 @@ impl On<'_> {
         }
         let line = self.line(ui, form);
         if let Some(words) = line.words {
-            for (at, says) in words.into_iter().zip(WORDS) {
+            for (at, says) in words.into_iter().zip(WORDS.map(of)) {
                 (ui.painter()).text(at, Align2::LEFT_CENTER, says, p.labels.clone(), p.ink_2);
             }
         }
@@ -560,7 +561,7 @@ impl On<'_> {
         };
         let figures = ENDS.map(|end| self.figure_width(ui, form, end));
         let wide = FIELD.max(figures[0].max(figures[1]) + 2.0 * PAD + 2.0);
-        let words = WORDS.map(|says| draw::text_width(ui.painter(), p, says, &p.labels));
+        let words = WORDS.map(|says| draw::text_width(ui.painter(), p, of(says), &p.labels));
         let make = modal::button_width(ui, Self::verb(form));
         let ends = to - TALL - APART - make;
         let least = [80.0, 2.0 * wide, words[0] + words[1], 6.0 * APART];
@@ -586,8 +587,8 @@ impl On<'_> {
 
     fn verb(form: &TwoLevels) -> &'static str {
         match form.changed() {
-            Some(_) => CHANGE,
-            None => ADD,
+            Some(_) => of(CHANGE),
+            None => of(ADD),
         }
     }
 
@@ -619,7 +620,7 @@ impl On<'_> {
             form.renamed();
         }
         ui.ctx()
-            .accesskit_node_builder(id, |node| node.set_label("Name"));
+            .accesskit_node_builder(id, |node| node.set_label(tr!("Name")));
         r.lost_focus() && KEYS.take(ui.ctx(), keys::FORM, Key::Enter)
     }
 
@@ -662,18 +663,18 @@ impl On<'_> {
             ui.ctx().request_repaint();
         }
         let label = match end {
-            End::High => "High from",
-            End::Low => "Low from",
+            End::High => tr!("High from"),
+            End::Low => tr!("Low from"),
         };
         ui.ctx().accesskit_node_builder(id, |node| {
             node.set_label(label);
             if wrong {
                 node.set_invalid(Invalid::True);
-                node.set_description(NO_LEVEL);
+                node.set_description(of(NO_LEVEL));
             }
         });
         if wrong {
-            r.show_tooltip_text(NO_LEVEL);
+            r.show_tooltip_text(of(NO_LEVEL));
         }
     }
 
@@ -694,13 +695,16 @@ impl On<'_> {
             return;
         }
         let count = form.count();
-        let (says, edges) = match count {
-            Some(1) => ("1".to_owned(), "edge"),
-            Some(n) => (format_count(i64::try_from(n).unwrap_or(i64::MAX)), "edges"),
-            None => (WAITS.to_owned(), "edges"),
+        let says = match count {
+            Some(1) => "1".to_owned(),
+            Some(n) => format_count(i64::try_from(n).unwrap_or(i64::MAX)),
+            None => WAITS.to_owned(),
         };
+        let edges = tr_n!(count.unwrap_or(2), "edge", "edges");
         // In the room of the widest, so that neither moves as the other changes.
-        let left = end.x - draw::text_width(painter, p, "edges", &p.labels);
+        let forms = [1_u64, 2, 5].map(|n| tr_n!(n, "edge", "edges"));
+        let widest = forms.map(|says| draw::text_width(painter, p, says, &p.labels));
+        let left = end.x - widest.into_iter().fold(0.0, f32::max);
         let word = pos2(left, end.y);
         painter.text(word, Align2::LEFT_CENTER, edges, p.labels.clone(), p.ink);
         let at = pos2(left - APART + 2.0, end.y);
@@ -710,7 +714,7 @@ impl On<'_> {
             self.id.with("two levels, edges"),
             Sense::hover(),
         );
-        let says = format!("{says} {edges}");
+        let says = tr_n!(count.unwrap_or(2), "{n} edge", "{n} edges", n = says);
         r.widget_info(|| WidgetInfo::labeled(egui::Role::Label, true, &says));
     }
 
@@ -727,7 +731,7 @@ impl On<'_> {
         let p = self.f.palette;
         let edge = Stroke::new(1.0, p.rule);
         let r = ui.interact(rect, self.id.with("two levels, shut"), Sense::click());
-        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, SHUT));
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, of(SHUT)));
         let ground = if r.hovered() { p.wash } else { p.raised };
         (ui.painter()).rect(rect, ROUND, ground, edge, StrokeKind::Inside);
         if r.has_focus() {
@@ -735,7 +739,7 @@ impl On<'_> {
             (ui.painter()).rect_stroke(rect, ROUND, ring, StrokeKind::Outside);
         }
         icons::sized(ui.painter(), (Mark::Shut, 14.0), rect.center(), p.ink);
-        r.on_hover_text(SHUT).clicked()
+        r.on_hover_text(of(SHUT)).clicked()
     }
 
     /// A dot on the trace at the sample that makes `edge`, where it says it is, and a line down to the

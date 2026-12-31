@@ -24,6 +24,7 @@ import type { Plot, PointMark, PulseMark } from "./render/plot.ts";
 import { lostIn } from "./render/row-trace.ts";
 import type { Tile, Track } from "./render/track.ts";
 import { lowerBound } from "./search.ts";
+import { type Marked, of, tr, trMark } from "./tr.ts";
 import {
   channelSampleTick,
   cut,
@@ -43,13 +44,22 @@ import {
 const REST_MS = 150;
 
 /** The reading where one pixel holds several edges, after its edges and its share of time high. */
-export const ZOOM_IN = "zoom in to measure";
+export const ZOOM_IN = trMark("zoom in to measure");
 /** The reading over samples an analog channel's instrument lost. */
-export const UNMEASURED = "unmeasured";
+export const UNMEASURED = trMark("unmeasured");
 /** The reading in a gap of a digital channel's lost edges. */
-export const EDGES_LOST = "edges lost";
+export const EDGES_LOST = trMark("edges lost");
 /** An overlaid row's reading of a trace that holds no value at the pointer. */
 export const NONE_READ = "–";
+const MEASURING = trMark("measuring…");
+
+export const LEVELS: readonly (string | Marked)[] = [trMark("low"), trMark("high")];
+
+/** A line of a reading as it is shown: one holds a level or a mark in English, to be told by. */
+export const saidRead = of;
+
+/** What `readAt` gives, in one line. */
+export const saidReads = ([first, second]: readonly string[]): string => (second === undefined ? saidRead(first) : tr("{first} to {second}", { first, second }));
 
 /** Bucket `k`'s level where it holds one throughout, as far as its duty says: 0 or 1, or null for
  * one that holds an edge, changes level, or lies outside the channel's kept span. */
@@ -65,7 +75,7 @@ export type Probed =
   | {
       readonly kind: "text";
       readonly row: number;
-      readonly lines: readonly string[];
+      readonly lines: readonly (string | Marked)[];
       readonly points?: readonly PointMark[];
       readonly traces?: readonly { readonly name: string; readonly colour: string; readonly dash: readonly number[] | null }[];
     }
@@ -269,7 +279,7 @@ export class Prober {
         if (!tl || tick < tl.start || tick >= tl.end || cc.kind !== "analog") return { line: NONE_READ, point: null };
         if (!inChannel(cc, tick)) return { line: NONE_READ, point: null };
         const at = analogAt(cc, tl, t0, t1, tick);
-        return at ? { line: at.reads.join(" to "), point: { row, tick: at.tick, lo: at.lo, hi: at.hi, trace: k } } : { line: NONE_READ, point: null };
+        return at ? { line: saidReads(at.reads), point: { row, tick: at.tick, lo: at.lo, hi: at.hi, trace: k } } : { line: NONE_READ, point: null };
       });
       this.#set({
         kind: "text",
@@ -282,7 +292,7 @@ export class Prober {
     }
     // A channel whose list is in pages, as the tile's span sees it.
     const c = spanned(track.channel, tile?.data.listed);
-    const text = (lines: string[]) => this.#set({ kind: "text", row, lines });
+    const text = (lines: (string | Marked)[]) => this.#set({ kind: "text", row, lines });
     // Where the instrument lost what the row would read, it says so, as the row shades it: past the
     // data a tile holds too, where samples were lost before the first or after the last.
     if (c.kind !== "unavailable" && lostIn(track.channel, track.layers()).some((g) => g.from <= tick && tick < g.to)) {
@@ -299,7 +309,7 @@ export class Prober {
     }
     if (c.kind === "analog") {
       const at = analogAt(c, tile, t0, t1, tick);
-      this.#set(at ? { kind: "text", row, lines: [at.reads.join(" to ")], points: [{ row, tick: at.tick, lo: at.lo, hi: at.hi }] } : null);
+      this.#set(at ? { kind: "text", row, lines: [saidReads(at.reads)], points: [{ row, tick: at.tick, lo: at.lo, hi: at.hi }] } : null);
       return false;
     }
     let pulse: Pulse | null = null;
@@ -396,7 +406,7 @@ export class Prober {
         );
       }, REST_MS);
     }
-    text([pulse.level ? "high" : "low", "measuring…"]);
+    text([LEVELS[pulse.level ? 1 : 0], MEASURING]);
     return true;
   }
 }

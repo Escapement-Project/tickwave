@@ -2,6 +2,7 @@
 // whole as it was and as it became, so putting it back leaves every other part as it is by then. Apart
 // from the page, so tests run it without the elements.
 
+import { tr } from "../web/src/tr.ts";
 import type { Sight } from "../web/src/elements/corner.ts";
 
 /** A change in words. */
@@ -49,7 +50,7 @@ export function cut(was: string, is: string): Cut {
 }
 
 const put = (text: string, at: number, out: string, into: string): string => {
-  if (!text.startsWith(out, at)) throw new Error("the sidecar has changed since");
+  if (!text.startsWith(out, at)) throw new Error(tr("the sidecar has changed since"));
   return text.slice(0, at) + into + text.slice(at + out.length);
 };
 

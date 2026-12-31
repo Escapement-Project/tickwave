@@ -5,6 +5,7 @@
 use eframe::egui::{Align2, Context, Id, Key, Label, Rect, Response, RichText, TextEdit, Ui};
 use escapement_tickwave_egui::sheet::{Sheet, Stands};
 use escapement_tickwave_egui::{Palette, Rooms};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::{Row, Shaping, in_unit, say_unreadable};
 use crate::capture_words::{channel_about, remove_label};
@@ -20,12 +21,26 @@ pub enum AtSheet {
     Levels(usize),
 }
 
-/// The words of the times' fields, before and after the channel's name for a screen reader, and what
-/// each says while it is empty.
-const TIMES: [(&str, &str, &str, &str); 3] = [
-    ("Moved by", "Move", "by", "0"),
-    ("Keep from", "Keep", "from", "its start"),
-    ("Keep to", "Keep", "to", "its end"),
+/// A time's field: its words, what a screen reader calls it of the channel `name`, and what it says
+/// while it is empty.
+type Time = (Marked, fn(&str) -> String, Option<Marked>);
+
+const TIMES: [Time; 3] = [
+    (
+        tr_mark!("Moved by"),
+        |name| tr!("Move {name} by", name),
+        None,
+    ),
+    (
+        tr_mark!("Keep from"),
+        |name| tr!("Keep {name} from", name),
+        Some(tr_mark!("its start")),
+    ),
+    (
+        tr_mark!("Keep to"),
+        |name| tr!("Keep {name} to", name),
+        Some(tr_mark!("its end")),
+    ),
 ];
 
 /// The sheet that is open, and what it stands by as that was last drawn.
@@ -129,11 +144,15 @@ impl Shaping {
             }
             ui.horizontal(|ui| {
                 if !row.analog {
-                    let change = ui.button("Change its levels\u{2026}");
-                    named(ui, &change, &format!("Change the levels of {}", row.source));
+                    let change = ui.button(tr!("Change its levels\u{2026}"));
+                    named(
+                        ui,
+                        &change,
+                        &tr!("Change the levels of {name}", name = row.source),
+                    );
                     changes = change.clicked();
                 }
-                let remove = ui.button("Remove");
+                let remove = ui.button(tr!("Remove"));
                 named(ui, &remove, &remove_label(&row.source));
                 removes = remove.clicked();
             });
@@ -176,12 +195,12 @@ impl Shaping {
 /// with other text than it had.
 fn fields(ui: &mut Ui, p: &Palette, row: &mut Row) -> bool {
     let mut left = false;
-    for (i, (words, before, after, empty)) in TIMES.into_iter().enumerate() {
+    for (i, (words, called, empty)) in TIMES.into_iter().enumerate() {
         let edit = TextEdit::singleline(&mut row.times[i]).font(p.figures.clone());
-        let hint = RichText::new(empty).font(p.figures.clone());
+        let hint = RichText::new(empty.map_or("0", of)).font(p.figures.clone());
         let edit = edit.hint_text(hint).align(Align2::LEFT_CENTER);
-        let edit = look::field(ui, words, edit);
-        named(ui, &edit, &format!("{before} {} {after}", row.source));
+        let edit = look::field(ui, of(words), edit);
+        named(ui, &edit, &called(&row.source));
         say_unreadable(ui, &edit, row.unreadable[i]);
         if edit.lost_focus() {
             left |= row.times[i] != row.written[i];
@@ -191,8 +210,8 @@ fn fields(ui: &mut Ui, p: &Palette, row: &mut Row) -> bool {
         }
     }
     if row.analog {
-        let edit = TextEdit::singleline(&mut row.unit).hint_text("none");
-        look::field(ui, "Unit", edit);
+        let edit = TextEdit::singleline(&mut row.unit).hint_text(tr!("none"));
+        look::field(ui, tr!("Unit"), edit);
     }
     left
 }

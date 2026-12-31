@@ -8,12 +8,13 @@
 // persistence view's fold runs beside them over the same bytes, in slices of its own, fed by its
 // view's decode session where it needs decoded items.
 
-import init, { DecodeFile, Decoders, DecodeSession, PersistSession, matches, rank, typedTime } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
+import init, { DecodeFile, Decoders, DecodeSession, PersistSession, matches, rank, speak, typedTime } from "../../../crates/decode-wasm/pkg/escapement_tickwave_decode_wasm.js";
 import { readFailed } from "../insist.ts";
-import { moduleAt } from "../module.ts";
+import { loaderOf } from "../module.ts";
 import { aborted, named, RETRY_MS } from "../source.ts";
 import "./external.ts";
 import { Posted } from "./posted.ts";
+import { speakAsThePage, tr } from "../tr.ts";
 import { FileBytes, followed, HttpBytes, openFresh, pastEnd, type Bytes, type Fetch } from "../wasm/bytes.ts";
 import type { FileTail } from "../wasm/client.ts";
 import { FIRST_READ } from "../wasm/protocol.ts";
@@ -73,8 +74,7 @@ const ROUNDS = 8;
 let panic: string | null = null;
 // By import.meta.url, never self.location: a page on another origin runs this module from a blob
 // of its own, so self.location is that blob.
-const module = moduleAt(new URL("./tickwave-decode.wasm", import.meta.url));
-const load = async () => init({ module_or_path: await module() });
+const load = loaderOf(new URL("./tickwave-decode.wasm", import.meta.url), init, speak);
 
 interface Counts {
   ahead: { requests: number; bytes: number };
@@ -133,7 +133,7 @@ function syncHttp(url: string, http: HttpBytes, timeout: number, counts: Counts,
     try {
       x.send();
     } catch (e) {
-      throw named("TickwaveNetworkError", `${name}: no answer for bytes ${from} to ${to} (${message(e)})`);
+      throw named("TickwaveNetworkError", tr("{file}: no answer for bytes {from} to {to} ({why})", { file: name, from, to, why: message(e) }));
     }
     counts.sync.requests++;
     counts.sync.bytes += (x.response as ArrayBuffer | null)?.byteLength ?? 0;
@@ -173,10 +173,10 @@ function syncHttp(url: string, http: HttpBytes, timeout: number, counts: Counts,
     }
     if (x.status !== 206) throw named("TickwaveHttpError", `${name}: HTTP ${x.status}`);
     const encoding = x.getResponseHeader("content-encoding");
-    if (encoding && encoding !== "identity") throw new Error(`${name}: the server compresses it (${encoding}), so its byte ranges are unreliable`);
+    if (encoding && encoding !== "identity") throw new Error(`${name}: ${tr("the server compresses it ({encoding}), so its byte ranges are unreliable", { encoding })}`);
     const range = /^bytes (\d+)-/.exec(x.getResponseHeader("content-range") ?? "");
-    if (range && Number(range[1]) !== from) throw new Error(`${name}: asked for bytes from ${from}, got ${range[1]}`);
-    if (bytes.length !== to - from) throw new Error(`${name}: asked for bytes ${from} to ${to}, got ${bytes.length}`);
+    if (range && Number(range[1]) !== from) throw new Error(`${name}: ${tr("asked for bytes from {from}, got {got}", { from, got: range[1] })}`);
+    if (bytes.length !== to - from) throw new Error(`${name}: ${tr("asked for bytes {from} to {to}, got {got}", { from, to, got: bytes.length })}`);
     return bytes;
   };
 }
@@ -189,11 +189,11 @@ function syncFile(file: File, counts: Counts) {
     try {
       bytes = reader.readAsArrayBuffer(file.slice(from, to));
     } catch (e) {
-      throw new Error(`${file.name} could not be read: it may have changed or moved since it was chosen (${message(e)})`);
+      throw new Error(tr("{file} could not be read: it may have changed or moved since it was chosen ({why})", { file: file.name, why: message(e) }));
     }
     counts.sync.requests++;
     counts.sync.bytes += bytes.byteLength;
-    if (bytes.byteLength !== to - from) throw new Error(`${file.name} ended early: it may have changed since it was chosen`);
+    if (bytes.byteLength !== to - from) throw new Error(tr("{file} ended early: it may have changed since it was chosen", { file: file.name }));
     return new Uint8Array(bytes);
   };
 }
@@ -208,7 +208,8 @@ function aheadFetch(timeout: number, counts: Counts): Fetch {
     return followed(await fetch(url, { cache: "no-store", ...init, signal }), async (chunk) => {
       const got = await chunk.catch((e: unknown) => {
         if (init.signal?.aborted) throw aborted();
-        throw named("TickwaveNetworkError", `${decodeURIComponent(new URL(url).pathname.split("/").pop() ?? url)}: the answer stopped (${message(e)})`);
+        const file = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? url);
+        throw named("TickwaveNetworkError", tr("{file}: the answer stopped ({why})", { file, why: message(e) }));
       });
       counts.ahead.bytes += got.value?.byteLength ?? 0;
       return got;
@@ -1438,6 +1439,7 @@ async function handle(m: DecodeRequest, signal: AbortSignal): Promise<unknown> {
   }
 }
 
+speakAsThePage();
 scope.onmessage = (e) => {
   const m = e.data;
   if (m.op === "abort") running.get(m.id)?.abort();

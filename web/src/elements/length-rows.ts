@@ -6,6 +6,7 @@ import type { LengthDots, LengthRow, Pulse } from "../render/lengths.ts";
 import type { Plot } from "../render/plot.ts";
 import { channelM, isAbort, readingStep, type RecordingInfo } from "../source.ts";
 import type { Loaded } from "./base.ts";
+import { tr } from "../tr.ts";
 
 /** How far from a dot the pointer may be, and a finger, in CSS pixels. */
 const REACH = 7;
@@ -120,7 +121,7 @@ export class LengthRows {
       if (signal.aborted) return got?.masks.close();
       row.dots?.masks.close();
       row.dots = got;
-      row.says = got ? null : "no pulses";
+      row.says = got ? null : tr("no pulses");
     } catch (e) {
       if (isAbort(e)) return;
       row.says = e instanceof Error ? e.message : String(e);
@@ -148,7 +149,8 @@ export class LengthRows {
     if (!found || !info) return null;
     const { high, ticks, from } = found.pulse;
     const long = formatSourceInterval(ticks, info.timebase, channelM(info.channels[found.channel]));
-    return `${high ? "high" : "low"} for ${long}, from ${formatInterval(from, info.timebase, readingStep(info))}`;
+    const said = { time: long, from: formatInterval(from, info.timebase, readingStep(info)) };
+    return high ? tr("high for {time}, from {from}", said) : tr("low for {time}, from {from}", said);
   }
 
   /** The pointer is at `spot` in a row, or in none. Looks for the pulse there, one search at a time. */

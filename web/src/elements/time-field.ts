@@ -5,9 +5,10 @@ import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
 import { readingStep, type RecordingInfo } from "../source.ts";
 import { toTicks, typedTime } from "../time.ts";
+import { trMark } from "../tr.ts";
 
 /** What is said of one that can't be read. */
-export const NO_TIME = 'Write a time as "12.4 ms"';
+export const NO_TIME = trMark('Write a time as "12.4 ms"');
 
 export const timeIn = (info: RecordingInfo, tick: number) => formatInterval(Math.round(tick), info.timebase, readingStep(info));
 

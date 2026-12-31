@@ -3,6 +3,7 @@
 //! (`web/src/two-clocks.ts`), both held to testdata/view/two-clocks.json.
 
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_words::tr;
 
 /// Where a recording lies on the merge's axis: its tick `x` at `align + floor(x × stretch)`. Its ticks
 /// are the merge's, as long as its clock says they are.
@@ -117,12 +118,15 @@ pub fn drift_text(stretch: Ratio) -> String {
     let (tenths, whole, hundredths) = (of(10_000_000), of(1_000_000), of(10_000));
     let far = match (tenths, whole) {
         _ if n == d => return String::new(),
-        (0, _) => "under 0.1 ppm".to_owned(),
+        (0, _) => tr!("under 0.1 ppm").to_owned(),
         (..10_000, _) => format!("{}.{} ppm", tenths / 10, tenths % 10),
         (_, ..10_000) => format!("{},{:03} ppm", whole / 1000, whole % 1000),
         _ => format!("{}.{:02} %", hundredths / 100, hundredths % 100),
     };
-    format!("{far} {}", if n > d { "slow" } else { "fast" })
+    match n > d {
+        true => tr!("{amount} slow", amount = far),
+        false => tr!("{amount} fast", amount = far),
+    }
 }
 
 #[cfg(test)]

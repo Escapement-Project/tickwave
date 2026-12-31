@@ -4,6 +4,7 @@
 
 use egui::layers::ShapeIdx;
 use egui::{EventFilter, Rangef};
+use escapement_tickwave_words::tr;
 
 use super::*;
 use crate::cells;
@@ -499,9 +500,9 @@ impl<'a> Graph<'a> {
             ));
             let g = ui.interact(rect, id.with(("row grip", b.channels[0])), Sense::drag());
             g.widget_info(|| {
-                WidgetInfo::labeled(egui::Role::Group, true, format!("Move {}", b.name))
+                WidgetInfo::labeled(egui::Role::Group, true, tr!("Move {name}", name = b.name))
             });
-            (ui.ctx()).accesskit_node_builder(g.id, |n| n.set_role_description("move grip"));
+            (ui.ctx()).accesskit_node_builder(g.id, |n| n.set_role_description(tr!("move grip")));
             if g.drag_started() {
                 g.request_focus();
             }
@@ -865,9 +866,14 @@ fn grip_said(ui: &mut Ui, name: &str) {
     // As `on_hover_text` lays a tooltip out, in the font its words take.
     ui.set_max_width(ui.spacing().tooltip_width);
     let font = egui::FontSelection::Default.resolve(ui.style());
-    let keys = match keyboard::draws_arrows(ui, &font) {
-        true => "\u{2191} or \u{2193}",
-        false => "the up or down arrow",
-    };
-    ui.label(format!("Move {name}: drag it up or down, or press {keys}"));
+    ui.label(match keyboard::draws_arrows(ui, &font) {
+        true => tr!(
+            "Move {name}: drag it up or down, or press \u{2191} or \u{2193}",
+            name
+        ),
+        false => tr!(
+            "Move {name}: drag it up or down, or press the up or down arrow",
+            name
+        ),
+    });
 }

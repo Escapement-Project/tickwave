@@ -3,6 +3,7 @@
 
 use eframe::egui::{Label, Ui};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{of, tr};
 
 use super::storing::RATE_MISSING;
 use super::{Shaping, Storing};
@@ -30,8 +31,10 @@ impl Shaping {
         if self.rate_missing {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(look::quiet(ui, RATE_MISSING));
-                let give = ui.add_enabled_ui(idle, |ui| link(ui, p, "Give it…")).inner;
+                ui.label(look::quiet(ui, of(RATE_MISSING)));
+                let give = ui
+                    .add_enabled_ui(idle, |ui| link(ui, p, tr!("Give it…")))
+                    .inner;
                 if give.clicked() {
                     self.storing = Some(Storing::Rate);
                 }

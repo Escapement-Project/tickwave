@@ -14,6 +14,7 @@ use escapement_tickwave_present::decoding::{Had, Running};
 use escapement_tickwave_present::find::RowsOf;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_words::tr;
 
 use super::Scene;
 use super::rows::Key as RowKey;
@@ -418,7 +419,7 @@ impl Reel {
     fn bar(&mut self, ui: &Ui, id: Id, at: Rect, total: f64) -> Option<f64> {
         let (thumb, rest) = self.thumb(at, total)?;
         let r = ui.interact(at, id, Sense::click_and_drag());
-        r.widget_info(|| WidgetInfo::slider(true, self.now, "Where in the list"));
+        r.widget_info(|| WidgetInfo::slider(true, self.now, tr!("Where in the list")));
         if !r.is_pointer_button_down_on() {
             self.held = None;
             return None;

@@ -12,6 +12,7 @@ use egui::{
 use escapement_tickwave_decode::grouped;
 use escapement_tickwave_present::moment::wire_did;
 use escapement_tickwave_view::{Answer, ChannelKind};
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::{Did, Inks, link};
 use crate::cells::{cut, cut_name};
@@ -223,8 +224,8 @@ impl Drawing<'_> {
         if !all {
             let left = rows.len() - shows;
             let says = match left {
-                0 => "Fewer".to_owned(),
-                left => format!("{} more", grouped(left as u64)),
+                0 => tr!("Fewer").to_owned(),
+                left => tr_n!(left, "{n} more", n = grouped(left as u64)),
             };
             let size = vec2(self.wide(ui, &says, &self.inks.name) + 8.0, MORE);
             let rect = Rect::from_min_size(pos2(at.x, bottom), size);
@@ -276,7 +277,13 @@ impl Drawing<'_> {
         let end = Align2::RIGHT_CENTER;
         let long = painter.text(long, end, &self.m.says, inks.small.clone(), p.ink_2);
         let room = long.left() - GAP - at.x;
-        let (title, _) = cut(painter, "At the same moment", &inks.name, p.ink_2, room);
+        let (title, _) = cut(
+            painter,
+            tr!("At the same moment"),
+            &inks.name,
+            p.ink_2,
+            room,
+        );
         let mut x = at.x + title.size().x + 16.0;
         painter.galley(pos2(at.x, y - title.size().y / 2.0), title, p.ink_2);
         for wire in all.iter().filter_map(|r| match r {
@@ -469,10 +476,10 @@ impl Drawing<'_> {
             Row::Beside(b) => {
                 let found = &b.found;
                 if b.counted {
-                    return plain("zoom in to read it".to_owned());
+                    return plain(tr!("zoom in to read it").to_owned());
                 }
                 if found.item.is_none() {
-                    return plain("nothing".to_owned());
+                    return plain(tr!("nothing").to_owned());
                 }
                 let when = match found.when.is_empty() {
                     true => 0.0,
@@ -513,8 +520,10 @@ impl Drawing<'_> {
                 .map(|(n, u)| (n.to_owned(), u.to_owned()))
         };
         match (unit(&low), unit(&high)) {
-            (Some((n, a)), Some((_, b))) if a == b => format!("{n} to {high}"),
-            _ => format!("{low} to {high}"),
+            (Some((n, a)), Some((_, b))) if a == b => {
+                tr!("{first} to {second}", first = n, second = high)
+            }
+            _ => tr!("{first} to {second}", first = low, second = high),
         }
     }
 
@@ -541,7 +550,7 @@ impl Drawing<'_> {
         let goes = matches!(row, Row::Beside(b) if b.found.item.is_some() || b.counted);
         let sense = if goes { Sense::click() } else { Sense::hover() };
         let r = ui.interact(line, salt, sense);
-        let wrong = if says.wrong { "an error" } else { "" };
+        let wrong = if says.wrong { tr!("an error") } else { "" };
         let said = [name.whole, &says.text, &says.when, wrong];
         let said: Vec<&str> = said.into_iter().filter(|s| !s.is_empty()).collect();
         let role = if goes { Role::Button } else { Role::Label };
@@ -607,7 +616,7 @@ impl Drawing<'_> {
             });
         }
         if matches!(row, Row::Beside(b) if b.counted) {
-            r.on_hover_text("Zoom to the item, for what this decoder read then");
+            r.on_hover_text(tr!("Zoom to the item, for what this decoder read then"));
         } else if short {
             let name = self.name(row).whole;
             r.on_hover_text(format!("{name}\n{} {}", says.text, says.when).trim_end());

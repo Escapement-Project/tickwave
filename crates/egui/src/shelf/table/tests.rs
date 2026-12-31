@@ -35,7 +35,7 @@ fn plain(s: &str) -> String {
 fn says(cells: &[Cell]) -> String {
     let says: Vec<String> = (cells.iter())
         .filter(|c| !c.says.is_empty())
-        .map(|c| plain(&c.says))
+        .map(|c| plain(c.says.english()))
         .collect();
     says.join(" | ")
 }
@@ -228,9 +228,9 @@ fn periods_from_fall_to_fall_are_named_so() {
         let cells = cells(&wire(), (Some(&read), None), (true, falls), TB);
         cells.last().unwrap().says.clone()
     };
-    assert_eq!(digital_heads(false)[1], "rises");
+    assert_eq!(digital_heads(false)[1].english(), "rises");
     assert_eq!(last(false), "fewer than two rising edges");
-    assert_eq!(digital_heads(true)[1], "falls");
+    assert_eq!(digital_heads(true)[1].english(), "falls");
     assert_eq!(last(true), "fewer than two falling edges");
 }
 
@@ -273,7 +273,11 @@ fn a_columns_room_holds_every_figure_over_a_stretch_as_long_or_shorter() {
             let read = did(4, 2, Some(periods([n, n], (1, 1), n)));
             let cells = cells(&wire(), (Some(&read), None), BOTH, tb);
             for (cell, room) in cells.iter().zip(&room) {
-                assert!(len(&cell.says) <= len(room), "{} in {room}", cell.says);
+                assert!(
+                    len(cell.says.english()) <= len(room),
+                    "{} in {room}",
+                    cell.says.english()
+                );
             }
             n = n * 7 + 3;
         }
@@ -289,7 +293,11 @@ fn a_columns_room_holds_every_figure_over_a_stretch_as_long_or_shorter() {
         let of = figures(1, [v, v, v, v / 1000.0]);
         let cells = cells(&i, (Some(&read), Some(&of)), BOTH, TB);
         for (cell, room) in cells.iter().zip(&room) {
-            assert!(len(&cell.says) <= len(room), "{} in {room}", cell.says);
+            assert!(
+                len(cell.says.english()) <= len(room),
+                "{} in {room}",
+                cell.says.english()
+            );
         }
     }
     assert_eq!(widest_analog(&i, Some(range), false).len(), 1);

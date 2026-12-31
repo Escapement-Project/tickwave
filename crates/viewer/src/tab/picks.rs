@@ -1,17 +1,17 @@
 //! What the reader picks in a file dialog, or drops, and what is then done with it.
 
-use std::borrow::Cow;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Stopped;
 use escapement_tickwave_desktop::rfd::AsyncFileDialog;
+use escapement_tickwave_words::{of, tr};
 
 use super::Tab;
 use crate::capture::{Capture, Offer};
 use crate::dialog::{Dialog, OPENS, Picked, Wants};
-use crate::files::{self, Added, SIDECAR_ALONE, Taken};
+use crate::files::{self, Added, Refusal, SIDECAR_ALONE, Taken};
 use crate::folders::{filename, folder_name, own_files};
 use crate::jobs::{landed, start};
 use crate::navigation::OpenAt;
@@ -31,11 +31,7 @@ impl Tab {
 
     /// What the annotations dropped, the files at `paths`, are called, and why they don't go with what
     /// is shown, where they don't; `folder` names the one they are all of. Not of other files.
-    pub fn refused(
-        &self,
-        paths: &[PathBuf],
-        folder: Option<&str>,
-    ) -> Option<(String, Cow<'static, str>)> {
+    pub fn refused(&self, paths: &[PathBuf], folder: Option<&str>) -> Option<(String, Refusal)> {
         let names: Vec<String> = paths.iter().map(|p| filename(p)).collect();
         match self.taken(&names) {
             Taken::Refuse(say) if files::only_sidecars(&names) => {
@@ -51,7 +47,7 @@ impl Tab {
         match own_files(folder) {
             Ok(files) => Some((files, folder_name(folder))),
             Err(why) => {
-                let why = format!("Could not read {}: {why}", folder.display());
+                let why = tr!("Could not read {file}: {why}", file = folder.display(), why);
                 self.unopen(filename(folder), why);
                 None
             }
@@ -74,7 +70,7 @@ impl Tab {
     pub fn ask(&mut self, wants: Wants, picked: io::Result<Picked>) {
         match picked {
             Ok(picked) => self.dialog = Some(Dialog { wants, picked }),
-            Err(why) => self.error = Some(format!("Could not show the file dialog: {why}")),
+            Err(why) => self.error = Some(tr!("Could not show the file dialog: {why}", why)),
         }
     }
 
@@ -82,11 +78,11 @@ impl Tab {
     /// or where `add`, to merge with the recording shown.
     pub fn pick_files(&mut self, ctx: &Context, frame: &eframe::Frame, add: bool) {
         let title = match add {
-            true => "Add a capture or recording to merge with this one",
-            false => "Open tickwave recordings or a capture",
+            true => tr!("Add a capture or recording to merge with this one"),
+            false => tr!("Open tickwave recordings or a capture"),
         };
         let dialog = (self.file_dialog(frame, title))
-            .add_filter("tickwave recording, sidecar, capture or zip", &OPENS);
+            .add_filter(tr!("tickwave recording, sidecar, capture or zip"), &OPENS);
         let picked = picker::pick_files(ctx, dialog);
         self.ask(Wants::Files { add }, picked.map(Picked::Several));
     }
@@ -94,8 +90,8 @@ impl Tab {
     /// A folder whose own files to open, or where `add`, to merge with the recording shown.
     pub fn pick_folder(&mut self, ctx: &Context, frame: &eframe::Frame, add: bool) {
         let title = match add {
-            true => "Add a Saleae export's folder to merge with this one",
-            false => "Open a folder of tickwave recordings, or a Saleae export",
+            true => tr!("Add a Saleae export's folder to merge with this one"),
+            false => tr!("Open a folder of tickwave recordings, or a Saleae export"),
         };
         let picked = picker::pick_folder(ctx, self.file_dialog(frame, title));
         self.ask(Wants::Folder { add }, picked.map(Picked::One));
@@ -105,24 +101,24 @@ impl Tab {
         let Some(capture) = self.capture.as_ref().map(|capture| capture.source.clone()) else {
             return;
         };
-        let dialog = (self.file_dialog(frame, "Open annotations for this capture"))
-            .add_filter("Annotation sidecar", &["toml"]);
+        let dialog = (self.file_dialog(frame, tr!("Open annotations for this capture")))
+            .add_filter(tr!("Annotation sidecar"), &["toml"]);
         let picked = picker::pick_file(ctx, dialog);
         self.ask(Wants::Annotations(capture), picked.map(Picked::One));
     }
 
     /// A recording whose channels' names and order and decoders the capture shaped takes.
     pub fn pick_setup(&mut self, ctx: &Context, frame: &eframe::Frame) {
-        let dialog = (self.file_dialog(frame, "Take names and decoders from a recording"))
-            .add_filter("tickwave recording", &["tickwave"]);
+        let dialog = (self.file_dialog(frame, tr!("Take names and decoders from a recording")))
+            .add_filter(tr!("tickwave recording"), &["tickwave"]);
         let picked = picker::pick_file(ctx, dialog);
         self.ask(Wants::Setup, picked.map(Picked::One));
     }
 
     /// A WASM module, whose decoders the list of rows then offers.
     pub fn pick_module(&mut self, ctx: &Context, frame: &eframe::Frame) {
-        let dialog = (self.file_dialog(frame, "Load a module of decoders"))
-            .add_filter("WASM module", &["wasm"]);
+        let dialog = (self.file_dialog(frame, tr!("Load a module of decoders")))
+            .add_filter(tr!("WASM module"), &["wasm"]);
         let picked = picker::pick_file(ctx, dialog);
         self.ask(Wants::Module, picked.map(Picked::One));
     }
@@ -131,9 +127,9 @@ impl Tab {
     /// `<stem>-repaired.tickwave`.
     pub fn pick_repair(&mut self, ctx: &Context, frame: &eframe::Frame, from: PathBuf) {
         let stem = from.file_stem().unwrap_or_default().to_string_lossy();
-        let mut dialog = (self.file_dialog(frame, "Save a repaired copy"))
+        let mut dialog = (self.file_dialog(frame, tr!("Save a repaired copy")))
             .set_file_name(format!("{stem}-repaired.tickwave"))
-            .add_filter("tickwave recording", &["tickwave"]);
+            .add_filter(tr!("tickwave recording"), &["tickwave"]);
         if let Some(folder) = from.parent() {
             dialog = dialog.set_directory(folder);
         }
@@ -152,7 +148,7 @@ impl Tab {
         match answer {
             Ok(Some(paths)) => self.picked(shared, ctx, wants, paths),
             Ok(None) => {}
-            Err(Stopped) => self.error = Some("The file dialog stopped.".into()),
+            Err(Stopped) => self.error = Some(tr!("The file dialog stopped.").into()),
         }
     }
 
@@ -242,7 +238,7 @@ impl Tab {
             }
             Taken::Convert => match files::capture(&names, folder.as_deref()) {
                 Ok(chosen) => self.convert(shared, ctx, (chosen, items), target),
-                Err(say) => self.unopen(together, say.into()),
+                Err(say) => self.unopen(together, say),
             },
             Taken::Unzip { zips, rest } => {
                 self.unzip(shared, ctx, &items, (&zips, &rest), folder, false);
@@ -250,7 +246,7 @@ impl Tab {
                     unzipping.target = target;
                 }
             }
-            Taken::Refuse(say) => self.unopen(together, say.into()),
+            Taken::Refuse(say) => self.unopen(together, say),
         }
     }
 
@@ -289,7 +285,10 @@ impl Tab {
             }
             Ok(Err(words)) => self.not_unzipped(shared, unzipping, words),
             Err(Stopped) => {
-                let words = format!("Unzipping {} stopped without an answer.", unzipping.names);
+                let words = tr!(
+                    "Unzipping {name} stopped without an answer.",
+                    name = unzipping.names
+                );
                 self.not_unzipped(shared, unzipping, words);
             }
         }
@@ -335,14 +334,14 @@ impl Tab {
                 return self.unzip(shared, ctx, &items, (&zips, &rest), folder, true);
             }
             Added::Refuse(say) => {
-                self.error = Some(say.into());
+                self.error = Some(say.says.into());
                 return;
             }
             Added::Join {
                 capture: Some(Err(say)),
                 ..
             } => {
-                self.error = Some(say.into());
+                self.error = Some(of(say).into());
                 return;
             }
             Added::Join {

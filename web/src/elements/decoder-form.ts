@@ -14,12 +14,13 @@ import { covering, lacking } from "./lines.ts";
 import { passLine } from "./pass-line.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
 import { hides, placeEntries, type RowPlace } from "./row-place.ts";
-import { settingField, settingFrom, settingText, settingWords } from "./setting-field.ts";
+import { settingField, settingText, settingWords } from "./setting-field.ts";
 import { putEntries } from "./sheet.ts";
 import { whyNone } from "./why-none.ts";
+import { tr, trN } from "../tr.ts";
 
 /** What takes a decoder's analysis off. */
-export const takesOff = (label: string) => ({ label: "Take it off", title: `Take off ${label}, and every decoder that reads it` });
+export const takesOff = (label: string) => ({ label: tr("Take it off"), title: tr("Take off {name}, and every decoder that reads it", { name: label }) });
 
 export interface DecoderFormHost {
   /** The analyses as bound, the aliases, and each pass's progress, as last told. */
@@ -101,9 +102,9 @@ const citedId = (citation: string) => citation.split("/")[0];
 const channelOptions = (a: Analyses, names: Names): HTMLOptionElement[] =>
   a.channels.map((c, k) => {
     const n = a.edges[k] ?? null;
-    const counted = n === null ? "" : ` (${n.toLocaleString("en-US")} ${n === 1 ? "edge" : "edges"})`;
+    const counted = (name: string) => (n === null ? name : trN(n, "{name} ({n} edge)", "{name} ({n} edges)", { name, n: n.toLocaleString("en-US") }));
     const { shown, whole } = names.of(c);
-    return optionOf({ shown: shown + counted, whole: whole + counted }, c);
+    return optionOf({ shown: counted(shown), whole: counted(whole) }, c);
   });
 
 /** A wire or a setting, and what its decoder says of it. */
@@ -273,7 +274,7 @@ export class DecoderForm {
     const tables = this.#tables;
     if (tables.length === 1) out.push(this.#naming(a, tables[0].table));
     const from = tables.map(({ table }) => moduleOf(table.decoder)).find((f) => f !== undefined);
-    if (from !== undefined) out.push(el("p", "quiet line", `from ${from}`));
+    if (from !== undefined) out.push(el("p", "quiet line", tr("from {from}", { from: from })));
     if (info) {
       const why = whyNone(info.inputs, a.channels, a.edges, this.#host.names.shown);
       const decoded = el("p", "quiet line figures");
@@ -290,7 +291,7 @@ export class DecoderForm {
       const reads = Object.values(inputs).find((i) => typeof i !== "string");
       if (reads) {
         const up = tables.find((x) => x.table.id === reads.analysis)?.table.label ?? a.analyses.find((x) => x.id === reads.analysis)?.label ?? reads.analysis;
-        out.push(el("p", "quiet reads", `reads ${up}`));
+        out.push(el("p", "quiet reads", tr("reads {read}", { read: up })));
       } else if (decoder?.wire) {
         const wires = el("div", "wires");
         this.#wires(wires, a, t, decoder, name, inputs);
@@ -307,7 +308,7 @@ export class DecoderForm {
     }
     const more = this.#moreOf(info, aliases, does);
     if (more) out.push(more);
-    const status = el("div", "status", this.#refused === null ? "" : `Not done: ${this.#refused}`);
+    const status = el("div", "status", this.#refused === null ? "" : tr("Not done: {why}", { why: this.#refused }));
     status.setAttribute("aria-live", "polite");
     status.hidden = this.#refused === null;
     out.push(status);
@@ -330,7 +331,7 @@ export class DecoderForm {
     const line = el("div", "which");
     const either = el("div", "either");
     either.setAttribute("role", "group");
-    either.setAttribute("aria-label", "Settings");
+    either.setAttribute("aria-label", tr("Settings"));
     const way = (words: string, key: string, on: boolean, off: boolean, press: () => void) => {
       const b = el("button", null, words);
       Object.assign(b, { type: "button", ariaPressed: String(on) });
@@ -340,16 +341,16 @@ export class DecoderForm {
       return b;
     };
     either.append(
-      way("the recording's", "form theirs", differing.length === 0, false, () => {
+      way(tr("the recording's"), "form theirs", differing.length === 0, false, () => {
         this.#yours.set(info.id, Object.fromEntries(differing.map((s) => [s.name, settingText(s)])));
-        this.#give(Object.fromEntries(differing.map((s) => [s.name, settingFrom(s, s.recorded!)])));
+        this.#give(Object.fromEntries(differing.map((s) => [s.name, s.recorded])));
       }),
-      way("yours", "form yours", differing.length > 0, differing.length === 0 && !kept, () => {
+      way(tr("yours"), "form yours", differing.length > 0, differing.length === 0 && !kept, () => {
         this.#yours.delete(info.id);
         this.#give(kept!);
       }),
     );
-    line.append(el("span", null, "Settings"), either);
+    line.append(el("span", null, tr("Settings")), either);
     return line;
   }
 
@@ -389,7 +390,7 @@ export class DecoderForm {
         select.dataset.key = `form ${t} lines ${run.name}`;
         const label = el("label", null, run.name);
         select.id = label.htmlFor = `form-${t}-lines-${run.name}`;
-        select.append(...run.counts.map((n) => new Option(n === 0 ? "none" : String(n), String(n))));
+        select.append(...run.counts.map((n) => new Option(n === 0 ? tr("none") : String(n), String(n))));
         select.value = String(count);
         select.addEventListener("change", () => {
           const chosen = (this.#lines[`${t} ${run.name}`] = Number(select.value));
@@ -408,7 +409,7 @@ export class DecoderForm {
       const label = el("label", null, p.called);
       label.htmlFor = select.id = `form-${t}-port-${p.name}`;
       if (p.about) label.title = p.about;
-      const none = new Option("none", "");
+      const none = new Option(tr("none"), "");
       none.disabled = !p.optional;
       select.append(none, ...channelOptions(a, this.#host.names));
       select.value = typeof chosen === "string" ? chosen : "";
@@ -456,9 +457,9 @@ export class DecoderForm {
         this.draw(key);
       },
     });
-    cell.append(label, field, el("span", "default", `default ${settingWords(s.defaultText ?? s.default)}`));
+    cell.append(label, field, el("span", "default", tr("default {value}", { value: settingWords(s.defaultText ?? s.default) })));
     // Where the analysis as bound differs from the recording's tables, their value.
-    if (s.recorded !== null && s.recorded !== undefined) cell.append(el("span", "default recorded", `recording's: ${s.recorded}`));
+    if (s.recorded !== null && s.recorded !== undefined) cell.append(el("span", "default recorded", tr("recording's: {value}", { value: settingWords(s.recorded) })));
     return cell;
   }
 
@@ -466,7 +467,7 @@ export class DecoderForm {
   #naming(a: Analyses, table: Analysis): HTMLElement {
     const own = a.decoders.find((d) => d.name === table.decoder && d.version === table.version)?.label ?? "";
     const cell = el("div", "naming");
-    const label = el("label", null, "Name");
+    const label = el("label", null, tr("Name"));
     const field = el("input", null);
     Object.assign(field, { type: "text", id: "form-name", spellcheck: false, autocomplete: "off", placeholder: own, value: this.#name ?? this.#called ?? "" });
     label.htmlFor = field.id;
@@ -488,9 +489,9 @@ export class DecoderForm {
   #moreOf(info: AnalysisInfo | null, aliases: Aliases | null, does: readonly Does[]): HTMLElement | null {
     const out: HTMLElement[] = [];
     if (info) {
-      const on = info.reads === null ? null : (this.#host.decoding().analyses!.analyses[info.reads]?.label ?? "an analysis");
+      const on = info.reads === null ? null : (this.#host.decoding().analyses!.analyses[info.reads]?.label ?? tr("an analysis"));
       // The decoder and the record in plain words, the worker's on hover.
-      const what = el("p", "quiet line", `${info.decoder} decoder, version ${info.version}${on === null ? "" : `, reading ${on}`}`);
+      const what = el("p", "quiet line", on === null ? tr("{name} decoder, version {version}", { name: info.decoder, version: info.version }) : tr("{name} decoder, version {version}, reading {input}", { name: info.decoder, version: info.version, input: on }));
       what.title = `${info.decoder} ${info.version}`;
       const record = el("p", "quiet line", info.recordSaid);
       record.title = `${info.recordSaid}\n${info.record}`;
@@ -508,7 +509,7 @@ export class DecoderForm {
     const more = el("details", null);
     more.open = this.#more;
     more.addEventListener("toggle", () => (this.#more = more.open));
-    const summary = el("summary", null, "More");
+    const summary = el("summary", null, tr("More"));
     summary.dataset.key = "form more";
     more.append(summary, ...out);
     return more;
@@ -516,7 +517,7 @@ export class DecoderForm {
 
   #puts(ready: boolean): HTMLElement {
     const puts = el("div", "puts");
-    const put = el("button", "primary", "Put it on");
+    const put = el("button", "primary", tr("Put it on"));
     put.type = "button";
     put.dataset.key = "form put";
     put.addEventListener("click", () => void this.#put());
@@ -564,7 +565,7 @@ export class DecoderForm {
     this.#refused = after?.refused ?? null;
     this.#refusedKey = this.#refused !== null && after?.refusedSetting ? `form 0 ${after.refusedSetting.name}` : null;
     if (this.#refused === null) settle();
-    if (this.#refused !== null && !this.el.isConnected) return this.#host.fail(new Error(`Not done: ${this.#refused}`));
+    if (this.#refused !== null && !this.el.isConnected) return this.#host.fail(new Error(tr("Not done: {why}", { why: this.#refused })));
     this.draw(focus ? null : this.#refusedKey);
   }
 
@@ -600,7 +601,7 @@ export class DecoderForm {
 /** Each citation of `lines` and where it stands, a line each, whatever it says. */
 export function citedLines(lines: readonly (readonly [string, string])[]): HTMLElement {
   const out = el("div", "cited");
-  out.append(el("div", "section", "Cited"));
+  out.append(el("div", "section", tr("Cited")));
   for (const [citation, state] of lines) out.append(el("div", "figures line", citation), el("div", "quiet line", state));
   return out;
 }

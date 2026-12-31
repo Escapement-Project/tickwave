@@ -7,6 +7,7 @@ import type { Fields } from "../web/src/convert/protocol.ts";
 import { traceOf, type OverlayEdit } from "../web/src/one-row.ts";
 import { movedWith } from "../web/src/shape-rules.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
+import { tr, trN } from "../web/src/tr.ts";
 import { timeText } from "./editor-fields.ts";
 
 /** A hand-written note on the capture, with its ticks: those of the channel's own data where it is
@@ -124,13 +125,18 @@ function storing(now: Standing, to: Saved["to"], holds: readonly string[]): { ch
 
 const viewOf = (channels: string[], on: readonly [number, number] | null, { timebase }: Axis): Opening => ({ channels, ...(on && { start: timeText(on[0], timebase), end: timeText(on[1], timebase) }) });
 
-/** What Save says of how a recording of the channels it `holds` opens, with so many `decoders` hidden;
- * null where it opens as any other. */
-function opensText(channels: readonly string[], window: boolean, holds: readonly string[], decoders: number): string | null {
-  const so = (n: number, what: string) => n > 0 && `${n} ${what}${n === 1 ? "" : "s"}`;
-  const hidden = [so(channels.length === 0 ? 0 : holds.length - channels.length, "channel"), so(decoders, "decoder")].filter(Boolean);
-  const how = [window && "on the window shown", hidden.length > 0 && `with ${hidden.join(" and ")} hidden`].filter(Boolean);
-  return how.length > 0 ? `It opens ${how.join(", ")}.` : null;
+/** What Save says of how a recording of the channels it `holds` opens, with so many `decoders` hidden,
+ * `ordered` where its rows' order is what's kept; null where it opens as any other. */
+function opensText(channels: readonly string[], window: boolean, holds: readonly string[], decoders: number, ordered = false): string | null {
+  const left = channels.length === 0 ? 0 : holds.length - channels.length;
+  const counted = [left > 0 && trN(left, "{n} channel", "{n} channels", { n: left }), decoders > 0 && trN(decoders, "{n} decoder", "{n} decoders", { n: decoders })].filter((s): s is string => s !== false);
+  if (counted.length > 0) {
+    const hidden = counted.length > 1 ? tr("{first} and {second}", { first: counted[0], second: counted[1] }) : counted[0];
+    if (window) return ordered ? tr("It opens on the window shown, with {hidden} hidden, with the rows in this order.", { hidden }) : tr("It opens on the window shown, with {hidden} hidden.", { hidden });
+    return ordered ? tr("It opens with {hidden} hidden, with the rows in this order.", { hidden }) : tr("It opens with {hidden} hidden.", { hidden });
+  }
+  if (window) return ordered ? tr("It opens on the window shown, with the rows in this order.") : tr("It opens on the window shown.");
+  return ordered ? tr("It opens with the rows in this order.") : null;
 }
 
 /**
@@ -153,9 +159,8 @@ export function keptIn(stored: StoredView | null, now: Standing, to: Saved["to"]
   const { channels, window } = storing(now, to, holds);
   const hides = !alike([...now.hidden].sort(), [...hid].sort());
   if (alike(channels, was.channels) && alike(window, was.window) && !hides) return null;
-  const said = opensText(channels, window !== null, holds, now.hidden.length);
-  const ordered = channels.length === holds.length;
-  return { view: { ...viewOf(channels, window, to), ...(hides && { hidden_decoders: [...now.hidden] }) }, said: ordered ? `${said?.slice(0, -1).concat(",") ?? "It opens"} with the rows in this order.` : (said ?? "It opens on all of it.") };
+  const said = opensText(channels, window !== null, holds, now.hidden.length, channels.length === holds.length);
+  return { view: { ...viewOf(channels, window, to), ...(hides && { hidden_decoders: [...now.hidden] }) }, said: said ?? tr("It opens on all of it.") };
 }
 
 /**
@@ -243,8 +248,8 @@ export function laidOver(table: DeclaredPersistence, from: Axis, to: Saved["to"]
 
 /** What Save says of `kept` persistence views it carried, and `leftOut` it couldn't. */
 export function laidText(kept: number, leftOut: number): string {
-  const left = leftOut > 0 && `Left out: ${leftOut} persistence view${leftOut === 1 ? "" : "s"} of what isn't kept.`;
-  return [kept > 0 && "It keeps your persistence views.", left].filter(Boolean).join(" ");
+  const left = leftOut > 0 && trN(leftOut, "Left out: {n} persistence view of what isn't kept.", "Left out: {n} persistence views of what isn't kept.", { n: leftOut });
+  return [kept > 0 && tr("It keeps your persistence views."), left].filter(Boolean).join(" ");
 }
 
 /** The tables that have the channels of `overlays` share a row on the saved recording, by the names
@@ -262,16 +267,24 @@ export function carriedRows(overlays: readonly DeclaredOverlay[], named: (channe
 /** What Save says of the notes and decoders it carried into the recording, or null where there were
  * none. */
 export function carriedText(c: Carried): string | null {
-  const count = (k: number, one: string) => `${k} ${one}${k === 1 ? "" : "s"}`;
-  const held = [c.fields.length > 0 ? count(c.fields.length, "note") : null, c.decode.length > 0 ? count(c.decode.length, "decoder") : null].filter((s): s is string => s !== null);
+  const notes = (n: number) => trN(n, "{n} note", "{n} notes", { n });
+  const decoded = (n: number) => trN(n, "{n} decoder", "{n} decoders", { n });
+  const held = [c.fields.length > 0 ? notes(c.fields.length) : null, c.decode.length > 0 ? decoded(c.decode.length) : null].filter((s): s is string => s !== null);
   const said: string[] = [];
-  if (held.length > 0) said.push(`The recording holds ${held.join(" and ")} from the capture${c.outside > 0 ? `, ${c.outside} outside what was kept` : ""}.`);
+  if (held.length > 0) {
+    const all = held.length > 1 ? tr("{first} and {second}", { first: held[0], second: held[1] }) : held[0];
+    said.push(
+      c.outside > 0
+        ? trN(c.outside, "The recording holds {held} from the capture, {n} outside what was kept.", { held: all, n: c.outside })
+        : tr("The recording holds {held} from the capture.", { held: all }),
+    );
+  }
   const left = [
-    c.past > 0 ? `${count(c.past, "note")} outside the recording` : null,
-    c.unkept > 0 ? `${count(c.unkept, "note")} on channels not kept` : null,
-    c.aliases > 0 ? `${count(c.aliases, "note")} naming a decoded item` : null,
-    c.decoders > 0 ? `${count(c.decoders, "decoder")} on channels not kept` : null,
+    c.past > 0 ? trN(c.past, "{n} note outside the recording", "{n} notes outside the recording", { n: c.past }) : null,
+    c.unkept > 0 ? trN(c.unkept, "{n} note on channels not kept", "{n} notes on channels not kept", { n: c.unkept }) : null,
+    c.aliases > 0 ? trN(c.aliases, "{n} note naming a decoded item", "{n} notes naming a decoded item", { n: c.aliases }) : null,
+    c.decoders > 0 ? trN(c.decoders, "{n} decoder on channels not kept", "{n} decoders on channels not kept", { n: c.decoders }) : null,
   ].filter((s): s is string => s !== null);
-  if (left.length > 0) said.push(`Left out: ${left.join(", ")}.`);
+  if (left.length > 0) said.push(tr("Left out: {what}.", { what: left.join(", ") }));
   return said.length > 0 ? said.join(" ") : null;
 }

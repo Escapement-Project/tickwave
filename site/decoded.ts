@@ -4,6 +4,7 @@
 
 import type { FromWorker, ToWorker } from "../web/src/convert/protocol.ts";
 import { formatBytes } from "../web/src/readouts.ts";
+import { tr } from "../web/src/tr.ts";
 import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { converter } from "./converter.ts";
 
@@ -68,9 +69,14 @@ export class DecodedToo {
   get says(): string {
     if (!this.#on) return "";
     if (this.#why !== null) return this.#why;
-    if (this.#making) return this.#total > 0 ? `Decoding, ${Math.min(99, Math.floor((100 * this.#done) / this.#total))} %` : "Decoding";
+    if (this.#making) return this.#total > 0 ? tr("Decoding, {percent} %", { percent: Math.min(99, Math.floor((100 * this.#done) / this.#total)) }) : tr("Decoding");
     const bytes = this.#record?.length ?? this.#held;
-    return bytes === null ? "" : `Adds ${formatBytes(bytes)}`;
+    return bytes === null ? "" : tr("Adds {size}", { size: formatBytes(bytes) });
+  }
+
+  /** Whether `says` is why there is none. */
+  get failed(): boolean {
+    return this.#on && this.#why !== null;
   }
 
   /** Settles once what a tick set off is done. */
@@ -93,11 +99,11 @@ export class DecodedToo {
 
   async #make(): Promise<void> {
     [this.#total, this.#done] = [0, 0];
-    const failed = (why: string) => void (this.#why = `It can't be decoded: ${why}`);
+    const failed = (why: string) => void (this.#why = tr("It can't be decoded: {why}", { why }));
     const mine = (this.#run = {});
     const message = await this.#host.now();
     if (this.#run !== mine) return;
-    if (!message) failed("its notes and decoders can't be read");
+    if (!message) failed(tr("its notes and decoders can't be read"));
     else
       await new Promise<void>((done) => {
         const hear = (m: FromWorker) => {

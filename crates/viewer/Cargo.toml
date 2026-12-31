@@ -26,6 +26,7 @@ escapement-tickwave-import = { version = "0.5.0", path = "../import" }
 escapement-tickwave-present = { version = "0.5.0", path = "../present" }
 escapement-tickwave-render = { version = "0.5.0", path = "../render" }
 escapement-tickwave-viewing = { version = "0.5.0", path = "../viewing" }
+escapement-tickwave-words = { version = "0.5.0", path = "../words" }
 etcetera = "0.11.0"
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 percent-encoding = "2.3.2"

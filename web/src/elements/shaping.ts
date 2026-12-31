@@ -16,6 +16,7 @@ import { ALIKE, alike, driftText, placeOf, stretched, tickAt, type Lie } from ".
 import { indexAnnotations, type Annotation, type Resolved } from "../annotations.ts";
 import type { Loaded } from "./base.ts";
 import type { Shape } from "../decode/protocol.ts";
+import { tr } from "../tr.ts";
 
 /** A channel's grip's width, in the names column. */
 export const GRIP_PX = 14;
@@ -850,8 +851,8 @@ export class ShapingEditor {
       g.style.height = `${r.height}px`;
       const info = this.#host.loaded()!.info;
       const name = this.#host.plot.wholeName(r.track.channel);
-      pair?.[0].setAttribute("aria-label", `Start of what is kept of ${name}`);
-      pair?.[1].setAttribute("aria-label", `End of what is kept of ${name}`);
+      pair?.[0].setAttribute("aria-label", tr("Start of what is kept of {name}", { name }));
+      pair?.[1].setAttribute("aria-label", tr("End of what is kept of {name}", { name }));
       g.setAttribute("aria-label", gripLabel(name, this.#own(i), info.timebase, readingStep(info, [i]), false));
     }
     // A group's grip on its head band, the first where the group heads more than one.
@@ -873,7 +874,9 @@ export class ShapingEditor {
       const info = this.#host.loaded()!.info;
       const clock = this.#clocks.get(h.group);
       const label = clock
-        ? `Stretch ${h.group}, held where it's pinned${clock.pins.length > 1 ? `, its clock ${driftText(clock.stretch) || "alike"}` : ""}. Left and right stretch it, with Shift further.`
+        ? clock.pins.length > 1
+          ? tr("Stretch {name}, held where it's pinned, its clock {drift}. Left and right stretch it, with Shift further.", { name: h.group, drift: driftText(clock.stretch) || tr("alike") })
+          : tr("Stretch {name}, held where it's pinned. Left and right stretch it, with Shift further.", { name: h.group })
         : gripLabel(h.group, this.#aligns.get(h.group) ?? 0, info.timebase, readingStep(info, [...this.#members(h.group)]), true);
       g.setAttribute("aria-label", label);
     }
@@ -924,7 +927,7 @@ export class ShapingEditor {
         if (h !== this.#trimming) return;
         if (h.hidden) return this.#keeps.remove();
         const says = this.#keeps;
-        says.textContent = times.join(" to ");
+        says.textContent = tr("{first} to {second}", { first: times[0], second: times[1] });
         if (!says.isConnected) this.#host.plotBox.append(says);
         // Off what the channel keeps, where there is room, as the handle itself is.
         const [before, after] = [x - 14 - says.offsetWidth, x + 14];
@@ -976,7 +979,7 @@ export class ShapingEditor {
     const g = Object.assign(document.createElement("div"), { className: "grip", tabIndex: 0 });
     g.setAttribute("part", "grip");
     g.setAttribute("role", "group");
-    g.setAttribute("aria-roledescription", "move grip");
+    g.setAttribute("aria-roledescription", tr("move grip"));
     let drag: { id: number; x: number; y: number; offset: number; does: "time" | "row" | null } | null = null;
     const says = this.#sayer();
     g.addEventListener("pointerdown", (e) => {
@@ -1048,7 +1051,7 @@ export class ShapingEditor {
     g.dataset.group = name;
     g.setAttribute("part", "grip head-grip");
     g.setAttribute("role", "group");
-    g.setAttribute("aria-roledescription", "move grip");
+    g.setAttribute("aria-roledescription", tr("move grip"));
     const plot = this.#host.plot;
     /** The tick under the pointer where it took hold, and where the group lay then; whether it has set
      * off since; where the pointer is now, and whether it has been in the plot; and the edge it is held
@@ -1062,7 +1065,7 @@ export class ShapingEditor {
         const met = this.#stretchGroup(name, drag.from, tickAt(drag.from, Math.round(drag.tick)), Math.round(plot.tickAt(drag.x)), drag.alt ? 0 : SNAP_PX);
         this.place();
         this.#shapeChanged("align", name);
-        this.#say(says, landed(driftText(this.#lie(name).stretch) || "Both clocks alike", this.#metSaid(met)), drag.x, drag.y);
+        this.#say(says, landed(driftText(this.#lie(name).stretch) || tr("Both clocks alike"), this.#metSaid(met)), drag.x, drag.y);
         return;
       }
       const was = this.#aligns.get(name) ?? 0;

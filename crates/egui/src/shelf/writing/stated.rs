@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use escapement_tickwave_words::tr;
+
 /// One of a line's two fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::shelf) enum Part {
@@ -90,7 +92,7 @@ impl Stated {
         for line in self.lines.iter_mut().filter(|l| !l.empty()) {
             let name = line.name.trim().to_owned();
             if names.contains(&name) {
-                line.wrong = Some((Part::Name, format!("{name} is there already")));
+                line.wrong = Some((Part::Name, tr!("{name} is there already", name)));
                 return Some((line.key, Part::Name));
             }
             names.insert(name);

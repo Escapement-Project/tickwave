@@ -45,6 +45,7 @@ use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::roles::Driven;
 use escapement_tickwave_view::{self as view, Recording};
+use escapement_tickwave_words::{Marked, tr, tr_mark};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1358,9 +1359,9 @@ enum Reselect {
 }
 
 /// What the plot says where Enter finds no decoded item, without cursors and with them.
-const NO_ITEM: [&str; 2] = [
-    "No decoded item in the middle",
-    "No decoded item at cursor A",
+const NO_ITEM: [Marked; 2] = [
+    tr_mark!("No decoded item in the middle"),
+    tr_mark!("No decoded item at cursor A"),
 ];
 
 impl DecodeState {
@@ -1643,7 +1644,7 @@ pub(crate) fn tracked(
         }
         let taken = g.shown.as_ref().is_some_and(|a| a.window == shown.window);
         let taken = taken && !escaped(ui, &shown);
-        let none = NO_ITEM[usize::from(cursors)];
+        let none = escapement_tickwave_words::of(NO_ITEM[usize::from(cursors)]);
         let said = go_on(r, state, &asked, taken, found, none);
         moved_on(ui.ctx(), response.id, state, said);
     }
@@ -2062,7 +2063,7 @@ fn selected_item<'a>(
 /// What an item of a row that holds `kind` is called: by its kind, where the row has no other.
 fn called(schema: &Schema, kind: &KindDecl) -> String {
     let alone = schema.kinds.iter().filter(|k| k.row == kind.row).count() == 1;
-    if alone { &kind.name } else { "item" }.to_string()
+    if alone { &kind.name } else { tr!("item") }.to_string()
 }
 
 /// The items of its row before and after item `at` among those `window` holds, where it holds
@@ -2214,11 +2215,12 @@ fn stepped(r: &Running, state: &mut DecodeState, asked: &Asked, settled: bool) -
                     Some((at, ways)) if *at == s.item => ways[way] = true,
                     vain => *vain = Some((s.item, [way == 0, way == 1])),
                 }
-                return Some(format!(
-                    "No {} {} found past this one",
-                    s.step.word(),
-                    s.called
-                ));
+                return Some(match s.step {
+                    Step::Previous => {
+                        tr!("No previous {name} found past this one", name = s.called)
+                    }
+                    Step::Next => tr!("No next {name} found past this one", name = s.called),
+                });
             }
         };
         // A window set out to whole ticks, at least one wide, as `Window::At` draws it.

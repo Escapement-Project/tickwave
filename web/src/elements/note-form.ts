@@ -12,6 +12,7 @@ import { icon } from "./icons.ts";
 import { NoteFigures, NOTE_FIGURES_CSS } from "./note-figures.ts";
 import { NoteRole, NOTE_ROLE_CSS } from "./note-role.ts";
 import type { WrittenNote } from "./writing.ts";
+import { of, tr, trIn, trKey, trParts } from "../tr.ts";
 
 /** What a note can name, and what it takes from it then. */
 export interface Named {
@@ -54,7 +55,7 @@ export interface NoteFormHost {
   drop(): void;
 }
 
-const MEASURES = ["duration", "rate", "period"] as const;
+const MEASURES = [trKey("duration"), trKey("rate"), trKey("period")] as const;
 
 export const NOTE_FORM_CSS = `
 .card .who.of-form { gap: 8px; }
@@ -166,10 +167,10 @@ export class NoteForm {
     [this.#painted, this.#measured] = [note.paint, note.measure?.what ?? ""];
     this.#wireChosen = note.measure !== null;
     const head = el("h3", null);
-    head.append(icon(fresh ? "addnote" : "edit"), el("span", "heading", fresh ? "A new note" : "The note"));
-    this.#add = button(fresh ? "Add the note" : "Change the note", "add", () => this.done());
+    head.append(icon(fresh ? "addnote" : "edit"), el("span", "heading", fresh ? tr("A new note") : tr("The note")));
+    this.#add = button(fresh ? tr("Add the note") : tr("Change the note"), "add", () => this.done());
     this.#add.classList.add("primary");
-    const cancel = button("Cancel", "cancel", () => {
+    const cancel = button(tr("Cancel"), "cancel", () => {
       if (!this.#busy) host.drop();
     });
     cancel.title = "Escape";
@@ -180,23 +181,23 @@ export class NoteForm {
     this.who.append(head, this.#ends, acts, this.#ask.el, this.#wrong);
 
     this.what.setAttribute("role", "group");
-    this.what.setAttribute("aria-label", fresh ? "A new note" : "The note");
+    this.what.setAttribute("aria-label", fresh ? tr("A new note") : tr("The note"));
     this.#every.type = "checkbox";
     this.#every.addEventListener("change", () => {
       for (const c of this.#on.values()) c.checked = false;
       this.#channelsChanged();
     });
     this.#on = new Map(host.channels().map((c) => [c.name, el("input", null)]));
-    this.#more = button("More", "more", () => this.#open(this.#rest.hidden !== false));
+    this.#more = button(tr("More"), "more", () => this.#open(this.#rest.hidden !== false));
     this.#more.className = "more";
-    this.#more.title = "Its id, what it names, who drives a wire, figures it measures or states";
+    this.#more.title = tr("Its id, what it names, who drives a wire, figures it measures or states");
     this.#rest.id = "note-rest";
     this.#more.setAttribute("aria-controls", this.#rest.id);
     this.#naming = button(names?.ref ?? "", "names", () => this.#name(!this.#named));
     this.#naming.className = "chip names";
     this.#figure = new Map(
       [...MEASURES, ...(note.measure && !this.#knows(note.measure) ? [note.measure.what] : [])].map((what) => {
-        const chip = button(what, `figure ${what}`, () => this.#measure(this.#measured === what ? "" : what));
+        const chip = button(of(what), `figure ${what}`, () => this.#measure(this.#measured === what ? "" : what));
         chip.className = "chip";
         const says = el("b", null);
         chip.append(says);
@@ -294,8 +295,9 @@ export class NoteForm {
       this.#sayNamed();
     }
     const says = (ends ?? []).flatMap((t) => (t === null ? [] : [el("span", null, this.#host.time(t))]));
-    this.#ends.replaceChildren(...(ends ? says.flatMap((s, i) => (i > 0 ? [" to ", s] : [s])) : ["click where it happens"]));
-    this.#ends.title = ends ? "Its ends are A and B: drag them, or type a time in their flags" : "";
+    const both = () => trParts("{first} to {second}").map((part) => ("text" in part ? part.text : says[part.name === "first" ? 0 : 1]));
+    this.#ends.replaceChildren(...(ends ? (says.length === 2 ? both() : says) : [tr("click where it happens")]));
+    this.#ends.title = ends ? tr("Its ends are A and B: drag them, or type a time in their flags") : "";
     this.#ends.classList.toggle("none", ends === null);
     this.#sayReady();
     this.#figuresChanged();
@@ -309,7 +311,7 @@ export class NoteForm {
     const n = this.note;
     if (this.#busy || this.#ask.open || !n) return;
     if (this.#fresh && n.ref === null && !this.unfinished) {
-      this.#wrong.textContent = "Write what happens here first";
+      this.#wrong.textContent = tr("Write what happens here first");
       return this.focus();
     }
     const unready = this.#role.unready() ?? this.#stated.twice();
@@ -344,9 +346,9 @@ export class NoteForm {
     if (!this.unfinished) return go();
     const at = (this.what.getRootNode() as ShadowRoot).activeElement;
     this.#ask.ask(
-      this.#fresh ? "Drop the note you're writing?" : "Drop your changes to the note?",
-      { says: "Drop it", run: go },
-      { says: "Keep writing", run: () => (at instanceof HTMLElement && this.what.contains(at) ? at.focus({ preventScroll: true }) : this.focus()) },
+      this.#fresh ? tr("Drop the note you're writing?") : tr("Drop your changes to the note?"),
+      { says: tr("Drop it"), run: go },
+      { says: tr("Keep writing"), run: () => (at instanceof HTMLElement && this.what.contains(at) ? at.focus({ preventScroll: true }) : this.focus()) },
     );
   }
 
@@ -369,13 +371,13 @@ export class NoteForm {
 
   #fill(note: Written): void {
     this.#label.value = note.label;
-    this.#label.setAttribute("aria-label", "What happens here");
+    this.#label.setAttribute("aria-label", tr("What happens here"));
     this.#label.autocomplete = "off";
     this.#text.value = note.text;
-    this.#text.setAttribute("aria-label", "More, if it needs more");
+    this.#text.setAttribute("aria-label", tr("More, if it needs more"));
     const on = el("div", "chips");
     on.setAttribute("role", "group");
-    on.setAttribute("aria-label", "The channels it is on");
+    on.setAttribute("aria-label", tr("The channels it is on"));
     const chip = (box: HTMLInputElement, says: string, title: string) => {
       const c = el("label", "chip");
       box.type = "checkbox";
@@ -383,7 +385,7 @@ export class NoteForm {
       c.append(box, el("span", null, says));
       return c;
     };
-    on.append(el("span", "quiet", "on"), chip(this.#every, "all", "Every channel"));
+    on.append(el("span", "quiet", trIn("before the channels of a note", "on")), chip(this.#every, tr("all"), tr("Every channel")));
     for (const c of this.#host.channels()) {
       const box = this.#on.get(c.name)!;
       box.addEventListener("change", () => this.#channelsChanged());
@@ -392,7 +394,7 @@ export class NoteForm {
       if (whole !== shown) box.ariaLabel = whole;
     }
     this.#kind.value = note.kind;
-    this.#kind.setAttribute("aria-label", "Kind");
+    this.#kind.setAttribute("aria-label", tr("Kind"));
     this.#kind.autocomplete = "off";
     this.#kind.spellcheck = false;
     const kinds = el("datalist", null);
@@ -413,13 +415,16 @@ export class NoteForm {
     this.#id.value = this.#fresh ? "" : note.id;
     this.#id.autocomplete = "off";
     this.#id.spellcheck = false;
-    this.#id.title = "What a page cites it by: no spaces or /";
-    this.#rest.append(labelled("id, for a link to it", this.#id));
+    this.#id.title = tr("What a page cites it by: no spaces or /");
+    this.#rest.append(labelled(tr("id, for a link to it"), this.#id));
     if (this.#names) {
       const f = el("div", "f");
       this.#naming.replaceChildren(el("span", null, this.#names.ref));
-      this.#naming.title = `${this.#names.ref}\nIt then takes the span, the channels${this.#names.measures ? " and the figure" : ""} of what it names, and any field left empty`;
-      f.append(el("span", "quiet", "what it names"), this.#naming);
+      const given = { names: this.#names.ref };
+      this.#naming.title = this.#names.measures
+        ? tr("{names}\nIt then takes the span, the channels and the figure of what it names, and any field left empty", given)
+        : tr("{names}\nIt then takes the span, the channels of what it names, and any field left empty", given);
+      f.append(el("span", "quiet", tr("what it names")), this.#naming);
       this.#rest.append(f);
     }
     const roles = this.#host.roles();
@@ -436,7 +441,7 @@ export class NoteForm {
     chips.append(this.#role.chip);
     this.#paint.append(el("span", "quiet"), chips, this.#role.el);
     const wires = this.#host.channels().filter((c) => c.digital);
-    this.#wire.setAttribute("aria-label", "Of which wire");
+    this.#wire.setAttribute("aria-label", tr("Of which wire"));
     this.#wire.append(...wires.map((c) => optionOf(c.says, c.name)));
     const of = note.measure?.channel;
     if (of !== undefined && !wires.some((c) => c.name === of)) this.#wire.append(new Option(of, of));
@@ -452,9 +457,9 @@ export class NoteForm {
       f.append(chip);
       return f;
     }));
-    this.#figures.append(el("span", "quiet", "a figure it measures"), figures);
+    this.#figures.append(el("span", "quiet", tr("a figure it measures")), figures);
     const stated = el("div", "f");
-    stated.append(el("span", "quiet", "figures of its own"), this.#stated.el);
+    stated.append(el("span", "quiet", tr("figures of its own")), this.#stated.el);
     this.#rest.append(this.#paint, this.#figures, stated);
     this.#sayPaint();
   }
@@ -462,7 +467,7 @@ export class NoteForm {
   #open(more: boolean): void {
     this.#rest.hidden = !more;
     this.#more.setAttribute("aria-expanded", String(more));
-    this.#more.replaceChildren(icon(more ? "down" : "right"), "More");
+    this.#more.replaceChildren(icon(more ? "down" : "right"), tr("More"));
     if (more) this.#figuresChanged();
   }
 
@@ -511,9 +516,9 @@ export class NoteForm {
     if (n) for (const [name, c] of this.#on) c.checked = n.channels.includes(name);
     this.#every.checked = this.channels.length === 0;
     for (const c of [this.#every, ...this.#on.values()]) c.disabled = n !== null;
-    this.#label.placeholder = n?.label || "What happens here";
-    this.#text.placeholder = n?.text || "More, if it needs more";
-    this.#kind.placeholder = n?.kind || "kind, such as fault";
+    this.#label.placeholder = n?.label || tr("What happens here");
+    this.#text.placeholder = n?.text || tr("More, if it needs more");
+    this.#kind.placeholder = n?.kind || tr("kind, such as fault");
     this.#id.placeholder = this.#idFrom();
     this.#figures.hidden = this.#wire.options.length === 0 || n?.measures === true;
     this.#sayPaint();
@@ -537,7 +542,7 @@ export class NoteForm {
   #sayPaint(): void {
     const on = this.channels;
     const names = this.#host.channels().filter((c) => on.includes(c.name)).map((c) => c.says);
-    const says = (is: keyof Name) => (names.length === 0 ? "who drives the wires" : `who drives ${names.map((n) => n[is]).join(", ")}`);
+    const says = (is: keyof Name) => (names.length === 0 ? tr("who drives the wires") : tr("who drives {wires}", { wires: names.map((n) => n[is]).join(", ") }));
     const words = this.#paint.firstElementChild as HTMLElement;
     [words.textContent, words.title] = [says("shown"), says("shown") === says("whole") ? "" : says("whole")];
     for (const c of this.#paint.querySelectorAll<HTMLButtonElement>("[data-paint]")) c.setAttribute("aria-pressed", String(c.dataset.paint === this.#pressed));

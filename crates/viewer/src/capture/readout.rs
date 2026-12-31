@@ -3,6 +3,7 @@
 use escapement_tickwave_egui::shelf::List;
 use escapement_tickwave_egui::view::readouts::format_interval;
 use escapement_tickwave_egui::{CursorTool, CursorTools};
+use escapement_tickwave_words::of;
 
 use super::{Capture, Offer};
 
@@ -17,7 +18,7 @@ impl Capture {
         let mut tools = CursorTools::default();
         tools.measure = Some(self.shelf.opened() == Some(&List::Cursors));
         tools.pairs = Some(self.shelf.every_pair());
-        tools.save = Some(self.off(Offer::Trim).map_or(Ok(()), Err));
+        tools.save = Some(self.off(Offer::Trim).map_or(Ok(()), |why| Err(of(why))));
         tools
     }
 

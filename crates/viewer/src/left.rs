@@ -10,6 +10,7 @@ use std::thread::JoinHandle;
 use eframe::egui::Context;
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_format::annotations::{Analysis, Overlay, Persistence, View};
+use escapement_tickwave_words::tr;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
@@ -152,12 +153,14 @@ impl Default for File {
 impl File {
     fn recordings(&mut self) -> io::Result<&mut Vec<Value>> {
         if self.version > VERSION {
-            return Err(io::Error::other("a later version of the viewer wrote it"));
+            return Err(io::Error::other(tr!(
+                "a later version of the viewer wrote it"
+            )));
         }
         if !self.recordings.is_array() {
             self.recordings = Value::Array(Vec::new());
         }
-        (self.recordings.as_array_mut()).ok_or_else(|| io::Error::other("it holds no list"))
+        (self.recordings.as_array_mut()).ok_or_else(|| io::Error::other(tr!("it holds no list")))
     }
 }
 
@@ -270,7 +273,7 @@ fn together<T: Clone + PartialEq>(
     match now {
         mine if there.is_none() || [had, mine].contains(&there) => Ok(mine.clone()),
         None => Ok(there.clone()),
-        Some(_) => Err(io::Error::other("another window has others on it")),
+        Some(_) => Err(io::Error::other(tr!("another window has others on it"))),
     }
 }
 
@@ -359,9 +362,10 @@ impl Memory {
             Ok(any)
         });
         let why = cleared.err()?;
-        Some(format!(
-            "Could not forget where you left off, in {}: {why}",
-            path.display()
+        Some(tr!(
+            "Could not forget where you left off, in {file}: {why}",
+            file = path.display(),
+            why
         ))
     }
 }

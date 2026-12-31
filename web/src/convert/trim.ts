@@ -3,6 +3,7 @@
 
 import type { SidecarFiles } from "../elements/files-menu.ts";
 import { beside, fileNameOf, isFileName } from "../names.ts";
+import { tr } from "../tr.ts";
 import { includesOf, type WasmSource } from "../wasm/client.ts";
 import { converting, type Ask } from "./job.ts";
 import type { Edit, TrimAsk, Trimmed } from "./protocol.ts";
@@ -87,12 +88,12 @@ export async function includedBy(hand: { readonly name: string; readonly text: s
 async function included(name: string, files: SidecarFiles | null, signal: AbortSignal): Promise<File> {
   if (files?.kind === "served") return served(beside(name, files.toml), name, signal);
   const file = files?.files.find((f) => f.name === name);
-  if (!file) throw new Error(`${name} didn't come along`);
+  if (!file) throw new Error(tr("{file} didn't come along", { file: name }));
   return file;
 }
 
 async function served(url: URL, name: string, signal: AbortSignal): Promise<File> {
   const r = await fetch(url, { signal });
-  if (!r.ok) throw new Error(`${name} didn't arrive: the server answered ${r.status}`);
+  if (!r.ok) throw new Error(tr("{file} didn't arrive: the server answered {status}", { file: name, status: r.status }));
   return new File([await r.blob()], name);
 }

@@ -8,7 +8,9 @@ use eframe::egui::{self, ComboBox, Context, EventFilter, Id, Key, Label, LayerId
 use eframe::egui::{Popup, ScrollArea, Sense, Ui, UiBuilder, WidgetInfo, accesskit};
 use escapement_tickwave_desktop::{FONT_LICENCES, Role, text};
 use escapement_tickwave_egui::keys::{Keys, Place};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
+use crate::facts::Name;
 use crate::keys::{self, ANYWHERE, APP, VIEWS};
 
 pub const DOCUMENTATION: &str = "https://escapement-project.github.io/tickwave/docs/";
@@ -16,9 +18,11 @@ pub const DOCUMENTATION: &str = "https://escapement-project.github.io/tickwave/d
 /// What a release has beside the program: the crates it is built from and their licences, listed as
 /// it is packed (release.yml).
 const LIST: &str = "THIRD-PARTY-LICENSES.md";
-const NO_LIST: &str = "The list of the crates tickwave is built from isn't beside this program. A \
-                       release has it in the folder you unpacked, as THIRD-PARTY-LICENSES.md. A \
-                       program built from source has none.";
+const NO_LIST: Marked = tr_mark!(
+    "The list of the crates tickwave is built from isn't beside this program. A \
+     release has it in the folder you unpacked, as THIRD-PARTY-LICENSES.md. A \
+     program built from source has none."
+);
 
 /// How large the window is, a licence's 80 columns across, and what it leaves around it where there
 /// isn't the room.
@@ -43,7 +47,7 @@ pub struct Help {
     whole: f32,
     shown: f32,
     /// Each licence About has, after what is under it, and the one shown.
-    licences: Vec<(&'static str, String)>,
+    licences: Vec<(Name, String)>,
     chosen: usize,
     /// The one shown in lines, and how many characters a line takes.
     lines: Vec<String>,
@@ -71,8 +75,9 @@ impl Help {
             let crates = crates(program.as_deref().and_then(Path::parent));
             let fonts = FONT_LICENCES
                 .iter()
-                .map(|&(font, says)| (font, says.into()));
-            self.licences.push(("The crates it's built from", crates));
+                .map(|&(font, says)| (Name::Key(font.into()), says.into()));
+            self.licences
+                .push((Name::Ours(tr_mark!("The crates it's built from")), crates));
             self.licences.extend(fonts);
         }
     }
@@ -91,8 +96,8 @@ impl Help {
     pub fn show(&mut self, ctx: &Context) {
         let Some(page) = self.open else { return };
         let title = match page {
-            Page::Keys => "Keys",
-            Page::About => "About tickwave",
+            Page::Keys => tr!("Keys"),
+            Page::About => tr!("About tickwave"),
         };
         // A dropdown open in it takes Escape for itself.
         if focus_ours(ctx) && !Popup::is_any_open(ctx) && APP.take(ctx, keys::HELP, Key::Escape) {
@@ -120,9 +125,9 @@ impl Help {
                 ui.set_max_size(size);
                 match page {
                     Page::About => self.about(ui),
-                    Page::Keys => {
-                        self.scrolled(ui, "Every key", |ui, scroll, _| scroll.show(ui, all_keys))
-                    }
+                    Page::Keys => self.scrolled(ui, tr!("Every key"), |ui, scroll, _| {
+                        scroll.show(ui, all_keys)
+                    }),
                 }
             });
         if !open {
@@ -186,23 +191,25 @@ impl Help {
     fn about(&mut self, ui: &mut Ui) {
         ui.label(text(
             Role::Instruction,
-            concat!("Version ", env!("CARGO_PKG_VERSION")),
+            &tr!("Version {version}", version = env!("CARGO_PKG_VERSION")),
         ));
-        let says = "tickwave is under the MIT licence or the Apache License 2.0, whichever suits \
-                    you. The fonts and the crates in it have licences of their own.";
+        let says = tr!(
+            "tickwave is under the MIT licence or the Apache License 2.0, whichever suits you. The \
+             fonts and the crates in it have licences of their own."
+        );
         ui.add(Label::new(says).wrap());
         let was = self.chosen;
         ui.horizontal(|ui| {
             let button = ui.text_style_height(&egui::TextStyle::Button);
             ui.set_min_height(button + 2.0 * ui.spacing().button_padding.y);
-            let label = ui.label("The licence of");
-            let offers = |k: usize| self.licences[k].0;
+            let label = ui.label(tr!("The licence of"));
+            let offers = |k: usize| self.licences[k].0.said();
             ComboBox::from_id_salt("help licence")
                 .width(330.0_f32.min(ui.available_width()))
                 .show_index(ui, &mut self.chosen, self.licences.len(), offers)
                 .labelled_by(label.id);
         });
-        self.scrolled(ui, "The licence", |ui, scroll, help| {
+        self.scrolled(ui, tr!("The licence"), |ui, scroll, help| {
             let font = Role::Code.font();
             let (one, row) = ui.fonts_mut(|f| (f.glyph_width(&font, '0'), f.row_height(&font)));
             let room = ui.available_width() - ui.spacing().scroll.allocated_width();
@@ -257,7 +264,7 @@ fn all_keys(ui: &mut Ui) {
     let column = egui::Layout::top_down(egui::Align::Min);
     for place in places {
         ui.add_space(8.0);
-        ui.label(text(Role::Action, place.0));
+        ui.label(text(Role::Action, of(place.0)));
         for line in lines.iter().filter(|k| k.place == place) {
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(egui::vec2(keys, 0.0), column, |ui| {
@@ -265,7 +272,7 @@ fn all_keys(ui: &mut Ui) {
                     ui.add_space(down);
                     ui.add(Label::new(text(Role::Code, line.text(&ctx))).wrap());
                 });
-                ui.add(Label::new(line.does).wrap());
+                ui.add(Label::new(of(line.does)).wrap());
             });
         }
     }
@@ -274,12 +281,12 @@ fn all_keys(ui: &mut Ui) {
 /// The list in `folder`, the program's, or why it isn't there.
 fn crates(folder: Option<&Path>) -> String {
     let Some(list) = folder.map(|f| f.join(LIST)) else {
-        return NO_LIST.into();
+        return of(NO_LIST).into();
     };
     match std::fs::read_to_string(&list) {
         Ok(list) => list,
-        Err(why) if why.kind() == io::ErrorKind::NotFound => NO_LIST.into(),
-        Err(why) => format!("Could not read {}: {why}", list.display()),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => of(NO_LIST).into(),
+        Err(why) => tr!("Could not read {file}: {why}", file = list.display(), why),
     }
 }
 
@@ -291,7 +298,7 @@ mod tests {
     #[test]
     fn the_crates_are_listed_from_beside_the_program() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(crates(Some(dir.path())), NO_LIST);
+        assert_eq!(crates(Some(dir.path())), NO_LIST.english());
         std::fs::write(dir.path().join(LIST), "- a crate 1.0.0\n").unwrap();
         assert_eq!(crates(Some(dir.path())), "- a crate 1.0.0\n");
         std::fs::write(dir.path().join(LIST), [0xff]).unwrap();

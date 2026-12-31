@@ -9,6 +9,7 @@ use egui::{
     ScrollArea, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::{Id, grouped};
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::{Did, Inks};
 use crate::controls::region;
@@ -323,7 +324,7 @@ impl Cells<'_> {
 
     fn rest(&self) -> Option<String> {
         let more = self.held.more;
-        (more > 0).then(|| format!("and {} more", grouped(more as u64)))
+        (more > 0).then(|| tr_n!(more, "and {n} more", n = grouped(more as u64)))
     }
 
     fn laid(&self, ui: &Ui, room: f32) -> Laid {
@@ -435,7 +436,7 @@ impl Cells<'_> {
         region(
             inner,
             "what it holds",
-            (Role::Group, "What it holds"),
+            (Role::Group, tr!("What it holds")),
             |ui, id, focused| {
                 let mut pressed = None;
                 if focused {
@@ -547,7 +548,7 @@ impl Cells<'_> {
         let r = on.pressable(rect, i);
         let whole = (c.whole.as_ref().or(c.cell.texts.first())).map_or("", String::as_str);
         let text = c.cell.texts.get(text).map_or("", String::as_str);
-        let wrong = if c.wrong() { "an error" } else { "" };
+        let wrong = if c.wrong() { tr!("an error") } else { "" };
         let said: Vec<&str> = ([&*c.cell.name, whole, wrong].into_iter())
             .filter(|s| !s.is_empty())
             .collect();
@@ -603,7 +604,10 @@ impl Cells<'_> {
             }
         }
         on.ring(&painter, rect, i, p.ink);
-        let driven = c.driver.as_ref().map(|d| format!("driven by {d}"));
+        let driven = c
+            .driver
+            .as_ref()
+            .map(|d| tr!("driven by {driver}", driver = d));
         let cut = (whole != text).then(|| whole.to_owned());
         let tip: Vec<String> = cut.into_iter().chain(driven).collect();
         match tip.is_empty() {
@@ -627,7 +631,7 @@ impl Cells<'_> {
         painter.vline(rect.left() + 0.5, rect.y_range(), hair);
         super::link(&painter, rect.center(), says, (&self.inks.name, p.ink_2));
         on.ring(&painter, rect, i, p.ink);
-        r.on_hover_text("List them")
+        r.on_hover_text(tr!("List them"))
     }
 
     /// Goes to the part a cell stands for, or brings its stretch into view and opens what it
@@ -675,7 +679,8 @@ impl Cells<'_> {
         heights: [f32; 2],
     ) -> f32 {
         let (p, inks) = (self.inks.p, self.inks);
-        let more = (cell.rest > 0).then(|| format!("and {} more", grouped(cell.rest as u64)));
+        let more = (cell.rest > 0)
+            .then(|| tr_n!(cell.rest, "and {n} more", n = grouped(cell.rest as u64)));
         let widest = |font: &FontId, of: &dyn Fn(&(String, String, String)) -> String| {
             let all = cell.elements.iter().map(of);
             all.map(|t| self.wide(ui, &t, font)).fold(0.0, f32::max)
@@ -692,7 +697,7 @@ impl Cells<'_> {
             0.0
         };
         let rect = Rect::from_min_size(at, vec2(room, tall + bar));
-        let name = format!("{}, one by one", cell.cell.name);
+        let name = tr!("{name}, one by one", name = cell.cell.name);
         let inner = &mut crate::shelf::within(ui, rect, "elements");
         inner.painter().rect_filled(rect, 0.0, p.raised);
         inner.painter().rect_filled(rect, 0.0, p.wash);

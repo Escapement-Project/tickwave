@@ -1,6 +1,7 @@
 // Starts tickwave's workers from beside the module that holds this code.
 
 import { AFTER_MS, TRIES } from "../module.ts";
+import { spoken, type Speak } from "../tr.ts";
 
 /** A worker that starts again where its script didn't load: what was posted to it is posted to the
  * next one, until one has answered. */
@@ -34,6 +35,8 @@ export class StartedWorker {
       this.#now = null;
       this.#timer = setTimeout(() => this.#start(), AFTER_MS);
     };
+    const language = spoken();
+    if (language) w.postMessage({ op: "speak", language } satisfies Speak);
     for (const m of this.#posted!) w.postMessage(m);
   }
 

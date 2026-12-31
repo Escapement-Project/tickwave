@@ -8,9 +8,10 @@ use escapement_tickwave_format::annotations::{self, Annotation, Carried, Include
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::model::ChannelData;
 use escapement_tickwave_format::parts::line_span;
+use escapement_tickwave_words::{Marked, tr};
 use serde_json::Value;
 
-use super::super::{Error, Input, Layout, Note, Places};
+use super::super::{Error, Held, Input, Layout, Note, Places};
 use super::{BARE, GENERATED, Left, Map, NO_CHANNEL};
 
 /// A generator's annotations of one input.
@@ -209,7 +210,7 @@ impl<'a> Own<'a> {
 
     /// `line`, which reads as `a`, as the merge has it, on `every` channel where it names none; or why
     /// it stays behind.
-    fn placed(&self, line: &mut Map, a: &Annotation, every: &[Value]) -> Result<(), &'static str> {
+    fn placed(&self, line: &mut Map, a: &Annotation, every: &[Value]) -> Result<(), Marked> {
         let measure = line.get("measure").and_then(|m| m["channel"].as_str());
         let on = a.channels.iter().map(String::as_str);
         let (start, end) = self.places.at(on, measure, (a.start, a.end)).there()?;
@@ -239,7 +240,7 @@ impl<'a> Own<'a> {
     }
 
     /// `count` of `what` that break a rule in the input itself, and `why`.
-    pub fn broken(&self, what: &'static str, count: usize, why: Vec<String>) -> Option<Note> {
+    pub fn broken(&self, what: Held, count: usize, why: Vec<String>) -> Option<Note> {
         (count > 0).then(|| Note::LinesLeftOut {
             input: self.number,
             stem: self.input.stem.clone(),
@@ -333,7 +334,10 @@ fn held<'l>(
         id: Cow<'l, str>,
     }
     let id = serde_json::from_str(line).ok().map(|Id { id }| id);
-    let named = |why: &str| format!("{source}/{}: {why}", id.as_deref().unwrap_or("(no id)"));
+    let named = |why: &str| {
+        let id = id.as_deref().unwrap_or_else(|| tr!("(no id)"));
+        format!("{source}/{id}: {why}")
+    };
     // A line past the recording's end gives no id, as in a bundle's reading.
     let past = || line_span(line, header.timebase).is_ok_and(|(start, _)| start >= header.length);
     let read = lines.resolve(source, line, later);
@@ -341,7 +345,7 @@ fn held<'l>(
         && (read.is_ok() || !past())
         && !ids.insert(id.clone())
     {
-        return Err(named("an id its generator has given already"));
+        return Err(named(tr!("an id its generator has given already")));
     }
     let (a, unknown) = read.map_err(|problems| named(&problems.join("; ")))?;
     let fields = serde_json::from_str(line).map_err(|e| named(&e.to_string()))?;

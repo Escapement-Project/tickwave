@@ -16,6 +16,7 @@ use std::time::Duration;
 use escapement_tickwave_egui::view::Bytes;
 use escapement_tickwave_import::sidecar::is_beside;
 use escapement_tickwave_import::zipped::Limits;
+use escapement_tickwave_words::tr;
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use tempfile::NamedTempFile;
 use ureq::http::{Response, Uri, header};
@@ -136,17 +137,24 @@ impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Network { name, host, why } => {
-                write!(f, "{name}: no answer from {host} ({why})")
+                let says = tr!(
+                    "{file}: no answer from {host} ({why})",
+                    file = name,
+                    host,
+                    why
+                );
+                f.write_str(&says)
             }
             Self::Status { url, status } => write!(f, "{url}: HTTP {status}"),
             Self::Refused { name, why } => write!(f, "{name}: {why}"),
             Self::Changed { name } => {
-                write!(
-                    f,
-                    "{name} changed on the server while it was read: open it again"
-                )
+                let says = tr!(
+                    "{file} changed on the server while it was read: open it again",
+                    file = name
+                );
+                f.write_str(&says)
             }
-            Self::Stopped => write!(f, "Stopped"),
+            Self::Stopped => f.write_str(tr!("Stopped")),
         }
     }
 }
@@ -336,7 +344,7 @@ impl Http {
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<Self, HttpError> {
         let (uri, name) = parsed(url)?;
-        let host = uri.host().unwrap_or("the server").to_owned();
+        let host = uri.host().unwrap_or(tr!("the server")).to_owned();
         let mut http = Self {
             url: url.to_owned(),
             name,
@@ -364,7 +372,7 @@ impl Http {
                 let (first, last, total) = match http.range(&res)? {
                     ContentRange::Part { first, last, total } => (first, last, total),
                     ContentRange::Unsatisfied { .. } => {
-                        return Err(http.refused("a 206 without a range"));
+                        return Err(http.refused(tr!("a 206 without a range")));
                     }
                 };
                 http.size = total;
@@ -435,7 +443,7 @@ impl Http {
     ) -> Result<(), HttpError> {
         let _one = self.turn_to_copy(stop, progress)?;
         if self.size > self.options.whole {
-            return Err(self.too_large("it"));
+            return Err(self.too_large());
         }
         let copy = match self.copy.get() {
             Some(copy) => copy,
@@ -498,13 +506,21 @@ impl Http {
     }
 
     fn unkept(&self, e: &io::Error) -> HttpError {
-        self.refused(&format!("couldn't keep the file it sent: {e}"))
+        self.refused(&tr!("couldn't keep the file it sent: {why}", why = e))
     }
 
-    fn too_large(&self, what: &str) -> HttpError {
-        self.refused(&format!(
-            "{what} takes more than the {} MiB the viewer keeps: download it and open it from there",
-            self.options.whole >> 20
+    fn too_large(&self) -> HttpError {
+        self.refused(&tr!(
+            "it takes more than the {n} MiB the viewer keeps: download it and open it from there",
+            n = self.options.whole >> 20
+        ))
+    }
+
+    fn sent_too_large(&self) -> HttpError {
+        self.refused(&tr!(
+            "the server sends the whole file, which takes more than the {n} MiB the viewer keeps: \
+             download it and open it from there",
+            n = self.options.whole >> 20
         ))
     }
 
@@ -557,7 +573,7 @@ impl Http {
             .call()
             .map_err(|e| unanswered(e, &self.name, &self.host))?;
         if res.get_redirect_history().is_some_and(downgraded) {
-            return Err(self.refused("a redirect took it from https to http"));
+            return Err(self.refused(tr!("a redirect took it from https to http")));
         }
         Ok(res)
     }
@@ -566,8 +582,9 @@ impl Http {
     fn encoded(&self, res: &Response<Body>) -> Result<(), HttpError> {
         match header_of(res, header::CONTENT_ENCODING) {
             Some(encoding) if !encoding.eq_ignore_ascii_case("identity") => {
-                Err(self.refused(&format!(
-                    "the server compresses it ({encoding}), so its byte ranges are unreliable"
+                Err(self.refused(&tr!(
+                    "the server compresses it ({encoding}), so its byte ranges are unreliable",
+                    encoding
                 )))
             }
             _ => Ok(()),
@@ -576,9 +593,13 @@ impl Http {
 
     fn range(&self, res: &Response<Body>) -> Result<ContentRange, HttpError> {
         let said = header_of(res, header::CONTENT_RANGE)
-            .ok_or_else(|| self.refused("the server's answer says no range"))?;
-        content_range(&said)
-            .ok_or_else(|| self.refused(&format!("the server's answer says the range {said:?}")))
+            .ok_or_else(|| self.refused(tr!("the server's answer says no range")))?;
+        content_range(&said).ok_or_else(|| {
+            self.refused(&tr!(
+                "the server's answer says the range {range}",
+                range = format!("{said:?}")
+            ))
+        })
     }
 
     /// Exactly `length` bytes of `res`'s body: refused where it ends sooner or goes on.
@@ -589,7 +610,11 @@ impl Http {
         while got < out.len() {
             match body.read(&mut out[got..]) {
                 Ok(0) => {
-                    return Err(self.refused(&format!("asked for {length} bytes, got {got}")));
+                    return Err(self.refused(&tr!(
+                        "asked for {length} bytes, got {got}",
+                        length,
+                        got
+                    )));
                 }
                 Ok(n) => got += n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -599,7 +624,7 @@ impl Http {
         let mut more = [0; 1];
         match body.read(&mut more) {
             Ok(0) => Ok(out),
-            Ok(_) => Err(self.refused(&format!("asked for {length} bytes, got more"))),
+            Ok(_) => Err(self.refused(&tr!("asked for {length} bytes, got more", length))),
             Err(e) => Err(self.network(e)),
         }
     }
@@ -657,7 +682,9 @@ impl Http {
         match res.status().as_u16() {
             206 => {}
             200 => {
-                return Err(self.refused("the server sent the whole file where it had sent a part"));
+                return Err(self.refused(tr!(
+                    "the server sent the whole file where it had sent a part"
+                )));
             }
             // The range lies within the size the first answer said.
             416 if !matches!(self.range(&res), Ok(ContentRange::Unsatisfied { total }) if total == self.size) =>
@@ -679,9 +706,12 @@ impl Http {
             ContentRange::Part { first, last, .. } if first == from && last + 1 == to => {}
             _ => {
                 let said = header_of(&res, header::CONTENT_RANGE).unwrap_or_default();
-                return Err(
-                    self.refused(&format!("asked for bytes {from} to {}, got {said}", to - 1))
-                );
+                return Err(self.refused(&tr!(
+                    "asked for bytes {from} to {to}, got {got}",
+                    from,
+                    to = to - 1,
+                    got = said
+                )));
             }
         }
         let version = Version::of(&res);
@@ -697,10 +727,9 @@ impl Http {
         progress: &mut dyn FnMut(u64, Option<u64>),
     ) -> Result<(NamedTempFile, u64), HttpError> {
         let limit = self.options.whole;
-        let too_large = || self.too_large("the server sends the whole file, which");
         let stated = header_of(res, header::CONTENT_LENGTH).and_then(|l| l.parse::<u64>().ok());
         if stated.is_some_and(|stated| stated > limit) {
-            return Err(too_large());
+            return Err(self.sent_too_large());
         }
         let spool = |e: io::Error| self.unkept(&e);
         let file = spool::create(&self.options.spools).map_err(spool)?;
@@ -720,7 +749,7 @@ impl Http {
             };
             got += n as u64;
             if got > limit {
-                return Err(too_large());
+                return Err(self.sent_too_large());
             }
             out.write_all(&chunk[..n]).map_err(spool)?;
             progress(got, stated);
@@ -728,9 +757,10 @@ impl Http {
         out.flush().map_err(spool)?;
         drop(out);
         if stated.is_some_and(|stated| stated != got) {
-            return Err(self.refused(&format!(
-                "the server said {} bytes and sent {got}",
-                stated.unwrap_or_default()
+            return Err(self.refused(&tr!(
+                "the server said {n} bytes and sent {got}",
+                n = stated.unwrap_or_default(),
+                got
             )));
         }
         Ok((file, got))
@@ -944,10 +974,10 @@ pub fn sidecar(url: &str, options: &Options) -> Result<Sidecar, HttpError> {
             name: name.to_owned(),
             why,
         };
-        let host = uri.host().unwrap_or("the server");
+        let host = uri.host().unwrap_or(tr!("the server"));
         let mut res = (agent.get(url).call()).map_err(|e| unanswered(e, name, host))?;
         if res.get_redirect_history().is_some_and(downgraded) {
-            return Err(refused("a redirect took it from https to http".into()));
+            return Err(refused(tr!("a redirect took it from https to http").into()));
         }
         let status = res.status().as_u16();
         if status != 200 {
@@ -961,17 +991,17 @@ pub fn sidecar(url: &str, options: &Options) -> Result<Sidecar, HttpError> {
             .read_to_end(&mut bytes)
             .map_err(|e| HttpError::Network {
                 name: name.to_owned(),
-                host: uri.host().unwrap_or("the server").to_owned(),
+                host: uri.host().unwrap_or(tr!("the server")).to_owned(),
                 why: e.to_string(),
             })?;
         if bytes.len() as u64 > left {
-            return Err(refused(format!(
-                "the sidecar and its includes take more than the {} MiB a sidecar holds",
-                MAX_BUNDLE >> 20
+            return Err(refused(tr!(
+                "the sidecar and its includes take more than the {n} MiB a sidecar holds",
+                n = MAX_BUNDLE >> 20
             )));
         }
         left -= bytes.len() as u64;
-        String::from_utf8(bytes).map_err(|_| refused("isn't UTF-8 text".into()))
+        String::from_utf8(bytes).map_err(|_| refused(tr!("isn't UTF-8 text").into()))
     };
     let hand = whole(url, &name)?;
     let mut files: Vec<(String, String)> = Vec::new();
@@ -1008,7 +1038,7 @@ fn unanswered(error: ureq::Error, name: &str, host: &str) -> HttpError {
         },
         other => HttpError::Refused {
             name: name.to_owned(),
-            why: format!("the server's answer can't be read ({other})"),
+            why: tr!("the server's answer can't be read ({why})", why = other),
         },
     }
 }
@@ -1063,7 +1093,7 @@ pub fn name_of_address(url: &str) -> String {
 fn parsed(url: &str) -> Result<(Uri, String), HttpError> {
     let uri: Uri = url.parse().map_err(|_| HttpError::Refused {
         name: url.to_owned(),
-        why: "isn't an address".into(),
+        why: tr!("isn't an address").into(),
     })?;
     let name = name_of(&uri).unwrap_or_else(|| url.to_owned());
     Ok((uri, name))

@@ -7,6 +7,7 @@ import { DECODER_FORM_CSS, DecoderForm, citedLines, type DecoderFormHost } from 
 import { el } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { Sheet } from "./sheet.ts";
+import { tr } from "../tr.ts";
 
 export interface DecodersHost extends Omit<AddListHost, "analyses">, DecoderFormHost {
   /** What stands for the recording now, which the settings let go of are kept for. */
@@ -44,7 +45,7 @@ export class DecoderSheet {
   readonly #sheet: Sheet;
   readonly #title = el("h2", null);
   /** From the form of what is being added to the list it was picked in. */
-  readonly #back = Object.assign(el("button", "close back"), { type: "button", title: "Back to the list", ariaLabel: "Back to the list", hidden: true });
+  readonly #back = Object.assign(el("button", "close back"), { type: "button", title: tr("Back to the list"), ariaLabel: tr("Back to the list"), hidden: true });
   readonly #body = el("div", "body");
   /** Makes a change: answered once it is made or refused. */
   readonly change: DecodersHost["change"];
@@ -141,9 +142,9 @@ export class DecoderSheet {
   #adding(): void {
     this.#form?.leave();
     this.#form = null;
-    this.#title.textContent = "Add a row";
+    this.#title.textContent = tr("Add a row");
     this.#back.hidden = true;
-    this.el.setAttribute("aria-label", "Add a row");
+    this.el.setAttribute("aria-label", tr("Add a row"));
     this.#orphans();
     this.#body.replaceChildren(this.#list.el, this.#cited);
     this.#list.begin();
@@ -160,9 +161,9 @@ export class DecoderSheet {
   }
 
   #entitle({ id, title }: DecoderForm): void {
-    const said = id === null ? `Add ${title}` : title;
+    const said = id === null ? tr("Add {name}", { name: title }) : title;
     if (this.#title.textContent !== said) this.#title.textContent = said;
-    this.el.setAttribute("aria-label", id === null ? said : `${title}: its wires and settings`);
+    this.el.setAttribute("aria-label", id === null ? said : tr("{name}: its wires and settings", { name: title }));
   }
 
   #put(form: DecoderForm): void {

@@ -12,6 +12,7 @@ use escapement_tickwave_egui::view::{Drawn, Query};
 use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::edit::{Fields, Op};
 use escapement_tickwave_format::times::Time;
+use escapement_tickwave_words::Marked;
 
 use super::carrying::{edit, listed, note};
 use super::converting::{data, settled};
@@ -390,7 +391,10 @@ fn a_unit_typed_later_is_in_what_is_worked_out() {
     added(&mut app, &ctx);
     let millivolts = [("A".into(), 0.000_002, 0.000_03), ("mW".into(), 0.2, 6.0)];
     assert_eq!(both(&app), millivolts);
-    let undoes = |app: &App, forth| app.tab.capture.as_ref().unwrap().undoes(forth);
+    let undoes = |app: &App, forth| {
+        let undoes = app.tab.capture.as_ref().unwrap().undoes(forth);
+        undoes.map(Marked::english)
+    };
     assert_eq!(undoes(&app, false), Some("unit changed"));
     for (forth, reads) in [(false, &volts), (true, &millivolts)] {
         app.tab.capture.as_mut().unwrap().undo(&ctx, forth);

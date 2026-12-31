@@ -20,6 +20,7 @@ import { formatInterval } from "../web/src/readouts.ts";
 import type { Role } from "../web/src/roles.ts";
 import { readingStep } from "../web/src/source.ts";
 import { startWorker, type StartedWorker } from "../web/src/wasm/start.ts";
+import { tr } from "../web/src/tr.ts";
 import { CHANGING } from "../web/src/elements/changing.ts";
 import { download as offer } from "../web/src/elements/dom.ts";
 import { WRITING, type WrittenNote } from "../web/src/elements/writing.ts";
@@ -188,7 +189,7 @@ class EditWorker {
             e.preventDefault();
             this.#worker?.terminate();
             this.#worker = null;
-            reject(new Error(e.message || "the editor's worker failed to start"));
+            reject(new Error(e.message || tr("the editor's worker failed to start")));
           };
           w.postMessage({ op: "edit", text, edit } satisfies ToWorker);
         }),
@@ -308,7 +309,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   /** Where the file's tables can't take the view's, as in a file whose `decode` is an inline
    * array, and why, in the edit's or the check's words: the change stays in the view. */
-  const unwritten = (why: readonly string[]) => tell.refused(`The decoders' change can't go into the sidecar: ${why.join("; ")}`);
+  const unwritten = (why: readonly string[]) => tell.refused(tr("The decoders' change can't go into the sidecar: {why}", { why: why.join("; ") }));
   const blank = () => hand.length + decodeTables.length + overlays.length + laid.length === 0 && opens.expected.length + opens.expected_kinds.length === 0;
   // A new file that holds nothing is nothing to save.
   const written = () => text !== null && (sidecar.held ? !blank() : gone.join("\n") !== savedHolds.gone.join("\n") || (text !== saved && !(saved === null && blank())));
@@ -326,7 +327,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   let unread = "";
   /** An empty file for the recording. */
   async function begun(): Promise<string> {
-    if (!info.contentId) throw new Error("the recording states no content id for a sidecar to pin");
+    if (!info.contentId) throw new Error(tr("the recording states no content id for a sidecar to pin"));
     return (await worker.run("", { op: "start", recording: sidecar.recording, recording_id: info.contentId })).text;
   }
 
@@ -336,12 +337,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       let from: string | null = null;
       if (sidecar.save && sidecar.annotations) {
         const r = await fetch(sidecar.save, { cache: "no-store" });
-        if (!r.ok) throw new Error(`${ownName} didn't arrive: the server answered ${r.status}`);
+        if (!r.ok) throw new Error(tr("{file} didn't arrive: the server answered {status}", { file: ownName, status: r.status }));
         etag = r.headers.get("ETag");
         from = await r.text();
       } else if (sidecar.annotations) {
         const r = await fetch(sidecar.annotations);
-        if (!r.ok) throw new Error(`${ownName} didn't arrive: the server answered ${r.status}`);
+        if (!r.ok) throw new Error(tr("{file} didn't arrive: the server answered {status}", { file: ownName, status: r.status }));
         from = await r.text();
       } else if (sidecar.file) from = await sidecar.file.text();
       // A recording that carries its sidecar: its hand-written file, whose includes it carries too.
@@ -359,7 +360,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         without(again.gone.filter((id) => resolved.some((a) => a.id === id)));
       }
     } catch (e) {
-      unread = `The sidecar can't be edited here: ${message(e)}`;
+      unread = tr("The sidecar can't be edited here: {why}", { why: message(e) });
       tell.refused(unread);
       starting = null;
       return false;
@@ -400,7 +401,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       if (!(await read())) return [unread];
       const refused = await attempt(edit, made);
       if (!refused) return null;
-      return refused.checked ? ["The sidecar wouldn't check with that change:", ...refused.why] : [`That change can't be made: ${refused.why.join("; ")}`];
+      return refused.checked ? [tr("The sidecar wouldn't check with that change:"), ...refused.why] : [tr("That change can't be made: {why}", { why: refused.why.join("; ") })];
     };
     return take(making());
   }
@@ -473,7 +474,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return tables && { op: "persistence", tables };
     }, (was, is) => tell.rewritten(was.text, is.text));
     const why = await lay.then((refused) => refused?.why ?? null, (e: unknown) => [message(e)]);
-    if (why) tell.refused(`The persistence views can't go into the sidecar: ${why.join("; ")}`);
+    if (why) tell.refused(tr("The persistence views can't go into the sidecar: {why}", { why: why.join("; ") }));
   }
 
   /** Each annotation, in sidecar order: the hand-written file's, then each generator's. */
@@ -487,23 +488,23 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const pick = Object.assign(document.createElement("button"), { type: "button", className: "pick" });
       const d = moved(a);
       const at = (tick: number) => formatInterval(tick + d, tb, readingStep(info));
-      const when = a.end === null ? at(a.start) : `${at(a.start)} to ${at(a.end)}`;
+      const when = a.end === null ? at(a.start) : tr("{first} to {second}", { first: at(a.start), second: at(a.end) });
       pick.append(
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
       );
       const named = a.source === null ? undefined : naming.get(a.id);
-      const from = a.source === null ? (a.ref ? `names ${a.ref}` : null) : `from ${a.source}${named === undefined ? "" : `, named ${named}`}`;
+      const from = a.source === null ? (a.ref ? tr("names {name}", { name: a.ref }) : null) : named === undefined ? tr("from {from}", { from: a.source }) : tr("from {name}, named {id}", { name: a.source, id: named });
       if (from) pick.append(Object.assign(document.createElement("span"), { className: "from", textContent: from }));
       pick.addEventListener("click", () => writing.read(a.id));
       li.append(pick);
       if (index >= 0) {
         for (const [glyph, by, label] of [
-          ["↑", -1, "Move up"],
-          ["↓", 1, "Move down"],
+          ["↑", -1, tr("Move up: {name}", { name: a.id })],
+          ["↓", 1, tr("Move down: {name}", { name: a.id })],
         ] as const) {
           const b = Object.assign(document.createElement("button"), { type: "button", className: "move", textContent: glyph });
-          b.setAttribute("aria-label", `${label}: ${a.id}`);
+          b.setAttribute("aria-label", label);
           b.disabled = index + by < 0 || index + by >= hand.length;
           b.addEventListener("click", async () => {
             const why = await change(() => {
@@ -529,8 +530,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     if (!(await read())) return [unread];
     return after<string[] | null>(() => {
       const mine = hand.find((h) => h.ref === id);
-      if (mine) return [`Your note ${mine.id} is about this one. Remove yours first.`];
-      if (laid.some(({ span }) => span?.by === "annotation" && span.id === id)) return ["A persistence view lies over it, in the sidecar."];
+      if (mine) return [tr("Your note {name} is about this one. Remove yours first.", { name: mine.id })];
+      if (laid.some(({ span }) => span?.by === "annotation" && span.id === id)) return [tr("A persistence view lies over it, in the sidecar.")];
       const was = stand();
       without([...gone, id]);
       renderList();
@@ -551,7 +552,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   async function expecting(all: Expected, made: Made): Promise<boolean> {
     if (!(await read())) return false;
     const refused = await attempt(() => ({ op: "view", start: opens.start, end: opens.end, ...expectedAs(all) }), made);
-    if (refused) tell.refused(`Which errors you expect can't go into the sidecar: ${refused.why.join("; ")}`);
+    if (refused) tell.refused(tr("Which errors you expect can't go into the sidecar: {why}", { why: refused.why.join("; ") }));
     return refused === null;
   }
 
@@ -568,7 +569,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       const all = made.flatMap((e) => (e ? [{ op: "overlay", ...e } as const] : []));
       return all.length > 0 ? all : null;
     }, (was, is) => made(was, is, shared(shown(from), onto === null ? null : shown(onto))));
-    if (refused) tell.refused(`Which channels share a row can't go into the sidecar: ${refused.why.join("; ")}`);
+    if (refused) tell.refused(tr("Which channels share a row can't go into the sidecar: {why}", { why: refused.why.join("; ") }));
   }
 
   /** The place of note `id` in the file, once the changes before are made. */
@@ -628,7 +629,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     try {
       return { ...now, body: so ? (await worker.run(own, { op: "view", ...so.view })).text : own };
     } catch (e) {
-      tell.refused(`${ownName} wasn't saved: ${message(e)}`);
+      tell.refused(tr("{file} wasn't saved: {why}", { file: ownName, why: message(e) }));
       return null;
     }
   }
@@ -643,7 +644,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       tell.rewritten(from, body);
     }
     tell.changed();
-    if (!differs()) tell.done("Saved", [whole, so?.said].filter(Boolean).join(". "));
+    if (!differs()) tell.done(tr("Saved"), [whole, so?.said].filter(Boolean).join(". "));
   }
 
   async function download(so: Opens | null): Promise<void> {
@@ -654,7 +655,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
     for (const f of beside) offer(f.name, f);
     // Where it has a place beside the recording, a copy elsewhere leaves that as it was. What went
     // from an agent's file isn't in this one.
-    if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, `Downloaded ${[ownName, ...beside.map((f) => f.name)].join(", ")}`, so);
+    if (!sidecar.save && !sidecar.held) kept(w.from, w.body, { ...w.holds, gone: savedHolds.gone }, tr("Downloaded {file}", { file: [ownName, ...beside.map((f) => f.name)].join(", ") }), so);
   }
 
   /** One at a time: each goes over the version that the one before it wrote. */
@@ -673,12 +674,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         body: w.body,
       });
     } catch (e) {
-      tell.refused(`${ownName} wasn't saved: the server gave no answer, so tickwave open may have stopped (${message(e)}).`);
+      tell.refused(tr("{file} wasn't saved: the server gave no answer, so tickwave open may have stopped ({why}).", { file: ownName, why: message(e) }));
       return;
     }
     if (r.ok) {
       etag = r.headers.get("ETag");
-      kept(w.from, w.body, w.holds, `Saved ${ownName}`, so);
+      kept(w.from, w.body, w.holds, tr("Saved {file}", { file: ownName }), so);
       if (!sidecar.annotations) {
         // The file is there now: the address names it, so the page opens with it again.
         sidecar.annotations = sidecar.save;
@@ -689,9 +690,12 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return;
     }
     const why = (await r.text()).trim();
-    if (r.status === 412) tell.refused(`${ownName} changed on disk since this page read it, so it wasn't saved over. Download your version to compare, or reload the page to edit the one on disk.`);
-    else if (r.status === 400) tell.refused(`${ownName} wasn't saved: it doesn't check.`, why.split("\n").filter(Boolean));
-    else tell.refused(`${ownName} wasn't saved: the server answered ${r.status}${why ? `: ${why}` : ""}.`);
+    if (r.status === 412) tell.refused(tr("{file} changed on disk since this page read it, so it wasn't saved over. Download your version to compare, or reload the page to edit the one on disk.", { file: ownName }));
+    else if (r.status === 400) tell.refused(tr("{file} wasn't saved: it doesn't check.", { file: ownName }), why.split("\n").filter(Boolean));
+    else {
+      const given = { file: ownName, status: r.status };
+      tell.refused(why ? tr("{file} wasn't saved: the server answered {status}: {why}.", { ...given, why }) : tr("{file} wasn't saved: the server answered {status}.", given));
+    }
   }
 
   /** The file as last saved, or an empty one, and with it the decoders and persistence views that
@@ -742,7 +746,7 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       return text === null ? null : { notes: hand, saved: savedHolds };
     },
     bundled(from, written, recording, so) {
-      kept(from, written, readHolds, `Saved in ${recording}`, so);
+      kept(from, written, readHolds, tr("Saved in {file}", { file: recording }), so);
     },
     save,
     download,

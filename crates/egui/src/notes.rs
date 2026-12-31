@@ -12,6 +12,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::notes::{self, NoteIn, NoteOut};
 use escapement_tickwave_view::readouts::{format_count, format_interval};
 use escapement_tickwave_view::{MarkerCursor, Page};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
 
 use crate::layout::View;
 use crate::palette::{PROVISIONAL_DASH, Palette};
@@ -23,7 +24,7 @@ const REACH: f32 = 3.0;
 /// The notes' lane holds this many sub-lanes, each a label's row and its bracket under it.
 pub(crate) const NOTE_LANES: usize = 3;
 /// What the pointer over the count of the notes left out says.
-pub(crate) const LEFT_OUT: &str = "Zoom in or use the list";
+pub(crate) const LEFT_OUT: Marked = tr_mark!("Zoom in or use the list");
 
 /// A sidecar's alias of a decoded item as a decode resolves it (ANNOTATIONS.md, "Decoded items"):
 /// the annotation it stands for, resolved while current, else its own fields at its anchor; the
@@ -366,7 +367,9 @@ impl Laid<'_> {
                 let at = |t: i64| format_interval(t, tick.0, tick.1);
                 let a = n.annotation;
                 let when = match a.end {
-                    Some(end) if end > a.start => format!("{} to {}", at(a.start), at(end)),
+                    Some(end) if end > a.start => {
+                        tr!("{first} to {second}", first = at(a.start), second = at(end))
+                    }
                     _ => at(a.start),
                 };
                 match n.text.is_empty() {
@@ -443,7 +446,7 @@ impl Laid<'_> {
         // The first that fits: cut off, a count would read as another.
         let count = format_count(self.left_out as i64);
         let shorter = [format!("+{count}"), format!("+{}k", self.left_out / 1000)];
-        let mut galley = laid(format!("{count} more"));
+        let mut galley = laid(tr_n!(self.left_out, "{n} more", n = count));
         for words in shorter {
             if galley.size().x > beside.width() - 6.0 {
                 galley = laid(words);
@@ -458,7 +461,7 @@ impl Laid<'_> {
             id.with("notes left out"),
             Sense::hover(),
         )
-        .on_hover_text(LEFT_OUT);
+        .on_hover_text(of(LEFT_OUT));
     }
 }
 

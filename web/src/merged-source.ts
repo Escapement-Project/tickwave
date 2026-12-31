@@ -283,7 +283,7 @@ export class MergedSource implements Source {
     return source.statistics!(c, s, e, atMost, signal);
   }
 
-  figures(channel: number, figure: string, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
+  figures(channel: number, figure: number, spans: Float64Array, atMost: number, signal?: AbortSignal): Promise<Float64Array> {
     const { source, c, spans: own } = this.#sampledIn(channel, spans);
     return source.figures!(c, figure, own, atMost, signal);
   }

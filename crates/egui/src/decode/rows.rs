@@ -19,6 +19,7 @@ use escapement_tickwave_present as present;
 use escapement_tickwave_present::decoding::{Origin, Running};
 use escapement_tickwave_present::rows::{Analysis, Open, Row, Top, depth, tops, without};
 use escapement_tickwave_present::wrong::Wrong;
+use escapement_tickwave_words::tr;
 use std::ops::Range;
 
 use super::DecodeState;
@@ -584,7 +585,7 @@ fn beside(of: &Of<'_>, k: usize, opened: Option<usize>, wired: bool) -> String {
         (Some(row), _) => {
             (lane.schema.rows.get(row)).map_or(String::new(), |name| name.to_string())
         }
-        (None, Some(u)) => format!("on {}", of.r.lanes[u].name),
+        (None, Some(u)) => tr!("on {name}", name = of.r.lanes[u].name),
         (None, None) if wired => String::new(),
         (None, None) => {
             let wires = of.wires(k);
@@ -608,7 +609,7 @@ fn fold(
     let is_open = opened.has(id);
     let base = ui.make_persistent_id(("tickwave decoder's rows", id));
     let response = ui.interact(rect, base, Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{name}'s rows")));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr!("{name}'s rows", name)));
     (ui.ctx()).accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
     if response.clicked() {
         opened.turn(id, !is_open);
@@ -629,7 +630,7 @@ fn fold(
 /// What the name of decoder `k` says on hover: what it opens, and where the decode record doesn't
 /// give the decoder whole, what it gives of it and how far its pass is.
 fn settings_says(r: &Running, k: usize) -> String {
-    let mut says = format!("{}: its ports and settings", r.lanes[k].name);
+    let mut says = tr!("{name}: its ports and settings", name = r.lanes[k].name);
     if r.origin(k) != Origin::Record {
         says += &format!("\n{}\n{}", r.recorded_plainly(k), r.pass_says(k));
     }
@@ -721,11 +722,7 @@ pub(super) fn moment(
     timebase: escapement_tickwave_view::format::model::Ratio,
 ) -> Moment {
     let map = &r.lanes[k].map;
-    let words = present::when(map, timebase, item.start, item.recorded_end());
-    let (time, long) = match words.split_once(" for ") {
-        Some((time, long)) => (time.to_owned(), Some(long.to_owned())),
-        None => (words, None),
-    };
+    let (time, long) = present::when_parts(map, timebase, item.start, item.recorded_end());
     Moment {
         tick: map.axis_saturating(item.start),
         span: Some(super::on_axis(map, item.start, item.end)),

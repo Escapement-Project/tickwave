@@ -9,12 +9,10 @@ use eframe::egui::{
 };
 use escapement_tickwave_desktop::Role;
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
-const WORDS: [&str; 3] = [
-    "Options, at the lower right",
-    "Export Raw Data",
-    "Binary, not CSV",
-];
+const OPTIONS: Marked = tr_mark!("Options, at the lower right");
+const BINARY: Marked = tr_mark!("Binary, not CSV");
 /// Between two of them, and between a drawing and its words.
 const BESIDE: f32 = 12.0;
 const UNDER: f32 = 6.0;
@@ -35,7 +33,8 @@ impl Steps {
     pub fn new(ui: &Ui, p: &Palette, wide: f32) -> Self {
         let wide = ((wide - 2.0 * BESIDE) / 3.0).floor();
         let mut nth = 0;
-        let words = WORDS.map(|words| {
+        // The middle one is Logic 2's own words, as it shows them.
+        let words = [of(OPTIONS), "Export Raw Data", of(BINARY)].map(|words| {
             nth += 1;
             let mut job = LayoutJob::default();
             for (words, role, ink) in [

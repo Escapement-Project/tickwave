@@ -7,6 +7,7 @@ use std::ops::Range;
 use egui::Id;
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 mod added;
 mod stated;
@@ -16,8 +17,8 @@ pub(super) use added::Adding;
 pub(super) use stated::{At, Line, Part, Stated};
 
 /// What a note can measure of a wire, as its file calls it.
-const MEASURES: [&str; 3] = ["duration", "rate", "period"];
-const FIRST: &str = "Write what happens here first";
+const MEASURES: [Marked; 3] = [tr_mark!("duration"), tr_mark!("rate"), tr_mark!("period")];
+const FIRST: Marked = tr_mark!("Write what happens here first");
 
 /// What a note says.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -391,8 +392,9 @@ impl NoteForm {
     /// The measures it offers: one that a later version of the file has too, where it has that.
     pub(super) fn measures(&self) -> impl Iterator<Item = &str> {
         let own = self.opened.measure.as_ref().map(|(_, what)| what.as_str());
-        let own = own.filter(|what| !MEASURES.contains(what));
-        MEASURES.into_iter().chain(own)
+        let measures = MEASURES.map(Marked::english);
+        let own = own.filter(move |what| !measures.contains(what));
+        measures.into_iter().chain(own)
     }
 
     /// The wires it can measure.
@@ -481,7 +483,7 @@ impl NoteForm {
             return false;
         }
         if self.fresh && self.named().is_none() && !self.unfinished() {
-            self.refused(FIRST.to_owned());
+            self.refused(of(FIRST).to_owned());
             return false;
         }
         let role = self.adding.as_mut().is_some_and(Adding::unready);
@@ -551,7 +553,7 @@ mod tests {
         form.moved(Some((15, Some(40))));
         assert!(!form.unfinished(), "its ends are the cursors'");
         assert!(!form.done());
-        assert_eq!(form.wrong(), Some(FIRST));
+        assert_eq!(form.wrong(), Some(FIRST.english()));
         form.kind = "fault".into();
         form.wrote();
         assert!(form.unfinished() && form.done() && form.wrong().is_none());
@@ -678,7 +680,7 @@ mod tests {
         let mut form = plain();
         assert_eq!(form.figures(), None, "More is shut");
         form.more = true;
-        let figures = Some(("swclk", 10..20, MEASURES.to_vec()));
+        let figures = Some(("swclk", 10..20, MEASURES.map(Marked::english).to_vec()));
         assert_eq!(form.figures(), figures, "of no channel, the first");
         form.press_channel(Some(0));
         form.press_channel(Some(2));

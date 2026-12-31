@@ -14,6 +14,7 @@ use escapement_tickwave_import::merge::{
     self as import,
     worked::{Change, worked},
 };
+use escapement_tickwave_words::tr;
 
 use super::Capture;
 use crate::capture_words::{capture_name, failed, unread};
@@ -115,7 +116,7 @@ pub fn read(source: &Source, id: ContentId, progress: &Progress) -> Result<impor
     let input = input.map_err(|e| e.to_string())?;
     match input.content_id() == id {
         true => Ok(input),
-        false => Err(format!("{name} changed on disk. Open it again first.")),
+        false => Err(tr!("{name} changed on disk. Open it again first.", name)),
     }
 }
 

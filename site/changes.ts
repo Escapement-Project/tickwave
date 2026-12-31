@@ -5,57 +5,58 @@ import type { ChannelShape, GroupClock } from "tickwave";
 import type { Analysis } from "../web/src/annotations.ts";
 import type { RowsStand, Sight } from "../web/src/elements/corner.ts";
 import type { Met } from "../web/src/shape-rules.ts";
+import { tr, trKey, trN } from "../web/src/tr.ts";
 import type { Said } from "./steps.ts";
 
 /** What can be done, as Undo names it; and what the view says of that where it took something away or put
- * rows together, `{}` for each name. */
+ * rows together. */
 const WORDS = {
-  "note added": null,
-  "note taken out": "Taken out: {}",
-  "note changed": null,
-  "note moved": null,
-  "decoder added": null,
-  "decoder taken off": "Taken off: {}",
-  "decoder changed": null,
-  "expected errors changed": null,
-  "rows joined": "{} is in one row with {}",
-  "rows taken apart": "{} has a row of its own",
-  "persistence view taken away": "{}: taken away",
-  "persistence view changed": null,
-  "changes discarded": null,
-  "row hidden": "Hidden: {}",
-  "row brought back": null,
-  "row kept at the top": null,
-  "row let scroll": null,
-  "row moved": null,
-  "rows changed": null,
-  "names and decoders taken": null,
-  "channel renamed": null,
-  "unit changed": null,
-  "channel trimmed": "Trimmed: {}",
-  "channels trimmed": "Trimmed: {} channels",
-  "channel moved": null,
-  "channel taken": null,
-  "channel left out": null,
-  "channel removed": "Removed: {}",
-  "recording moved": null,
-  "recording held": null,
-  "recording let go": null,
-  "recording stretched": null,
-  "recording renamed": null,
-  "title changed": null,
-  "metadata changed": null,
-  "way it's stored changed": null,
-  "file changed": null,
-} as const satisfies Record<string, string | null>;
+  [trKey("note added")]: null,
+  [trKey("note taken out")]: (names) => tr("Taken out: {names}", { names }),
+  [trKey("note changed")]: null,
+  [trKey("note moved")]: null,
+  [trKey("decoder added")]: null,
+  [trKey("decoder taken off")]: (names) => tr("Taken off: {names}", { names }),
+  [trKey("decoder changed")]: null,
+  [trKey("expected errors changed")]: null,
+  [trKey("rows joined")]: (channel, onto) => tr("{channel} is in one row with {onto}", { channel, onto }),
+  [trKey("rows taken apart")]: (channel) => tr("{channel} has a row of its own", { channel }),
+  [trKey("persistence view taken away")]: (name) => tr("{name}: taken away", { name }),
+  [trKey("persistence view changed")]: null,
+  [trKey("changes discarded")]: null,
+  [trKey("row hidden")]: (names) => tr("Hidden: {names}", { names }),
+  [trKey("row brought back")]: null,
+  [trKey("row kept at the top")]: null,
+  [trKey("row let scroll")]: null,
+  [trKey("row moved")]: null,
+  [trKey("rows changed")]: null,
+  [trKey("names and decoders taken")]: null,
+  [trKey("channel renamed")]: null,
+  [trKey("unit changed")]: null,
+  [trKey("channel trimmed")]: (channel) => tr("Trimmed: {channel}", { channel }),
+  [trKey("channels trimmed")]: (n) => trN(Number(n), "Trimmed: {n} channel", "Trimmed: {n} channels", { n }),
+  [trKey("channel moved")]: null,
+  [trKey("channel taken")]: null,
+  [trKey("channel left out")]: null,
+  [trKey("channel removed")]: (channel) => tr("Removed: {channel}", { channel }),
+  [trKey("recording moved")]: null,
+  [trKey("recording held")]: null,
+  [trKey("recording let go")]: null,
+  [trKey("recording stretched")]: null,
+  [trKey("recording renamed")]: null,
+  [trKey("title changed")]: null,
+  [trKey("metadata changed")]: null,
+  [trKey("way it's stored changed")]: null,
+  [trKey("file changed")]: null,
+} as const satisfies Record<string, ((...names: string[]) => string) | null>;
 
 export type What = keyof typeof WORDS;
 export const WHATS = Object.keys(WORDS) as What[];
 
 /** `what` was done, to what goes by `names`. */
 export function said(what: What, names: readonly string[] = [], back: Sight | null = null, forth: Sight | null = back): Said {
-  const left = [...names];
-  return { says: what, away: names.length > 0 ? (WORDS[what]?.replaceAll("{}", () => left.shift() ?? "") ?? null) : null, back, forth };
+  const words: ((...names: readonly string[]) => string) | null = WORDS[what];
+  return { says: what, away: names.length > 0 ? (words?.(...names) ?? null) : null, back, forth };
 }
 
 const alike = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

@@ -27,10 +27,11 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, format_rate};
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
+use escapement_tickwave_words::in_english;
 
 use self::ask::{Ask, Given, Of, Part, Whole};
 use self::cells::{
-    Cell, PULSE_HEADS, Read, Totals, analog_heads, cells, counted, digital_heads, note,
+    Cell, PULSE_HEADS, Read, Totals, Unsaid, analog_heads, cells, counted, digital_heads, note,
     widest_analog, widest_wire,
 };
 pub(super) use self::cells::{NONE, WAITS, is_wire, shown, shown_total, widest_total};
@@ -520,13 +521,13 @@ impl Table {
             self.widened = Some(widened);
         }
         for line in &self.lines {
-            let says: Vec<&str> = line.cells.iter().map(|c| &*c.says).collect();
+            let says: Vec<&str> = line.cells.iter().map(|c| c.says.said()).collect();
             self.columns.stretch(painter, &fonts, &says);
         }
     }
 
     /// The heads over the analog channels, and over the wires; none where there is no such row.
-    fn heads(&self, on: &On<'_>) -> [Vec<String>; 2] {
+    fn heads(&self, on: &On<'_>) -> [Vec<Unsaid>; 2] {
         let both = self.both();
         let analog = || self.lines.iter().filter(|line| !line.wire);
         let analog = match analog().next() {
@@ -535,8 +536,8 @@ impl Table {
         };
         let wires = match (self.lines.iter().any(|line| line.wire), both) {
             (false, _) => Vec::new(),
-            (true, true) => digital_heads(self.falls).map(String::from).into(),
-            (true, false) => PULSE_HEADS.map(String::from).into(),
+            (true, true) => digital_heads(self.falls).map(Into::into).into(),
+            (true, false) => PULSE_HEADS.map(Into::into).into(),
         };
         [analog, wires]
     }
@@ -695,7 +696,9 @@ impl Table {
             self.wants = (!self.stopped).then_some(wants);
             return;
         }
-        let Some(text) = self.text(on) else { return };
+        let Some(text) = in_english(|| self.text(on)) else {
+            return;
+        };
         match wants {
             Wants::Copy => ui.ctx().copy_text(text),
             Wants::Save => {
@@ -731,7 +734,7 @@ impl Table {
             let (read, totals) = (&line.read, &line.totals);
             let (read, totals) = (read.as_ref()?, totals.as_ref().map(|got| &got.is));
             let (of, clock) = counted(Some(&read.is), totals);
-            let notes = [Some(line.note.clone()), clock];
+            let notes = [Some(note(on.info(line), Some(&read.is))), clock];
             let notes = notes.into_iter().flatten().filter(|s| !s.is_empty());
             Some(Row {
                 name: on.scene.whole(line.channel),

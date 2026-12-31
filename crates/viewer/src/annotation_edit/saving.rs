@@ -14,6 +14,7 @@ use escapement_tickwave_egui::view::format::header::{ContentId, Header};
 use escapement_tickwave_files::{Staged, same_file};
 use escapement_tickwave_import::merge::{self, trim::trim};
 use escapement_tickwave_import::sidecar;
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::decoded::Known;
 use super::{After, Document, Outcome, check, message};
@@ -142,11 +143,13 @@ impl Document {
             return self.write(ctx, to, output, true);
         }
         let (title, kind, extension) = match output {
-            Output::Sidecar | Output::SidecarCopy => ("Save sidecar", "Annotation sidecar", "toml"),
-            Output::Recording | Output::RecordingCopy => {
-                ("Save recording", "Recording", "tickwave")
+            Output::Sidecar | Output::SidecarCopy => {
+                (tr!("Save sidecar"), tr!("Annotation sidecar"), "toml")
             }
-            Output::Stretch { .. } => ("Save the stretch", "Recording", "tickwave"),
+            Output::Recording | Output::RecordingCopy => {
+                (tr!("Save recording"), tr!("Recording"), "tickwave")
+            }
+            Output::Stretch { .. } => (tr!("Save the stretch"), tr!("Recording"), "tickwave"),
         };
         let offered = self.offered(output);
         let mut dialog = AsyncFileDialog::new()
@@ -165,7 +168,9 @@ impl Document {
         }
         match crate::picker::save_file(ctx, dialog) {
             Ok(picked) => self.dialog = Some((picked, output)),
-            Err(error) => self.problem = Some(format!("Could not show the file dialog: {error}")),
+            Err(error) => {
+                self.problem = Some(tr!("Could not show the file dialog: {why}", why = error))
+            }
         }
     }
 
@@ -240,7 +245,7 @@ impl Document {
         match picked {
             Ok(Some(path)) => self.write(ctx, path, output, true),
             Ok(None) => {}
-            Err(Stopped) => self.problem = Some("The file dialog stopped.".into()),
+            Err(Stopped) => self.problem = Some(tr!("The file dialog stopped.").into()),
         }
     }
 
@@ -314,7 +319,7 @@ impl Document {
                 }
                 Output::Recording | Output::RecordingCopy => {
                     let expected = viewer.recording(|r| r.content_id());
-                    let expected = expected.ok_or("Recording has no content ID.")?;
+                    let expected = expected.ok_or(tr!("Recording has no content ID."))?;
                     let within = (!as_it_came(&home, &sidecar, &hand)).then(|| Within {
                         files: sidecar.bundle_files(hand.clone()),
                         record: known.as_ref().map(|known| known.record.clone()),
@@ -351,8 +356,9 @@ fn recorded(
         annotation_bundle::put_in(&filed, None, within)
     } else if made && same_file(&capture.path(), path) {
         let name = capture.name();
-        return Err(format!(
-            "Choose another name: {name} stays as it was opened."
+        return Err(tr!(
+            "Choose another name: {name} stays as it was opened.",
+            name
         ));
     } else {
         annotation_bundle::write(capture, path, expected, within, over)
@@ -392,7 +398,7 @@ fn still_shown(capture: &Source, viewer: &escapement_tickwave_egui::Viewer) -> R
     let bytes = capture.bytes().map_err(message)?;
     let footer = annotation_bundle::footer(&*bytes).map_err(message)?;
     if viewer.recording(|r| r.content_id()) != Some(footer.header.content_id) {
-        return Err("The capture changed on disk. Reopen it before saving.".into());
+        return Err(tr!("The capture changed on disk. Reopen it before saving.").into());
     }
     Ok(())
 }
@@ -403,8 +409,9 @@ fn without_agents(sidecar: &Sidecar, hand: &str, header: &Header) -> Result<Side
     sidecar::take_agents(&mut sidecar.files);
     match check(hand, &sidecar.included(), header, true) {
         Ok(_) => Ok(sidecar),
-        Err(why) => Err(format!(
-            "Without the agents' notes, the sidecar doesn't check: {why}"
+        Err(why) => Err(tr!(
+            "Without the agents' notes, the sidecar doesn't check: {why}",
+            why
         )),
     }
 }
@@ -450,7 +457,7 @@ fn trimmed(
     progress: &Progress,
 ) -> Result<Outcome, String> {
     if over && same_file(&capture.path(), path) {
-        return Err("The stretch can't take the place of the recording it's cut from.".into());
+        return Err(tr!("The stretch can't take the place of the recording it's cut from.").into());
     }
     let open = || {
         let bytes = capture.input();
@@ -469,11 +476,17 @@ fn trimmed(
         return Err(message(merge::Error::Stopped));
     }
     out.place().map_err(message)?;
-    let mut said = format!("Saved {}", path.display());
-    let notes = |n: usize| format!("{n} annotation{}", if n == 1 { "" } else { "s" });
-    if done.kept > 0 {
-        said += &format!(", with {}", notes(done.kept));
-    }
+    let file = path.display();
+    let mut said = match done.kept {
+        0 => tr!("Saved {file}", file),
+        kept => tr_n!(
+            kept,
+            "Saved {file}, with {n} annotation",
+            "Saved {file}, with {n} annotations",
+            file,
+            n = kept
+        ),
+    };
     for note in &done.notes {
         said += &format!(". {note}");
     }

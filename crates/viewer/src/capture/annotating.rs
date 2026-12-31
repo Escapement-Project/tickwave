@@ -9,6 +9,7 @@ use escapement_tickwave_egui::shelf::NoteCard;
 use escapement_tickwave_egui::view::format::annotations::{self, MeasureKind};
 use escapement_tickwave_egui::view::readouts::{Measure, format_count};
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind};
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use super::measures::{Ask, Measures};
 use super::writing::{About, Question, Writing};
@@ -18,21 +19,21 @@ use crate::navigation::Selected;
 use crate::sidecar::Sidecar;
 
 /// The web's lead over a sidecar's problems.
-pub(super) const PROBLEMS_LEAD: &str =
-    "The sidecar has problems, so the recording shows without what breaks a rule:";
+pub(super) const PROBLEMS_LEAD: Marked =
+    tr_mark!("The sidecar has problems, so the recording shows without what breaks a rule:");
 /// The lead where the whole sidecar is refused and the recording has annotations bundled, which
 /// show in its place.
-pub(super) const OWN_LEAD: &str =
-    "The sidecar has problems, so the recording shows the annotations it holds:";
+pub(super) const OWN_LEAD: Marked =
+    tr_mark!("The sidecar has problems, so the recording shows the annotations it holds:");
 /// The lead over the problems of a sidecar opened over the capture shown, which keeps its own.
-pub(super) const REFUSED_LEAD: &str = "The sidecar has problems, so it wasn't opened:";
+pub(super) const REFUSED_LEAD: Marked = tr_mark!("The sidecar has problems, so it wasn't opened:");
 
 /// A sidecar with problems: where it is, a line a problem, the lead over them, and whether they
 /// show: until the reader puts them away.
 pub(super) struct SidecarProblems {
     pub(super) path: PathBuf,
     pub(super) lines: Vec<String>,
-    pub(super) lead: &'static str,
+    pub(super) lead: Marked,
     pub(super) shown: bool,
 }
 
@@ -141,25 +142,28 @@ impl Annotating {
         &mut self,
         shown: &Selected,
         channels: &[ChannelInfo],
-        off: Option<&'static str>,
+        off: Option<Marked>,
     ) -> NoteCard {
         let place = (self.editing.document()).and_then(|d| d.place(shown.id));
         let place = place.map(|(at, of)| {
             let [at, of] = [at + 1, of].map(|n| format_count(n as i64));
-            format!("{at} of {of}")
+            tr!("{n} of {all}", n = at, all = of)
         });
         let id = (shown.id != shown.title).then(|| shown.id.to_owned());
         let on = Some(shown.channels.join(", ")).filter(|on| !on.is_empty());
-        let about = (shown.about.iter()).map(|(what, of)| (*what, Some(of.clone())));
+        let about = (shown.about.iter()).map(|(what, is)| (of(*what), Some(is.clone())));
         // Its `number` is in the heading (`notes::text`).
         let own = (shown.values.into_iter().flatten())
             .filter(|(name, _)| *name != "number")
             .map(|(name, is)| (name.as_str(), Some(is.clone())));
         let figures = own
-            .chain([("id", id), ("kind", shown.kind.map(str::to_owned))])
-            .chain([("channels", on)])
+            .chain([
+                (tr!("id"), id),
+                (tr!("kind"), shown.kind.map(str::to_owned)),
+            ])
+            .chain([(tr!("channels"), on)])
             .chain(about)
-            .chain([("in the file", place)]);
+            .chain([(tr!("in the file"), place)]);
         let place = |name: &String| channels.iter().position(|c| c.name == *name);
         NoteCard {
             heading: shown.title.to_owned(),
@@ -173,7 +177,7 @@ impl Annotating {
                 .collect(),
             channels: shown.channels.iter().filter_map(place).collect(),
             by: shown.by(),
-            off,
+            off: off.map(of),
         }
     }
 
@@ -188,7 +192,11 @@ impl Annotating {
         let digital = |c: &ChannelInfo| c.name == *name && c.kind == ChannelKind::Digital;
         let Some(channel) = channels.iter().position(digital) else {
             // The web view's words.
-            return format!("annotation {id} measures {name}, which is not a digital channel");
+            return tr!(
+                "annotation {id} measures {name}, which is not a digital channel",
+                id,
+                name
+            );
         };
         let what = match measure.what {
             MeasureKind::Rate => Measure::Rate,

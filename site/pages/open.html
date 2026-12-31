@@ -36,7 +36,7 @@
       <div class="fields">
         <label>zstd level<input id="level" name="level" type="number" min="1" max="22" value="19" required></label>
         <label>Block size, in KiB<input id="block" name="block" type="number" min="1" max="2048" value="1024" required></label>
-        <label for="meta">Metadata, one <code>key = value</code> a line</label>
+        <label for="meta" data-tr>Metadata, one <code data-tr="line">key = value</code> a line</label>
         <textarea id="meta" name="meta" rows="3" spellcheck="false" placeholder="firmware = verge"></textarea>
       </div>
     </details>
@@ -54,8 +54,8 @@
       <label><input type="radio" name="wheel" value="scroll"><svg viewBox="0 0 96 44" class="drawn" aria-hidden="true"><path d="M4 12h14V5h12v7h18V5h10v7h14M4 25h22v-7h16v7h10v-7h14v7h6M4 38h10v-7h22v7h8v-7h18v7h10M86 6v32M82 34l4 5 4-5M82 10l4-5 4 5"/></svg><span>scrolls the rows</span></label>
     </div>
     <div class="stacked quiet">
-      <p data-wheel="zoom">With <kbd>Shift</kbd> it moves along, and over the names it scrolls the rows</p>
-      <p data-wheel="scroll">With <kbd>Shift</kbd> it moves along, and with <kbd class="zoom-key">Ctrl</kbd> it zooms</p>
+      <p data-wheel="zoom" data-tr>With <kbd data-tr="shift">Shift</kbd> it moves along, and over the names it scrolls the rows</p>
+      <p data-wheel="scroll" data-tr>With <kbd data-tr="shift">Shift</kbd> it moves along, and with <kbd class="zoom-key" data-tr="command">Ctrl</kbd> it zooms</p>
     </div>
   </fieldset>
   <fieldset>
@@ -148,13 +148,13 @@
   <div id="blank" class="says">
     <svg viewBox="0 0 420 60" class="sketched" aria-hidden="true"><path d="M0 48h58V14h30v34h22V14h14v34h66V14h52v34h18V14h18v34h40V14h26v34h76"/></svg>
     <h1>Drop a capture here</h1>
-    <p class="quiet">A Logic 2 export's folder, a sigrok <code>.sr</code>, <code>.vcd</code> or <code>.csv</code> file, or a <code>.tickwave</code> recording with its sidecar. A <code>.zip</code> of these opens too. Nothing is uploaded.</p>
+    <p class="quiet" data-tr>A Logic 2 export's folder, a sigrok <code data-tr="sr">.sr</code>, <code data-tr="vcd">.vcd</code> or <code data-tr="csv">.csv</code> file, or a <code data-tr="tickwave">.tickwave</code> recording with its sidecar. A <code data-tr="zip">.zip</code> of these opens too. Nothing is uploaded.</p>
   </div>
   <div id="refused" class="says" role="group" tabindex="-1" aria-labelledby="refused-name" aria-describedby="why" hidden>
     <h1 id="refused-name"></h1>
     <div id="left" class="torn" hidden><i class="small"></i><i class="lost"></i><svg viewBox="0 0 12 132" aria-hidden="true"><path d="M12 0 0 11 12 22 0 33 12 44 0 55 12 66 0 77 12 88 0 99 12 110 0 121 12 132"/></svg></div>
     <p id="why"></p>
-    <p id="left-to" hidden>What there is goes up to <b></b>.</p>
+    <p id="left-to" hidden data-tr>What there is goes up to <b data-tr="time"></b>.</p>
     <div id="why-lines"></div>
     <ol id="steps" class="steps3" hidden>
       <li><svg viewBox="0 0 120 64" aria-hidden="true"><path d="M3 3h114v58H3z"/><path d="M3 12h114M12 24h70M12 34h70M12 44h70" class="q"/><rect x="88" y="47" width="25" height="10" rx="3" class="on"/></svg><span>Options, at the lower right</span></li>
@@ -167,13 +167,13 @@
     <ul id="pick-list" class="ones"></ul>
   </div>
   <section id="attached" class="says" aria-labelledby="attached-title" hidden>
-    <h1 id="attached-title">Open <span id="attached-name"></span></h1>
+    <h1 id="attached-title" data-tr>Open <span id="attached-name" data-tr="file"></span></h1>
     <p>It's attached on GitHub, and GitHub doesn't let other sites read attachments. So it opens in two steps:</p>
     <ol>
       <li><a id="attached-link" class="button">Download it from GitHub</a></li>
       <li><label class="button">Choose the file you downloaded<input id="attached-file" type="file" multiple></label></li>
     </ol>
-    <p class="quiet">It opens in your browser, and nothing is uploaded. If your browser unzipped it, choose the <code>.tickwave</code> file inside.</p>
+    <p class="quiet" data-tr>It opens in your browser, and nothing is uploaded. If your browser unzipped it, choose the <code data-tr="tickwave">.tickwave</code> file inside.</p>
     <p id="attached-share" class="share"></p>
   </section>
   <p class="choose"><button id="folder-it-wrote" type="button" class="button way" hidden>Choose the folder it wrote</button><button id="repair" type="button" class="button way" hidden>Repair a copy</button><span class="split"><label class="button">Choose files<input id="files" type="file" multiple></label><span id="choose-more"></span></span><input id="folder" type="file" webkitdirectory hidden></p>

@@ -13,6 +13,7 @@ use egui::{
 };
 use escapement_tickwave_decode::grouped;
 use escapement_tickwave_view::format::annotations::Role;
+use escapement_tickwave_words::{either_side, tr, tr_parts};
 
 use super::{Beam, Focus, How, View, moment};
 use crate::decode::about::Moment;
@@ -201,8 +202,8 @@ impl<'s> Sheet<'s> {
         did: &mut Did,
     ) -> (f32, Option<Beam>) {
         let (salt, role) = match self.how.kept {
-            true => ("kept", "Kept beside"),
-            false => ("item", "Selected"),
+            true => ("kept", tr!("Kept beside")),
+            false => ("item", tr!("Selected")),
         };
         let ui = &mut within(ui, at, salt);
         let node = ui.unique_id();
@@ -342,7 +343,7 @@ impl<'s> Sheet<'s> {
         did: &mut Did,
     ) -> (Response, Rect) {
         if self.how.back {
-            let back = icons::button(ui, self.inks.p, Mark::Before, "Back to the list");
+            let back = icons::button(ui, self.inks.p, Mark::Before, tr!("Back to the list"));
             if back.clicked() {
                 did.acts.push(Act::Back);
             }
@@ -402,9 +403,9 @@ impl<'s> Sheet<'s> {
             return;
         }
         let on = self.shown.marks == [Some(at.start), Some(at.end)];
-        let button = Button::selectable(on, "Measure").frame_when_inactive(true);
+        let button = Button::selectable(on, tr!("Measure")).frame_when_inactive(true);
         if (ui.add(button))
-            .on_hover_text("Put A and B on its ends")
+            .on_hover_text(tr!("Put A and B on its ends"))
             .clicked()
         {
             did.acts.push(Act::Measure(at.clone()));
@@ -455,7 +456,12 @@ impl<'s> Sheet<'s> {
             None if how.left => [true; 2],
             None => can,
         };
-        let says = place.map(|(k, n)| (grouped(k), format!(" of {}", grouped(n))));
+        // The place, and what follows it, which the arrows keep apart.
+        let says = place.map(|(k, n)| {
+            let parts = tr_parts!("{n} of {all}");
+            let (before, after) = either_side(parts, "n", &[("all", &grouped(n))]);
+            (before + &grouped(k), after)
+        });
         let font = &p.figures;
         let wide = |t: &str| {
             let galley = (ui.painter()).layout_no_wrap(t.to_owned(), font.clone(), p.ink);
@@ -463,9 +469,12 @@ impl<'s> Sheet<'s> {
         };
         let most = place.map_or(0.0, |(_, n)| {
             let n = grouped(n);
-            wide(&format!("{n} of {n}")) + 12.0
+            wide(&tr!("{n} of {all}", n, all = n)) + 12.0
         });
-        let names = ["Previous", "Next"].map(|way| format!("{way} {called}"));
+        let names = [
+            tr!("Previous {kind}", kind = called),
+            tr!("Next {kind}", kind = called),
+        ];
         let tall = crate::modal::button_height(ui);
         let button = |ui: &mut Ui, k: usize| {
             let (mark, key) = [(Mark::Before, "P"), (Mark::After, "N")][k];

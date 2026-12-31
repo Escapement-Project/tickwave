@@ -1,6 +1,8 @@
 //! Where a graph's rows stand among one another, for a host's own ways to move them, such as a sheet at
 //! a row's name or its menu: the grips do the same by a drag and by their keys.
 
+use escapement_tickwave_words::tr;
+
 use super::column::{RowsMoved, moved_to};
 use super::{Graph, ShapeChange};
 use crate::layout::Layout;
@@ -34,13 +36,13 @@ impl Place {
     /// What can be done with them, each by its words: with None where that has nothing to do now.
     pub fn ways(&self) -> Vec<(&'static str, Option<Placing>)> {
         let mut ways = vec![
-            ("Move up", self.up.clone().map(Placing::Move)),
-            ("Move down", self.down.clone().map(Placing::Move)),
+            (tr!("Move up"), self.up.clone().map(Placing::Move)),
+            (tr!("Move down"), self.down.clone().map(Placing::Move)),
         ];
         ways.extend(self.kept.map(|kept| {
             let words = match kept {
-                true => "Let it scroll with the rest",
-                false => "Keep it at the top",
+                true => tr!("Let it scroll with the rest"),
+                false => tr!("Keep it at the top"),
             };
             (words, Some(Placing::Keep(self.channels.clone(), !kept)))
         }));

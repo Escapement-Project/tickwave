@@ -93,18 +93,17 @@ test("a row's figure is what its stretch reads by itself, in the recording, move
     const info = s === merged ? merged.mergedInfo : r.info;
     const channel = info.channels[c];
     assert.ok(channel.kind === "analog" && channel.statistics);
-    const [, least, most, mean, total] = channel.statistics.figures;
-    const at = Float64Array.from(spans, (t) => t * k);
-    for (const [word, of] of [[least, "min"], [most, "max"], [mean, "mean"], [total, "integral"]] as const) {
-      const got = await s.figures!(c, word, at, ANY);
+        const at = Float64Array.from(spans, (t) => t * k);
+    for (const [figure, of] of [[1, "min"], [2, "max"], [3, "mean"], [4, "integral"]] as const) {
+      const got = await s.figures!(c, figure, at, ANY);
       for (let i = 0; i < got.length; i++) {
         const { samples, [of]: want } = await s.statistics!(c, at[2 * i], at[2 * i + 1], ANY);
-        assert.equal(got[i], samples === 0 ? NaN : want, `${channel.name} ${word} ${i}`);
+        assert.equal(got[i], samples === 0 ? NaN : want, `${channel.name} ${of} ${i}`);
       }
       assert.equal(got.length, 5);
     }
   }
-  await assert.rejects(r.figures(1, "energy", Float64Array.of(0, 9600), ANY), /no figure/);
+  for (const none of [0, 5]) await assert.rejects(r.figures(1, none, Float64Array.of(0, 9600), ANY), /no figure/);
 });
 
 test("the words a channel's figures and their orders go by are its unit's", async () => {
@@ -153,7 +152,7 @@ test("a pair of a moved wire is measured where it stands, and so is a moved curr
 
 test("one that takes too many samples is not read, and leaves all without a sum; none at all has none", async () => {
   const r = await openTickwave(FILE);
-  const bounded = await r.figures(I, "most", Float64Array.of(0, 3, 0, 5), 4);
+  const bounded = await r.figures(I, 2, Float64Array.of(0, 3, 0, 5), 4);
   assert.deepEqual([...bounded], [(await r.statistics(I, 0, 3, ANY)).max, Infinity]);
   const over = (...spans: number[]): TotalsAsk => ({ channel: I, over: Float64Array.from(spans), atMost: 0 });
   assert.equal((await toEnd(r, { ...over(0, 1), atMost: ANY })).read.sum !== null, true);
@@ -192,6 +191,6 @@ test("rows far apart have their blocks asked for together", async () => {
     return read(...ask);
   };
   const spans = Float64Array.from({ length: 40 }, (_, i) => Math.floor(i / 2) * (r.info.length / 20) + (i % 2) * 3000);
-  assert.equal((await r.figures(I, "mean", spans, ANY)).length, 20);
+  assert.equal((await r.figures(I, 3, spans, ANY)).length, 20);
   assert.ok(rounds > 0 && rounds <= 3, `${rounds} rounds`);
 });

@@ -1,5 +1,7 @@
 // tickwave's own WASM modules, each fetched and compiled once.
 
+import { spoken, tr } from "./tr.ts";
+
 /** How often a part of tickwave is asked for before it is said not to load, and how long after one
  * try the next is, ms. */
 export const TRIES = 3;
@@ -10,7 +12,7 @@ class Refused extends Error {}
 
 async function compiled(url: URL, cache?: RequestCache): Promise<WebAssembly.Module> {
   const res = await fetch(url, { cache });
-  const why = `a part of tickwave didn't load: ${url.href}: HTTP ${res.status}`;
+  const why = `${tr("a part of tickwave didn't load")}: ${url.href}: HTTP ${res.status}`;
   if (!res.ok) throw res.status < 500 ? new Refused(why) : new Error(why);
   const typed = res.headers.get("content-type")?.split(";")[0].trim() === "application/wasm";
   return typed ? WebAssembly.compileStreaming(res) : WebAssembly.compile(await res.arrayBuffer());
@@ -36,4 +38,27 @@ export function moduleAt(url: URL): () => Promise<WebAssembly.Module> {
       got = null;
       throw e;
     }));
+}
+
+/** What loads the module at `url` by its own `init`, and has it `speak` as the page does. */
+export function loaderOf(url: URL, init: (from: { module_or_path: WebAssembly.Module }) => Promise<unknown>, speak: (json: string) => void): () => Promise<void> {
+  const module = moduleAt(url);
+  // Told again, the module would keep a second copy of the language.
+  let told = false;
+  return async () => {
+    await init({ module_or_path: await module() });
+    if (!told) tell(speak);
+    told = true;
+  };
+}
+
+/** Has a module `speak` as the page does, or English where there is something wrong with the language: a
+ * recording opens all the same. */
+export function tell(speak: (json: string) => void): void {
+  const language = spoken();
+  try {
+    if (language) speak(JSON.stringify(language));
+  } catch (e) {
+    console.error(`tickwave: the page's language doesn't read: ${e instanceof Error ? e.message : e}`);
+  }
 }

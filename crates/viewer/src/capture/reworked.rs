@@ -33,6 +33,14 @@ pub struct Refused {
     pub why: String,
 }
 
+/// What of a recording has changes that aren't saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost {
+    Annotations,
+    Channels,
+    Both,
+}
+
 /// What is opening in the place of the recording it was made from, or of the one made from it.
 pub enum Reworking {
     Change {
@@ -172,12 +180,12 @@ impl Capture {
     }
 
     /// What has changes that aren't saved.
-    pub fn changed(&self) -> &'static [&'static str] {
+    pub fn changed(&self) -> Lost {
         let notes = |r: &Reworked| r.noted || self.notes_changed();
         match self.stage.reworked().map(notes) {
-            None => &["annotations"],
-            Some(false) => &["channels"],
-            Some(true) => &["channels", "annotations"],
+            None => Lost::Annotations,
+            Some(false) => Lost::Channels,
+            Some(true) => Lost::Both,
         }
     }
 

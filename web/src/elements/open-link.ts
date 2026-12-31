@@ -4,6 +4,7 @@
 import { linkQuery, type Linked } from "../link.ts";
 import { el } from "./dom.ts";
 import { OPEN_LINK } from "./summary-style.ts";
+import { of, tr } from "../tr.ts";
 
 /** The Open page of tickwave's own site, on which a view there goes to it as that site has it. */
 export const OPEN_PAGE = "https://escapement-project.github.io/tickwave/open.html";
@@ -18,7 +19,7 @@ export function readable(address: URL, page: URL): boolean {
 }
 
 export class OpenLink {
-  readonly el = el("a", "elsewhere", OPEN_LINK);
+  readonly el = el("a", "elsewhere", of(OPEN_LINK));
   #page = new URL(OPEN_PAGE);
 
   /** `shown` is what the view shows, asked for as the reader comes to press the link. */
@@ -41,7 +42,7 @@ export class OpenLink {
     this.el.hidden = src === null || !readable(src, this.#page);
     if (this.el.hidden) return;
     this.#name({ src: src!.href });
-    this.el.setAttribute("aria-label", `Open ${title} in tickwave`);
+    this.el.setAttribute("aria-label", tr("Open {name} in tickwave", { name: title }));
   }
 
   #name(linked: Linked): void {

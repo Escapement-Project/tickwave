@@ -5,23 +5,30 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 
-pub const NOTHING_HERE: &str = "There's nothing here to open or convert. Open a .tickwave \
-                                recording, or convert a capture: a Saleae export's folder, a \
-                                sigrok .sr file, or a .vcd or .csv file.";
+use escapement_tickwave_words::{Marked, of, tr, tr_mark, tr_n};
+
+pub const NOTHING_HERE: Marked = tr_mark!(
+    "There's nothing here to open or convert. Open a .tickwave \
+     recording, or convert a capture: a Saleae export's folder, a \
+     sigrok .sr file, or a .vcd or .csv file."
+);
 /// What Logic 2's own capture, which it alone reads, is refused with.
-pub const LOGIC2_OWN: &str = "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click \
-                              Options at the bottom right, then Export Raw Data, choose the \
-                              binary format, and open the folder it writes.";
+pub const LOGIC2_OWN: Marked = tr_mark!(
+    "tickwave doesn't read Logic 2's own .sal files. In Logic 2, click \
+     Options at the bottom right, then Export Raw Data, choose the \
+     binary format, and open the folder it writes."
+);
 /// What DSView's own capture `name`, which it alone reads, is refused with.
 fn dsview_own(name: &str) -> String {
-    format!(
-        "tickwave doesn't read DSView's own .dsl files. In DSView, open {name}, choose File, then \
-         Export, and open the .csv or .vcd file it writes. If someone sent you {name}, ask them \
-         for that file."
+    tr!(
+        "tickwave doesn't read DSView's own .dsl files. In DSView, open {file}, choose File, then \
+         Export, and open the .csv or .vcd file it writes. If someone sent you {file}, ask them \
+         for that file.",
+        file = name
     )
 }
-pub const SIDECAR_ALONE: &str =
-    "Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.";
+pub const SIDECAR_ALONE: Marked =
+    tr_mark!("Choose a .tickwave recording too: the sidecar's files alone have nothing to draw.");
 
 /// What a set takes, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +56,7 @@ pub enum Taken {
     Annotate {
         hand: usize,
     },
-    Refuse(Cow<'static, str>),
+    Refuse(Refusal),
 }
 
 fn ends(name: &str, ends: &[&str]) -> bool {
@@ -73,18 +80,43 @@ fn csv(name: &str) -> bool {
     ends(name, &[".csv"])
 }
 
+/// Why a set of files is refused, in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub says: Cow<'static, str>,
+    /// It holds Logic 2's own capture: the Open page draws how to have that write one out.
+    pub logic2: bool,
+}
+
+impl From<Marked> for Refusal {
+    fn from(words: Marked) -> Self {
+        Self::from(of(words).to_owned())
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(says: String) -> Self {
+        Self {
+            says: says.into(),
+            logic2: false,
+        }
+    }
+}
+
 /// Where another program's own capture is among `names`, what to do about it.
-pub fn unread_own(names: &[String]) -> Option<Cow<'static, str>> {
+pub fn unread_own(names: &[String]) -> Option<Refusal> {
     if names.iter().any(|n| ends(n, &[".sal"])) {
-        return Some(LOGIC2_OWN.into());
+        let mut refusal = Refusal::from(LOGIC2_OWN);
+        refusal.logic2 = true;
+        return Some(refusal);
     }
     let dsview = names.iter().find(|n| ends(n, &[".dsl"]))?;
-    Some(dsview_own(dsview).into())
+    Some(Refusal::from(dsview_own(dsview).to_string()))
 }
 
 /// `unread_own`, or `nothing`.
-fn refused(names: &[String], nothing: &'static str) -> Cow<'static, str> {
-    unread_own(names).unwrap_or(nothing.into())
+fn refused(names: &[String], nothing: Marked) -> Refusal {
+    unread_own(names).unwrap_or_else(|| nothing.into())
 }
 
 const ZIP: &[&str] = &[".zip"];
@@ -96,7 +128,7 @@ pub fn together(names: &[String], folder: Option<&str>) -> String {
     match (folder, names) {
         (Some(folder), _) => folder.into(),
         (None, [one]) => one.clone(),
-        (None, names) => format!("{} files", names.len()),
+        (None, names) => tr_n!(names.len(), "{n} files", n = names.len()),
     }
 }
 
@@ -118,7 +150,7 @@ fn zipped(names: &[String]) -> Option<(Vec<usize>, Vec<usize>)> {
 
 /// What the files named `names` open as. `alone` is whether what's shown takes a sidecar chosen
 /// alone, or why not.
-pub fn taken(names: &[String], alone: Result<(), &'static str>) -> Taken {
+pub fn taken(names: &[String], alone: Result<(), Marked>) -> Taken {
     if let Some((zips, rest)) = zipped(names) {
         return Taken::Unzip { zips, rest };
     }
@@ -244,8 +276,9 @@ pub fn order(a: &str, b: &str) -> Ordering {
         .then_with(|| unequal(ra.iter().zip(&rb).map(|(x, y)| case(x, y))))
 }
 
-pub const ONE_CAPTURE: &str =
-    "Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
+pub const ONE_CAPTURE: Marked = tr_mark!(
+    "Choose one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file."
+);
 
 /// A capture's kind, as the converter names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,7 +301,7 @@ pub struct CaptureFiles {
 /// The capture the files named `names` hold, `folder` the folder or zip they came from: one .sr,
 /// .vcd or .csv file, named after itself, or a Saleae export's .bin files, named after their
 /// folder; or why the set isn't one capture. A .csv file beside any other capture is none of it.
-pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &'static str> {
+pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, Marked> {
     capture_of(names, folder, ONE_CAPTURE)
 }
 
@@ -278,8 +311,8 @@ pub fn capture(names: &[String], folder: Option<&str>) -> Result<CaptureFiles, &
 pub fn beside_capture(names: &[String]) -> Vec<(String, String)> {
     let others = names.iter().any(|n| ends(n, CAPTURE) && !csv(n));
     let why = |n: &str| match n {
-        n if sidecar(n) => Some("a sidecar opens only with the recording it names"),
-        n if others && csv(n) => Some("a .csv file converts on its own, so open it alone"),
+        n if sidecar(n) => Some(tr!("a sidecar opens only with the recording it names")),
+        n if others && csv(n) => Some(tr!("a .csv file converts on its own, so open it alone")),
         _ => None,
     };
     (names.iter())
@@ -291,8 +324,8 @@ pub fn beside_capture(names: &[String]) -> Vec<(String, String)> {
 fn capture_of(
     names: &[String],
     folder: Option<&str>,
-    refuse: &'static str,
-) -> Result<CaptureFiles, &'static str> {
+    refuse: Marked,
+) -> Result<CaptureFiles, Marked> {
     let at = |end: &str| places(names, &|n| ends(n, &[end]));
     let (sr, vcd, bin) = (at(".sr"), at(".vcd"), at(".bin"));
     let csv = match sr.len() + vcd.len() + bin.len() {
@@ -325,11 +358,13 @@ fn capture_of(
     })
 }
 
-pub const NOTHING_TO_ADD: &str = "There's nothing here to add. Add a .tickwave recording, or a \
-                                  capture: a Saleae export's folder, a sigrok .sr file, or a \
-                                  .vcd or .csv file.";
-pub const ONE_CAPTURE_TO_ADD: &str =
-    "Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.";
+pub const NOTHING_TO_ADD: Marked = tr_mark!(
+    "There's nothing here to add. Add a .tickwave recording, or a \
+     capture: a Saleae export's folder, a sigrok .sr file, or a \
+     .vcd or .csv file."
+);
+pub const ONE_CAPTURE_TO_ADD: Marked =
+    tr_mark!("Add one capture at a time: a Saleae export's folder, or one .sr, .vcd or .csv file.");
 
 /// What a set added to a merge brings, its files by their places in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -344,9 +379,9 @@ pub enum Added {
     /// capture converts whole and joins, where there is one.
     Join {
         recordings: Vec<(usize, Vec<usize>)>,
-        capture: Option<Result<CaptureFiles, &'static str>>,
+        capture: Option<Result<CaptureFiles, Marked>>,
     },
-    Refuse(Cow<'static, str>),
+    Refuse(Refusal),
 }
 
 /// What the files named `names`, `folder` the folder or zip they came from, add to a merge.
@@ -397,19 +432,19 @@ mod tests {
             }),
             Taken::Convert => json!({"take": "convert"}),
             Taken::Annotate { hand } => json!({"take": "annotate", "hand": n(*hand)}),
-            Taken::Refuse(say) => json!({"take": "refuse", "say": say}),
+            Taken::Refuse(say) => json!({"take": "refuse", "say": say.says}),
         }
     }
 
     /// A capture's files as files.json names them, or its refusal.
-    fn captured(c: Result<CaptureFiles, &str>, names: &[String]) -> Value {
+    fn captured(c: Result<CaptureFiles, Marked>, names: &[String]) -> Value {
         match c {
             Ok(c) => json!({
                 "kind": format!("{:?}", c.kind).to_lowercase(),
                 "files": c.files.iter().map(|&i| json!(names[i])).collect::<Vec<_>>(),
                 "stem": c.stem,
             }),
-            Err(say) => json!({"refuse": say}),
+            Err(say) => json!({"refuse": say.english()}),
         }
     }
 
@@ -457,7 +492,7 @@ mod tests {
                                 .collect::<Vec<_>>(),
                             "capture": capture.map(|c| captured(c, &names)),
                         }),
-                        Added::Refuse(say) => json!({"add": "refuse", "say": say}),
+                        Added::Refuse(say) => json!({"add": "refuse", "say": say.says}),
                     },
                     "order" => match &t {
                         Taken::Pick { members, .. } => {

@@ -10,6 +10,7 @@ use escapement_tickwave_egui::{Palette, Viewer};
 use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge::worked::{Change, worked};
 use escapement_tickwave_present::worked::Choice;
+use escapement_tickwave_words::{Marked, of, tr};
 
 use super::digital::Form;
 use super::made::read;
@@ -27,7 +28,7 @@ pub struct Works {
     pub form: Option<Form>,
     pub spools: PathBuf,
     /// Why the channels worked out from others can't change now.
-    pub off: Option<&'static str>,
+    pub off: Option<Marked>,
     /// What the reader asked of a recording's channels, until its notes have nothing under way.
     pub asked: Option<Rework>,
     /// A Save here made the recording's file, so the next writes that again without asking where.
@@ -182,7 +183,9 @@ fn of_recording(
     asked: &Derive,
     spools: &Path,
 ) -> Result<Work, String> {
-    let id = viewer.recording(|r| r.content_id()).ok_or(UNFINISHED)?;
+    let id = viewer
+        .recording(|r| r.content_id())
+        .ok_or_else(|| of(UNFINISHED))?;
     let change = Change {
         add: vec![asked.clone()],
         alone: true,
@@ -201,7 +204,7 @@ fn of_recording(
 
 /// Converts only `asked` and what it takes of the capture that `shaping` shapes.
 fn of_capture(shaping: &Shaping, asked: &Derive, spools: &Path) -> Result<Work, String> {
-    let first = shaping.first().ok_or("there is no capture to read")?;
+    let first = shaping.first().ok_or(tr!("there is no capture to read"))?;
     let (channels, settings) = shaping.alone(asked)?;
     let (origin, spools) = (Arc::clone(&first.origin), spools.to_owned());
     Ok(Box::new(move |progress| {

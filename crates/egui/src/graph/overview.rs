@@ -8,6 +8,7 @@ use std::time::Duration;
 use egui::epaint::CubicBezierShape;
 use egui::{Color32, EventFilter, Mesh, Rangef, Shape};
 use escapement_tickwave_view::{Answer, Drawn, StripAnswer};
+use escapement_tickwave_words::{Marked as MarkedText, of, tr, tr_mark};
 
 use super::*;
 use crate::palette::mix;
@@ -56,10 +57,10 @@ const UNSEARCHED: f32 = 8.0;
 /// A button left of the strip.
 const BUTTON: Vec2 = vec2(28.0, 26.0);
 /// The names of those buttons, and their keys.
-const BACK: &str = "Back to what was shown before";
-const FORWARD: &str = "Forward again";
-const WHOLE: &str = "The whole capture";
-const SHOW_WHOLE: &str = "Show the whole capture";
+const BACK: MarkedText = tr_mark!("Back to what was shown before");
+const FORWARD: MarkedText = tr_mark!("Forward again");
+const WHOLE: MarkedText = tr_mark!("The whole capture");
+const SHOW_WHOLE: MarkedText = tr_mark!("Show the whole capture");
 
 /// Where the `k`th of them starts, or for 3, where the room past them does.
 pub(super) fn button_left(layout: &Layout, k: usize) -> f32 {
@@ -517,12 +518,17 @@ impl<'a> Graph<'a> {
 
     /// The strip's accessible name, and the window it shows as its value.
     fn say_overview(&self, r: &Response, frame: &Frame, lies: &Lies, window: &Range<i64>) {
-        r.widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, WHOLE));
+        r.widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, of(WHOLE)));
         (r.ctx).accesskit_node_builder(r.id, |node| {
             let at = |t| format_interval(t, frame.facts.timebase, frame.facts.step);
             let (from, to) = (at(window.start), at(window.end));
-            node.set_value(format!("{from} to {to} of {}", at(lies.extent.end)));
-            node.set_role_description("overview");
+            node.set_value(tr!(
+                "{from} to {to} of {end}",
+                from,
+                to,
+                end = at(lies.extent.end)
+            ));
+            node.set_role_description(tr!("overview"));
         });
     }
 
@@ -540,9 +546,9 @@ impl<'a> Graph<'a> {
         let p = self.palette;
         let keyboard = keyboard::keyboard_last(ui.ctx());
         let each = [
-            (BACK, leads[0], &icon_back(false)[..]),
-            (FORWARD, leads[1], &icon_back(true)[..]),
-            (SHOW_WHOLE, !whole, &icon_whole()[..]),
+            (of(BACK), leads[0], &icon_back(false)[..]),
+            (of(FORWARD), leads[1], &icon_back(true)[..]),
+            (of(SHOW_WHOLE), !whole, &icon_whole()[..]),
         ];
         let mut pressed = None;
         for (k, (name, on, icon)) in each.into_iter().enumerate() {

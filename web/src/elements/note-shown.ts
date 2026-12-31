@@ -4,6 +4,7 @@ import { isAgents, noteText, type Annotation } from "../annotations.ts";
 import { formatInterval } from "../readouts.ts";
 import { readingStep, type RecordingInfo } from "../source.ts";
 import type { NoteShown } from "./card.ts";
+import { tr } from "../tr.ts";
 
 /** Note `a` of the recording `info`, which `measures` that; `removes` where the page can take it out
  * though a program wrote it. */
@@ -12,10 +13,10 @@ export function noteShown(a: Annotation, info: RecordingInfo, removes: boolean, 
   const heading = noteText(a) || a.id;
   const about = (
     [
-      ["id", a.id === heading ? null : a.id],
-      ["kind", a.kind],
-      ["channels", a.channels?.join(", ")],
-      ["written by", a.source],
+      [tr("id"), a.id === heading ? null : a.id],
+      [tr("kind"), a.kind],
+      [tr("channels"), a.channels?.join(", ")],
+      [tr("written by"), a.source],
     ] as const
   ).flatMap(([name, value]) => (value ? [[name, value] as const] : []));
   // Its `number` is in the heading (`noteText`).

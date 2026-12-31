@@ -3,6 +3,7 @@
 
 use escapement_tickwave_present::new_role::{NewLook, looks};
 use escapement_tickwave_view::format::annotations::{Colour, Role};
+use escapement_tickwave_words::tr;
 
 /// A role that goes into the file with the note it paints. Its host names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,8 +58,8 @@ impl Adding {
         let label = self.label.trim().to_lowercase();
         let there = self.there.iter().find(|of| of.to_lowercase() == label);
         self.wrong = match there {
-            Some(there) => Some(format!("{there} is there already")),
-            None => label.is_empty().then(|| "Say who it is".to_owned()),
+            Some(there) => Some(tr!("{name} is there already", name = there)),
+            None => label.is_empty().then(|| tr!("Say who it is").to_owned()),
         };
         self.wrong.is_some()
     }

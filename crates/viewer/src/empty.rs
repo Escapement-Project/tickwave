@@ -15,6 +15,7 @@ use eframe::egui::{
     Ui, UiBuilder, vec2,
 };
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{Marked, of, tr, tr_mark};
 
 use self::ones::One;
 use self::place::Place;
@@ -46,16 +47,16 @@ const ROWS: f32 = 4.0;
 /// How wide the pictures of the list are.
 const PICTURE: f32 = 104.0;
 const FIELD: f32 = 38.0;
-/// How wide the button beside it is.
+/// How wide the button beside it is, for a word that takes no more.
 const OPEN: f32 = 68.0;
 /// The room a fold's triangle has before its words.
 const FOLD: f32 = 15.0;
 /// How tall its foot is, and what stands there before the links.
 const FOOT: f32 = 32.0;
-const SETTINGS: &str = "Settings…";
-const KEYS: &str = "Keys";
-const CLEAR: &str = "Clear the list";
-const CLEARS: &str = "Also forgets where you left off in each recording";
+const SETTINGS: Marked = tr_mark!("Settings…");
+const KEYS: Marked = tr_mark!("Keys");
+const CLEAR: Marked = tr_mark!("Clear the list");
+const CLEARS: Marked = tr_mark!("Also forgets where you left off in each recording");
 
 /// What one of them keeps from frame to frame.
 #[derive(Default)]
@@ -70,14 +71,21 @@ pub struct Start {
     seen: bool,
 }
 
+/// What didn't open.
+pub struct Unopened {
+    pub name: String,
+    /// It is Logic 2's own capture.
+    pub logic2: bool,
+}
+
 pub struct On<'a> {
     pub start: &'a mut Start,
     /// The recordings to choose from, where the tab has a set of them.
     pub several: Option<Several<'a>>,
     /// What there is to say, and what the reader can do about it.
     pub said: Option<(Said, Option<Way>)>,
-    /// What that calls what didn't open.
-    pub unopened: Option<String>,
+    /// What that is of, where something didn't open.
+    pub unopened: Option<Unopened>,
     /// Where to say what is wrong with an address.
     pub problem: &'a mut Option<String>,
     pub recent: &'a mut Recent,
@@ -127,7 +135,7 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
         ui.spacing_mut().item_spacing.y = 0.0;
         let place = Place {
             said: on.said.as_ref(),
-            unopened: on.unopened.as_deref(),
+            unopened: on.unopened.as_ref(),
             idle: on.idle,
             several: on.several,
         };
@@ -144,7 +152,7 @@ fn what_opens(ui: &mut Ui, p: &Palette, on: On<'_>, pressed: &mut Vec<Command>) 
             ui.add_space(PARTS);
         }
         if let Err(why) = address(ui, p, on.start, pressed) {
-            *on.problem = Some(why.into());
+            *on.problem = Some(of(why).into());
         }
         if !on.recent.is_empty() {
             ui.add_space(PARTS);
@@ -161,31 +169,33 @@ fn address(
     p: &Palette,
     start: &mut Start,
     pressed: &mut Vec<Command>,
-) -> Result<(), &'static str> {
+) -> Result<(), Marked> {
     let quiet = |words: &str| RichText::new(words).color(p.ink_2);
-    let said = ui.label(quiet("From an address"));
+    let said = ui.label(quiet(tr!("From an address")));
     ui.add_space(6.0);
     let mut opens = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
-        let size = vec2(ui.available_width() - OPEN - 8.0, FIELD);
+        let words = text_width(ui, tr!("Open"), &TextStyle::Button.resolve(ui.style()));
+        let button = OPEN.max(words.ceil() + 2.0 * ui.spacing().button_padding.x);
+        let size = vec2(ui.available_width() - button - 8.0, FIELD);
         let (field, entered) = start.given.recording_field(ui, size);
         if std::mem::take(&mut start.focus) {
             field.request_focus();
         }
         lines::in_sight(field.labelled_by(said.id));
-        let open = ui.add_sized(vec2(OPEN, FIELD), Button::new("Open"));
+        let open = ui.add_sized(vec2(button, FIELD), Button::new(tr!("Open")));
         opens = entered || lines::in_sight(open).clicked();
     });
     ui.add_space(8.0);
     ui.scope(|ui| {
         ui.spacing_mut().indent = FOLD;
-        let words = quiet(SIDECARS).text_style(TextStyle::Body);
+        let words = quiet(of(SIDECARS)).text_style(TextStyle::Body);
         let fold = CollapsingHeader::new(words).show_unindented(ui, |ui| {
             ui.add_space(6.0);
             let size = vec2(ui.available_width(), FIELD);
             let (field, entered) = start.given.sidecar_field(ui, size);
-            lines::named(ui, &lines::in_sight(field), SIDECARS);
+            lines::named(ui, &lines::in_sight(field), of(SIDECARS));
             opens |= entered;
         });
         lines::in_sight(fold.header_response);
@@ -200,10 +210,10 @@ fn address(
 /// Those opened before, the last first, and what clears the list.
 fn before(ui: &mut Ui, p: &Palette, recent: &mut Recent, pressed: &mut Vec<Command>) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Opened before").color(p.ink_2));
+        ui.label(RichText::new(tr!("Opened before")).color(p.ink_2));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let clear = lines::in_sight(link(ui, p, CLEAR));
-            if clear.on_hover_text(CLEARS).clicked() {
+            let clear = lines::in_sight(link(ui, p, of(CLEAR)));
+            if clear.on_hover_text(of(CLEARS)).clicked() {
                 pressed.push(Command::Forget);
             }
         });
@@ -230,7 +240,7 @@ fn before(ui: &mut Ui, p: &Palette, recent: &mut Recent, pressed: &mut Vec<Comma
 fn examples(ui: &mut Ui, p: &Palette, sketches: &mut [Option<Sketch>], pressed: &mut Vec<Command>) {
     let first = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 0.0));
     let mut grid = Grid::of(first, CARDS);
-    let names = EXAMPLES.each_ref().map(|example| example.says);
+    let names = EXAMPLES.each_ref().map(|example| of(example.says));
     let tall = ones::card_height(ui, &names, grid.first.width());
     grid.first.set_height(tall);
     for (k, (name, sketch)) in names.into_iter().zip(sketches).enumerate() {
@@ -285,7 +295,7 @@ impl Grid {
 /// Gives the first.
 fn the_foot(ui: &mut Ui, p: &Palette, at: Rect, pressed: &mut Vec<Command>) -> Response {
     let font = TextStyle::Body.resolve(ui.style());
-    let words = [SETTINGS, KEYS, DOCUMENTS, ABOUT];
+    let words = [SETTINGS, KEYS, DOCUMENTS, ABOUT].map(of);
     let wide: f32 = words.map(|words| text_width(ui, words, &font)).iter().sum();
     let wide = wide + (words.len() - 1) as f32 * links::APART;
     let left = (at.center().x - wide / 2.0).max(at.left());
@@ -295,11 +305,11 @@ fn the_foot(ui: &mut Ui, p: &Palette, at: Rect, pressed: &mut Vec<Command>) -> R
         .layout(Layout::left_to_right(Align::Center));
     let laid = ui.scope_builder(build, |ui| {
         ui.spacing_mut().item_spacing.x = links::APART;
-        let settings = link(ui, p, SETTINGS).on_hover_text(keys::SETTINGS.text(ui.ctx()));
+        let settings = link(ui, p, of(SETTINGS)).on_hover_text(keys::SETTINGS.text(ui.ctx()));
         if settings.clicked() {
             pressed.push(Command::Settings);
         }
-        let every = link(ui, p, KEYS).on_hover_text(keys::EVERY.text(ui.ctx()));
+        let every = link(ui, p, of(KEYS)).on_hover_text(keys::EVERY.text(ui.ctx()));
         if every.clicked() {
             pressed.push(Command::Help(Page::Keys));
         }

@@ -12,6 +12,7 @@ use escapement_tickwave_format::model::{Break, Gap};
 use escapement_tickwave_format::reader::{Ending, Event, ReadBlock, Reader};
 use escapement_tickwave_format::snapshot::Snapshot;
 use escapement_tickwave_format::writer::{WriteError, WriteOptions, Writer};
+use escapement_tickwave_words::{Marked, of, tr_mark};
 
 /// The zstd level of what the copy compresses itself, which goes with it: a fast one.
 const LEVEL: i32 = 3;
@@ -19,7 +20,7 @@ const LEVEL: i32 = 3;
 /// Why no more of a recording can be copied, in words that follow "Stopped: ".
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-const NEWER: &str = "it holds what this version can't read";
+const NEWER: Marked = tr_mark!("it holds what this version can't read");
 
 #[derive(Default)]
 pub struct Copier {
@@ -127,7 +128,7 @@ impl Copier {
         };
         // The reader gives the declaration first.
         let Some(copy) = &mut self.copy else {
-            return Err(NEWER.into());
+            return Err(of(NEWER).into());
         };
         match event {
             Event::Gap { channel, gap } => copy.gaps[channel].push_back(gap),
@@ -149,7 +150,7 @@ impl Copier {
                     copy.annotate(&part.source, line)?;
                 }
             }
-            Event::UnreadBlock(_) | Event::UnreadOverviewBlock(_) => return Err(NEWER.into()),
+            Event::UnreadBlock(_) | Event::UnreadOverviewBlock(_) => return Err(of(NEWER).into()),
             Event::Footer(_) => self.finished = true,
             // The overview, the pages and the parts: the copy's writer makes its own.
             _ => {}
@@ -161,7 +162,7 @@ impl Copier {
 impl Copy {
     fn of(d: Declaration) -> Result<Self, Error> {
         let n = d.channels.len();
-        let maps = d.mappings().ok_or(NEWER)?;
+        let maps = d.mappings().ok_or(of(NEWER))?;
         Ok(Self {
             writer: writer(d)?,
             maps,

@@ -6,6 +6,7 @@ import { SIDES, type PairsPast, type Side } from "../pairs.ts";
 import { formatCount } from "../readouts.ts";
 import { needs, places, type Spread } from "../spread.ts";
 import { el } from "./dom.ts";
+import { eitherSide, tr, trParts } from "../tr.ts";
 
 /** A bar's width with the gap after it, and the room between the marks along them, CSS pixels. */
 const BAR = 5;
@@ -113,7 +114,7 @@ export class SpreadView {
   readonly #lit = shape("path", "lit");
   readonly #base = shape("path", "base");
   readonly #marks = shape("g", "marks");
-  readonly #many = el("div", "many", "Too many different times to draw");
+  readonly #many = el("div", "many", tr("Too many different times to draw"));
   readonly #line = el("div", "limit");
   readonly #field = el("input", null);
   /** How many are under the limit and over it, each a press that lists them alone. */
@@ -135,9 +136,9 @@ export class SpreadView {
     this.el.setAttribute("part", "spread");
     this.#svg.setAttribute("aria-hidden", "true");
     this.#svg.append(this.#base, this.#some, this.#wrong, this.#lit, this.#marks);
-    Object.assign(this.#field, { type: "text", placeholder: "a limit", autocomplete: "off", spellcheck: false });
+    Object.assign(this.#field, { type: "text", placeholder: tr("a limit"), autocomplete: "off", spellcheck: false });
     this.#field.dataset.key = "limit";
-    this.#field.setAttribute("aria-label", "Limit");
+    this.#field.setAttribute("aria-label", tr("Limit"));
     this.#field.setAttribute("part", "limit");
     this.#why.setAttribute("role", "alert");
     this.#many.hidden = true;
@@ -294,7 +295,7 @@ export class SpreadView {
     const l = this.#limit;
     this.#line.classList.toggle("set", l !== null);
     if (!this.#typed) this.#field.value = l?.says ?? "";
-    this.#field.title = l ? l.title : "Drag it over the bars, or type a time";
+    this.#field.title = l ? l.title : tr("Drag it over the bars, or type a time");
     const says = JSON.stringify([l?.says, l?.past]);
     const other = this.#line.dataset.says !== says;
     this.#line.dataset.says = says;
@@ -304,9 +305,11 @@ export class SpreadView {
       b.hidden = n === undefined;
       if (!l || n === undefined) continue;
       if (other) {
-        b.replaceChildren(el("b", null, formatCount(n)), el("span", null, side));
-        b.setAttribute("aria-label", `${formatCount(n)} ${side} ${l.says}`);
-        b.title = `List only the pairs ${side} ${l.says}`;
+        const said = { n: formatCount(n), limit: l.says };
+        const under = side === "under";
+        b.replaceChildren(el("b", null, said.n), el("span", null, eitherSide(under ? trParts("{n} under") : trParts("{n} over"), "n")[1].trim()));
+        b.setAttribute("aria-label", under ? tr("{n} under {limit}", said) : tr("{n} over {limit}", said));
+        b.title = under ? tr("List only the pairs under {limit}", said) : tr("List only the pairs over {limit}", said);
       }
       b.disabled = n === 0 && !alone;
       b.setAttribute("aria-pressed", String(alone));

@@ -11,6 +11,7 @@ use eframe::egui::{
 use escapement_tickwave_decode::grouped;
 use escapement_tickwave_desktop::{Face, KeptFace, Role, text};
 use escapement_tickwave_egui::Keeps;
+use escapement_tickwave_words::{Part, tr, tr_parts};
 
 use crate::look;
 use crate::settings::{MEMORY, SIZES, Settings, Values};
@@ -55,12 +56,12 @@ impl On<'_> {
         ui.add_space(APART);
         self.memory(ui);
         ui.add_space(APART);
-        line(ui, "Day and night", |ui| {
+        line(ui, tr!("Day and night"), |ui| {
             let ground = ui.visuals().window_fill;
             self.face.switch(ui, ground);
         });
-        line(ui, "Size of text and controls", |ui| self.sizes(ui));
-        let words = "Open a recording where I left it";
+        line(ui, tr!("Size of text and controls"), |ui| self.sizes(ui));
+        let words = tr!("Open a recording where I left it");
         line(ui, words, |ui| {
             toggle(ui, &mut self.settings.open_as_left, words)
         });
@@ -68,11 +69,11 @@ impl On<'_> {
 
     /// The response of the first of its choices.
     fn wheel(&mut self, ui: &mut Ui) -> Response {
-        named(ui, "The wheel");
+        named(ui, tr!("The wheel"));
         let scrolls = &mut self.settings.wheel_scrolls;
         let mut first = None;
         ui.horizontal(|ui| {
-            let zooms = pick(ui, (2, 44.0), !*scrolls, "zooms in time", |p, ink| {
+            let zooms = pick(ui, (2, 44.0), !*scrolls, tr!("zooms in time"), |p, ink| {
                 p.line(
                     steps(
                         &[14.0, 22.0, 30.0, 38.0, 46.0, 54.0, 62.0, 70.0, 78.0, 86.0],
@@ -89,23 +90,29 @@ impl On<'_> {
                     p.line(vec![pos2(x, 10.0), pos2(x + 2.0 * by, 10.0)], ink);
                 }
             });
-            let rows = pick(ui, (2, 44.0), *scrolls, "scrolls the rows", |p, ink| {
-                let traces: [(&[f32], f32); 3] = [
-                    (&[18.0, 30.0, 48.0, 58.0], 12.0),
-                    (&[26.0, 42.0, 52.0, 66.0], 25.0),
-                    (&[14.0, 36.0, 44.0, 62.0], 38.0),
-                ];
-                for (at, y) in traces {
-                    p.line(steps(at, (4.0, 72.0), (y, y - 7.0)), ink);
-                }
-                p.line(vec![pos2(86.0, 6.0), pos2(86.0, 38.0)], ink);
-                for (y, by) in [(5.0, 5.0), (39.0, -5.0)] {
-                    p.line(
-                        vec![pos2(82.0, y + by), pos2(86.0, y), pos2(90.0, y + by)],
-                        ink,
-                    );
-                }
-            });
+            let rows = pick(
+                ui,
+                (2, 44.0),
+                *scrolls,
+                tr!("scrolls the rows"),
+                |p, ink| {
+                    let traces: [(&[f32], f32); 3] = [
+                        (&[18.0, 30.0, 48.0, 58.0], 12.0),
+                        (&[26.0, 42.0, 52.0, 66.0], 25.0),
+                        (&[14.0, 36.0, 44.0, 62.0], 38.0),
+                    ];
+                    for (at, y) in traces {
+                        p.line(steps(at, (4.0, 72.0), (y, y - 7.0)), ink);
+                    }
+                    p.line(vec![pos2(86.0, 6.0), pos2(86.0, 38.0)], ink);
+                    for (y, by) in [(5.0, 5.0), (39.0, -5.0)] {
+                        p.line(
+                            vec![pos2(82.0, y + by), pos2(86.0, y), pos2(90.0, y + by)],
+                            ink,
+                        );
+                    }
+                },
+            );
             if zooms.clicked() {
                 *scrolls = false;
             }
@@ -118,35 +125,29 @@ impl On<'_> {
             true => "Cmd",
             false => "Ctrl",
         };
-        let says: &[(&str, bool)] = match scrolls {
-            false => &[
-                ("With ", false),
-                ("Shift", true),
-                (
-                    " it moves along, and over the names it scrolls the rows",
-                    false,
-                ),
-            ],
-            true => &[
-                ("With ", false),
-                ("Shift", true),
-                (" it moves along, and with ", false),
-                (command, true),
-                (" it zooms", false),
-            ],
+        let parts = match scrolls {
+            false => {
+                tr_parts!("With {shift} it moves along, and over the names it scrolls the rows")
+            }
+            true => tr_parts!("With {shift} it moves along, and with {command} it zooms"),
         };
+        let says = parts.map(|part| match part {
+            Part::Text(words) => (words, false),
+            Part::Name("command") => (command, true),
+            Part::Name(_) => ("Shift", true),
+        });
         keyed(ui, says);
         first.expect("the first choice")
     }
 
     fn values(&mut self, ui: &mut Ui) {
-        named(ui, "Decoded values");
+        named(ui, tr!("Decoded values"));
         let values = &mut self.settings.values;
         ui.horizontal(|ui| {
             for (which, words, says) in [
-                (Values::Hex, "hex", "0x48"),
-                (Values::Decimal, "decimal", "72"),
-                (Values::Binary, "binary", "0b01001000"),
+                (Values::Hex, tr!("hex"), "0x48"),
+                (Values::Decimal, tr!("decimal"), "72"),
+                (Values::Binary, tr!("binary"), "0b01001000"),
             ] {
                 let picked = pick(ui, (3, 24.0), *values == which, words, |p, ink| {
                     p.words(says, ink.color);
@@ -159,12 +160,12 @@ impl On<'_> {
     }
 
     fn scales(&mut self, ui: &mut Ui) {
-        named(ui, "Analog rows");
+        named(ui, tr!("Analog rows"));
         let fitted = &mut self.settings.keep_values_fitted;
         ui.horizontal(|ui| {
             for (is, words, [low, high]) in [
-                (false, "their whole scale", [20.0, 17.0]),
-                (true, "always fit to the window", [29.0, 5.0]),
+                (false, tr!("their whole scale"), [20.0, 17.0]),
+                (true, tr!("always fit to the window"), [29.0, 5.0]),
             ] {
                 let picked = pick(ui, (2, 34.0), *fitted == is, words, |p, ink| {
                     for y in [3.0, 31.0] {
@@ -184,7 +185,7 @@ impl On<'_> {
 
     /// How much is held, drawn on the recording that is open.
     fn memory(&mut self, ui: &mut Ui) {
-        let words = "Memory for decoded items";
+        let words = tr!("Memory for decoded items");
         let mb = &mut self.settings.decoded_mb;
         let size = match *mb {
             mb if mb >= 1000 => format!("{:.1} GB", f64::from(mb) / 1000.0),
@@ -230,9 +231,9 @@ impl On<'_> {
         }
         let says = match &self.held {
             Some(held) => held.says(),
-            None => format!(
-                "A decoder's list holds {} items at most. The rest is decoded again when you go there",
-                grouped(self.settings.items())
+            None => tr!(
+                "A decoder's list holds {n} items at most. The rest is decoded again when you go there",
+                n = grouped(self.settings.items())
             ),
         };
         quiet(ui, &says);
@@ -272,11 +273,13 @@ impl Held {
     fn says(&self) -> String {
         let (all, name) = (grouped(self.keeps.all), &self.name);
         match self.keeps.rows >= self.keeps.all {
-            true => format!("All {all} items of {name} stay decoded"),
-            false => format!(
-                "{} of the {all} items of {name} stay decoded around the window. The rest is decoded \
+            true => tr!("All {all} items of {name} stay decoded", all, name),
+            false => tr!(
+                "{n} of the {all} items of {name} stay decoded around the window. The rest is decoded \
                  again when you go there",
-                grouped(self.keeps.rows)
+                n = grouped(self.keeps.rows),
+                all,
+                name
             ),
         }
     }
@@ -411,14 +414,14 @@ fn line(ui: &mut Ui, words: &str, add: impl FnOnce(&mut Ui)) {
 
 /// `words` in the quieter ink, in as many lines as they take.
 fn quiet(ui: &mut Ui, words: &str) {
-    keyed(ui, &[(words, false)]);
+    keyed(ui, [(words, false)]);
 }
 
 /// Words in the quieter ink, those that name a key as one.
-fn keyed(ui: &mut Ui, says: &[(&str, bool)]) {
+fn keyed<'a>(ui: &mut Ui, says: impl IntoIterator<Item = (&'a str, bool)>) {
     let face = look::face(ui.style());
     let mut job = egui::text::LayoutJob::default();
-    for &(words, key) in says {
+    for (words, key) in says {
         let format = match key {
             false => TextFormat::simple(FontId::proportional(13.0), face.ink_2),
             true => TextFormat {

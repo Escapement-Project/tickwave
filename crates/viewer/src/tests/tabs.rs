@@ -210,7 +210,10 @@ fn closing_the_window_asks_about_all_that_isnt_saved() {
     app.tabs_do(&ctx, Do::Show(1));
     assert!(close(&mut app, &ctx).contains(&stays));
     assert_eq!(row(&app), "identify-swd energy [phased]");
-    assert_eq!(asked(&mut app, &ctx).as_deref(), Some(LOSE_ON_CLOSE));
+    assert_eq!(
+        asked(&mut app, &ctx).as_deref(),
+        Some(LOSE_ON_CLOSE.english())
+    );
     press(&mut app, &ctx, "Keep editing");
 
     rest(&ctx);
@@ -263,7 +266,10 @@ fn a_view_that_isnt_saved_is_asked_about_or_comes_back() {
     app.tabs_do(&ctx, Do::Show(0));
     assert!(close(&mut app, &ctx).contains(&stays));
     assert_eq!(row(&app), "energy phased [identify-swd]");
-    assert_eq!(asked(&mut app, &ctx).as_deref(), Some(LOSE_ON_CLOSE));
+    assert_eq!(
+        asked(&mut app, &ctx).as_deref(),
+        Some(LOSE_ON_CLOSE.english())
+    );
     press(&mut app, &ctx, "Keep editing");
 
     let dir = tempfile::tempdir().unwrap();

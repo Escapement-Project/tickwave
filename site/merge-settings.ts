@@ -5,6 +5,7 @@
 
 import type { Ratio } from "../web/src/source.ts";
 import { ALIKE } from "../web/src/two-clocks.ts";
+import { tr } from "../web/src/tr.ts";
 import { settingTime } from "./capture.ts";
 
 /** A recording being merged. */
@@ -68,7 +69,7 @@ export function mergeSettings(inputs: readonly MergingInput[], timebase: Ratio, 
   for (const r of rows) {
     if (!r.take) continue;
     const to = r.name.trim();
-    if (!to) return `Give ${r.key} a name.`;
+    if (!to) return tr("Give {name} a name.", { name: r.key });
     channels[r.input].push([r.own, to]);
     names.push(to);
     const u = r.typedUnit.trim();
@@ -85,9 +86,9 @@ export function mergeSettings(inputs: readonly MergingInput[], timebase: Ratio, 
     }
   }
   const empty = channels.findIndex((c) => c.length === 0);
-  if (empty >= 0) return `Take at least one channel of ${inputs[empty].name}, or remove it.`;
+  if (empty >= 0) return tr("Take at least one channel of {name}, or remove it.", { name: inputs[empty].name });
   const twice = names.find((n, i) => names.indexOf(n) !== i);
-  if (twice) return `Two channels are named ${twice}: each needs its own name.`;
+  if (twice) return tr("Two channels are named {name}: each needs its own name.", { name: twice });
   return {
     inputs: inputs.map(({ align, stretch = ALIKE }, k) => ({
       align: align !== 0 ? settingTime(align, timebase) : null,

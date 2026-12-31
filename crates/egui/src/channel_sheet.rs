@@ -7,6 +7,7 @@ use std::borrow::Cow;
 use egui::{Align, Context, FontId, Label, Layout, Response, RichText, Sense, Ui, UiBuilder, vec2};
 use escapement_tickwave_view::ChannelKind;
 use escapement_tickwave_view::readouts::format_count;
+use escapement_tickwave_words::{Marked, of, tr, tr_in, tr_mark, tr_n};
 
 use crate::graph::{Place, Placing, Share, Shown};
 use crate::icons::Mark;
@@ -25,9 +26,9 @@ const FIGURE: f32 = 12.0;
 /// Between a channel's name and its picture.
 const UNDER: f32 = 2.0;
 
-const HIDES: &str = "+ Row brings it back";
-const ONLY: &str = "the only row";
-const TAKES_OUT: &str = "It's worked out from other channels, which stay as they are";
+const HIDES: Marked = tr_mark!("+ Row brings it back");
+const ONLY: Marked = tr_mark!("the only row");
+const TAKES_OUT: Marked = tr_mark!("It's worked out from other channels, which stay as they are");
 
 /// A row of a graph as its sheet and a host's menu have it: where it is and what it shows from
 /// `ChannelRow::of`, and the rest as the host says, whose own that is.
@@ -158,8 +159,8 @@ impl<'r> ChannelRow<'r> {
     pub fn entries(&self) -> Vec<Vec<RowEntry<'_>>> {
         let fit = self.zoomed.map(|zoomed| {
             let words = match zoomed {
-                true => "Back to the whole scale",
-                false => "Fit its values to the window",
+                true => tr!("Back to the whole scale"),
+                false => tr!("Fit its values to the window"),
             };
             RowEntry {
                 stays: true,
@@ -174,12 +175,13 @@ impl<'r> ChannelRow<'r> {
             }
         });
         let lay = self.every.as_ref().map(|every| {
-            let [words, whole] = (every.each_ref()).map(|e| format!("Lay {e} over the others"));
+            let [words, whole] =
+                (every.each_ref()).map(|e| tr!("Lay {every} over the others", every = e));
             RowEntry::naming(Mark::Laid, [words, whole], RowWay::Lay)
         });
         let hide = RowEntry {
             way: (!self.only).then_some(RowWay::Hide),
-            off: self.only.then_some(ONLY),
+            off: self.only.then_some(of(ONLY)),
             ..hides()
         };
         let may = |entry: RowEntry<'r>, can: Result<(), &'r str>| RowEntry {
@@ -188,18 +190,22 @@ impl<'r> ChannelRow<'r> {
             ..entry
         };
         let change = self.levels.as_ref().map(|&(_, can)| {
-            let entry = RowEntry::new(Mark::Levels, "Change its levels\u{2026}", RowWay::Levels);
+            let entry = RowEntry::new(
+                Mark::Levels,
+                tr!("Change its levels\u{2026}"),
+                RowWay::Levels,
+            );
             may(entry, can)
         });
         let out = self.out.map(|can| {
-            let entry = RowEntry::new(Mark::Bin, "Take it out", RowWay::TakeOut);
-            let says = Some(TAKES_OUT.into());
+            let entry = RowEntry::new(Mark::Bin, tr!("Take it out"), RowWay::TakeOut);
+            let says = Some(of(TAKES_OUT).into());
             may(RowEntry { says, ..entry }, can)
         });
         let rest = placed(self.place).chain([hide]).chain(change).chain(out);
         let digital = self.digital.map(|can| {
             let of = |&(channel, Name { shown, whole }): &(usize, Name<'_>)| {
-                let words = [shown, whole].map(|name| format!("Digital from {name}\u{2026}"));
+                let words = [shown, whole].map(|name| tr!("Digital from {name}\u{2026}", name));
                 let entry = RowEntry::naming(Mark::Levels, words, RowWay::Digital(channel));
                 may(entry, can)
             };
@@ -240,11 +246,11 @@ fn shares<'r>(analog: &[(String, usize)], channels: &[usize], names: &Names) -> 
         } else {
             [&**name; 2]
         };
-        let words = named.map(|name| format!("Put it in one row with {name}"));
+        let words = named.map(|name| tr!("Put it in one row with {name}", name));
         (Mark::Together, words, Share::Join { from, onto })
     });
     let out = channels.iter().skip(1).map(|&c| {
-        let words = both(c).map(|name| format!("Give {name} a row of its own"));
+        let words = both(c).map(|name| tr!("Give {name} a row of its own", name));
         (Mark::Apart, words, Share::Split(c))
     });
     (near.chain(out))
@@ -255,8 +261,8 @@ fn shares<'r>(analog: &[(String, usize)], channels: &[usize], names: &Names) -> 
 /// What hides a row.
 pub(crate) fn hides<'r>() -> RowEntry<'r> {
     RowEntry {
-        says: Some(HIDES.into()),
-        ..RowEntry::new(Mark::Hide, "Hide it", RowWay::Hide)
+        says: Some(of(HIDES).into()),
+        ..RowEntry::new(Mark::Hide, tr!("Hide it"), RowWay::Hide)
     }
 }
 
@@ -399,12 +405,13 @@ impl Open {
         ((channel, name), row): ((usize, Name<'_>), &ChannelRow<'_>),
     ) {
         let facts = viewer.facts();
-        let Some(of) = facts.channels.get(channel) else {
+        let Some(info) = facts.channels.get(channel) else {
             return;
         };
         let named = row.channels.len() > 1 || name.whole != row.name;
         let named = named.then(|| name.whole.to_owned());
-        let recorded = (name.whole != of.name).then(|| format!("recorded as {}", of.name));
+        let recorded =
+            (name.whole != info.name).then(|| tr!("recorded as {name}", name = info.name));
         let said: Vec<String> = named.into_iter().chain(recorded).collect();
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = UNDER;
@@ -422,13 +429,13 @@ impl Open {
             let of_all = (channel, stretch);
             let pictures = &mut self.pictures;
             let reach = pictures.draw(ui, (trace.id, at), viewer, of_all, None, p);
-            let figures = match of.kind {
+            let figures = match info.kind {
                 ChannelKind::Digital => {
                     let edges = viewer.recording(|r| r.edge_total(channel));
                     edges.map(edges_said).into_iter().collect()
                 }
                 _ => reach.map_or_else(Vec::new, |(least, greatest)| {
-                    let ends = [greatest, least].map(|v| valued(of, v));
+                    let ends = [greatest, least].map(|v| valued(info, v));
                     ends.into_iter().flatten().collect()
                 }),
             };
@@ -441,9 +448,8 @@ impl Open {
 
 fn edges_said(edges: u64) -> String {
     match edges {
-        0 => "still".to_owned(),
-        1 => "1 edge".to_owned(),
-        n => format!("{} edges", format_count(n as i64)),
+        0 => tr_in!("a channel with no edges", "still").to_owned(),
+        n => tr_n!(n, "{n} edge", "{n} edges", n = format_count(n as i64)),
     }
 }
 

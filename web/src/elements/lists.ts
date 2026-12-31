@@ -18,6 +18,7 @@ import { COLUMNS, Long } from "./long.ts";
 import type { MeasureList } from "./measure-list.ts";
 import type { Point } from "./menu.ts";
 import { halted } from "./pass-line.ts";
+import { of as saidOf, tr, trN } from "../tr.ts";
 
 /** What the lists ask of the view whose recording they list. */
 export interface ListsHost {
@@ -155,7 +156,7 @@ export abstract class Lists implements ListSource {
     return null;
   }
   get empty(): string {
-    return "Nothing here.";
+    return tr("Nothing here.");
   }
   get byWindow(): boolean {
     return false;
@@ -192,7 +193,7 @@ export abstract class Lists implements ListSource {
 
 export type AnyList = Lists;
 
-const copiedRows = (lines: readonly string[]) => ({ text: lines.join("\n") + "\n", says: `Copied ${(lines.length - 1).toLocaleString("en-US")} ${lines.length === 2 ? "row" : "rows"}` });
+const copiedRows = (lines: readonly string[]) => ({ text: lines.join("\n") + "\n", says: trN(lines.length - 1, "Copied {n} row", "Copied {n} rows", { n: (lines.length - 1).toLocaleString("en-US") }) });
 
 /** An item's row; its kind named where `kind`. */
 function itemRow(host: ListsHost, r: ListRow, analysis: number, mark: IconName | null, kind: boolean): Row {
@@ -230,7 +231,7 @@ function noteRow(host: ListsHost, a: Annotation): Row {
     kind: null,
     words,
     marked: false,
-    said: `${time}  note  ${words}`,
+    said: tr("{time}  note  {words}", { time, words }),
     start: a.start,
     end: a.end ?? a.start,
     pick: () => host.goToNote(a.id),
@@ -265,7 +266,7 @@ abstract class Search extends Lists {
   }
 
   override get empty(): string {
-    return this.done === null ? this.none : "None so far.";
+    return this.done === null ? this.none : tr("None so far.");
   }
 
   get groups(): FoundPage["groups"] {
@@ -295,7 +296,7 @@ abstract class Search extends Lists {
   }
 
   #groupSays(of: GroupKey): string {
-    if (of === "notes") return "notes";
+    if (of === "notes") return tr("notes");
     if ("words" in of) return of.words;
     const a = this.host.decode()?.analyses?.analyses[of.kind.analysis];
     return a ? `${a.label} ${a.kinds[of.kind.kind]}` : "";
@@ -374,11 +375,11 @@ abstract class Search extends Lists {
 
 export class ErrorsList extends Search {
   readonly icon = "errors";
-  readonly name = "errors";
+  readonly name = tr("errors");
   readonly errors = true;
   protected get none(): string {
     const expected = this.at()?.expected ?? 0;
-    return expected === 0 ? "No errors." : `None but the ${expected.toLocaleString("en-US")} you expect.`;
+    return expected === 0 ? tr("No errors.") : trN(expected, "None but the {n} you expect.", { n: expected.toLocaleString("en-US") });
   }
   override get file(): string {
     return "errors.tsv";
@@ -420,10 +421,10 @@ export class ErrorsList extends Search {
  * time typed. */
 export class FindList extends Search {
   readonly icon = "find";
-  readonly name = "find";
+  readonly name = tr("find");
   readonly errors = false;
   override readonly field = el("input", "find");
-  protected readonly none = "Nothing has that on it.";
+  protected readonly none = tr("Nothing has that on it.");
   readonly #tries = el("div", "none");
   /** What the decode was last asked for, and the answers to what was typed: later ones win. */
   #asked: string | null = null;
@@ -437,10 +438,10 @@ export class FindList extends Search {
   constructor(host: ListsHost) {
     super(host);
     const f = this.field;
-    Object.assign(f, { type: "text", placeholder: "0x02, nack, IRQ, 260.3 ms", spellcheck: false, autocomplete: "off" });
+    Object.assign(f, { type: "text", placeholder: tr("0x02, nack, IRQ, 260.3 ms"), spellcheck: false, autocomplete: "off" });
     f.dataset.key = "find";
-    f.title = 'Items side by side that hold these words, such as 0x1A 0x20. "Text" in quotes is its bytes.';
-    f.setAttribute("aria-label", "Find");
+    f.title = tr('Items side by side that hold these words, such as 0x1A 0x20. "Text" in quotes is its bytes.');
+    f.setAttribute("aria-label", tr("Find"));
     f.setAttribute("part", "list-find");
     f.addEventListener("input", () => {
       this.#again = false;
@@ -495,7 +496,7 @@ export class FindList extends Search {
     const says = tries.join("\n");
     if (this.#tries.dataset.says === says) return;
     this.#tries.dataset.says = says;
-    this.#tries.replaceChildren("What is written on the screen, a value, a channel or a time: ");
+    this.#tries.replaceChildren(tr("What is written on the screen, a value, a channel or a time:"), " ");
     for (const t of tries) {
       const c = el("button", "chip", t);
       c.type = "button";
@@ -554,7 +555,7 @@ export class FindList extends Search {
     this.#asked = text;
     this.#notes = got.matched.filter((k) => k < notes.length).map((k) => notes[k]);
     this.#fixed = [
-      ...(got.time === null ? [] : [this.#row("clock", host.time(got.time), named("go to this time"), got.time, () => host.goToTime(got.time!))]),
+      ...(got.time === null ? [] : [this.#row("clock", host.time(got.time), named(tr("go to this time")), got.time, () => host.goToTime(got.time!))]),
       ...got.matched.filter((k) => k >= notes.length).map((k) => this.#row("wave", "", channels[k - notes.length], 0, () => host.goToChannel(k - notes.length))),
     ];
     await d?.find(text, this.#notes.flatMap((n) => [n.start, n.end ?? n.start]));
@@ -663,11 +664,11 @@ export class DecoderList extends Lists {
 
   #options(a: AnalysisInfo): [string, string][] {
     const lead = this.#lead(a);
-    const texts = a.texts.map(([k]): [string, string] => [`text ${k}`, a.texts.length > 1 ? `lines of ${a.kinds[k]}` : "lines"]);
+    const texts = a.texts.map(([k]): [string, string] => [`text ${k}`, a.texts.length > 1 ? tr("lines of {kind}", { kind: a.kinds[k] }) : tr("lines")]);
     const reads = a.texts.some(([k]) => lead.includes(k));
-    const name = a.listed[a.lead]?.[2] ?? (lead.length === 1 ? a.kinds[lead[0]] : "items");
+    const name = a.listed[a.lead]?.[2] ?? (lead.length === 1 ? a.kinds[lead[0]] : tr("items"));
     const others = a.kinds.flatMap((k, i): [string, string][] => (lead.length === 1 && lead[0] === i ? [] : [[`kind ${i}`, k]]));
-    return [...(reads ? texts : []), ["lead", name], ...others, ...(reads ? [] : texts), ["all", "all kinds"]];
+    return [...(reads ? texts : []), ["lead", name], ...others, ...(reads ? [] : texts), ["all", tr("all kinds")]];
   }
 
   get #value(): string {
@@ -729,8 +730,8 @@ export class DecoderList extends Lists {
   }
 
   override get empty(): string {
-    if (this.#listed?.state === "too many") return "What it decodes there is too much to list.";
-    return this.done === null ? "Nothing here." : "None so far.";
+    if (this.#listed?.state === "too many") return tr("What it decodes there is too much to list.");
+    return this.done === null ? tr("Nothing here.") : tr("None so far.");
   }
 
   override get wire(): string | null {
@@ -835,7 +836,7 @@ export class DecoderList extends Lists {
       kind: null,
       words: this.#asText ? () => this.#chars(l, analysis, (i) => void this.host.go(at(i))) : l.text,
       marked: doubted,
-      said: `${l.time}  ${l.text}${doubted ? ", some of it in doubt" : ""}`,
+      said: doubted ? tr("{line}, some of it in doubt", { line: `${l.time}  ${l.text}` }) : `${l.time}  ${l.text}`,
       start: l.start,
       end: last?.frameEnd ?? last?.end ?? l.start,
       pick: () => first && this.host.go(at(first)),
@@ -899,7 +900,7 @@ export class DecoderList extends Lists {
     }
     return {
       text: lines.map((l) => `${l.time}\t${l.text}${l.doubted ? "\t!" : ""}\n`).join(""),
-      says: `Copied ${lines.length.toLocaleString("en-US")} ${lines.length === 1 ? "line" : "lines"}`,
+      says: trN(lines.length, "Copied {n} line", "Copied {n} lines", { n: lines.length.toLocaleString("en-US") }),
     };
   }
 
@@ -929,9 +930,9 @@ export class DecoderList extends Lists {
 /** The annotations, by their times. */
 export class NotesList extends Lists {
   readonly icon = "notes";
-  readonly name = "notes";
+  readonly name = tr("notes");
   override get empty(): string {
-    return "No notes yet.";
+    return tr("No notes yet.");
   }
   #kind: string | null = null;
   #all: readonly Annotation[] = [];
@@ -983,11 +984,13 @@ export class NotesList extends Lists {
 export class Measures extends Lists {
   readonly icon = "marks";
   readonly name: string;
+  /** Its name in English, which its file has. */
+  readonly called: string;
   readonly #of: MeasureList;
 
   constructor(host: ListsHost, called: string, of: MeasureList) {
     super(host);
-    [this.name, this.#of] = [called, of];
+    [this.called, this.name, this.#of] = [called, saidOf(called), of];
   }
 
   override get stand(): HTMLElement {
@@ -1007,7 +1010,7 @@ export class Measures extends Lists {
   }
 
   override get file(): string {
-    return `${this.name.toLowerCase().replaceAll(" ", "-")}.tsv`;
+    return `${this.called.toLowerCase().replaceAll(" ", "-")}.tsv`;
   }
 
   override copied(): ReturnType<ListSource["copied"]> {

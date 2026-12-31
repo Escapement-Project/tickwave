@@ -325,7 +325,10 @@ fn closing_with_unsaved_changes_asks_first() {
     let out = frame(&mut app, &ctx, vec![], true, None);
     assert!(commands(out).contains(&egui::ViewportCommand::CancelClose));
     let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_CLOSE), "{said:?}");
+    assert!(
+        said.iter().any(|(l, _)| l == LOSE_ON_CLOSE.english()),
+        "{said:?}"
+    );
     press(&mut app, &ctx, "Keep editing");
     assert!(app.tab.leaving.is_none());
     let out = frame(&mut app, &ctx, vec![], true, None);
@@ -367,7 +370,10 @@ fn another_opens_beside_and_annotations_ask_first() {
     ));
     assert!(app.tab.dialog.is_none(), "no file dialog");
     let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
+    assert!(
+        said.iter().any(|(l, _)| l == LOSE_ON_OPEN.english()),
+        "{said:?}"
+    );
     press(&mut app, &ctx, "Keep editing");
     assert!(app.tab.dialog.is_none() && app.tab.leaving.is_none());
 
@@ -420,7 +426,10 @@ fn a_change_made_while_another_opens_asks_before_it_goes() {
     land(&mut app, &ctx);
     assert_eq!(path(&app), first, "the capture stays while the ask waits");
     let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
+    assert!(
+        said.iter().any(|(l, _)| l == LOSE_ON_OPEN.english()),
+        "{said:?}"
+    );
     press(&mut app, &ctx, "Keep editing");
     assert!(app.tab.leaving.is_none() && app.tab.opening.is_none());
     assert_eq!(path(&app), first);
@@ -919,7 +928,10 @@ fn open_an_address_shows_its_form_and_says_what_isnt_an_address() {
         form.given.sidecar = sidecar.into();
         press(&mut app, &ctx, "Open");
         assert!(app.tab.opening.is_none(), "{recording}");
-        assert!(tells(&mut app, &ctx, NOT_AN_ADDRESS), "{recording}");
+        assert!(
+            tells(&mut app, &ctx, NOT_AN_ADDRESS.english()),
+            "{recording}"
+        );
     }
     press(&mut app, &ctx, "Cancel");
     assert!(app.shared.address.is_none());
@@ -1096,9 +1108,9 @@ fn an_open_slow_to_answer_says_it_is_still_loading_after_five_seconds() {
     frame_at(&mut app, &ctx, 100.0);
     let early = frame_at(&mut app, &ctx, 104.9);
     assert!(said(&early, "Opening slow.tickwave"), "{early:?}");
-    assert!(!said(&early, STILL_LOADING));
+    assert!(!said(&early, STILL_LOADING.english()));
     let late = frame_at(&mut app, &ctx, 105.0);
-    assert!(said(&late, STILL_LOADING), "{late:?}");
+    assert!(said(&late, STILL_LOADING.english()), "{late:?}");
     app.tab.opening = None;
 }
 
@@ -1148,12 +1160,12 @@ fn data_slow_or_failing_to_come_says_so() {
         app.tab.capture.as_ref().unwrap().viewer_busy(),
         "the first frame's data on its way"
     );
-    assert!(!said(&first, STILL_LOADING));
+    assert!(!said(&first, STILL_LOADING.english()));
     frame_at(&mut app, &ctx, 204.9);
     frame_at(&mut app, &ctx, 205.0);
     frame_at(&mut app, &ctx, 205.4);
     let late = frame_at(&mut app, &ctx, 205.41);
-    assert!(said(&late, STILL_LOADING), "{late:?}");
+    assert!(said(&late, STILL_LOADING.english()), "{late:?}");
     failing.store(true, Ordering::SeqCst);
     let t = std::time::Instant::now();
     let mut time = 205.41;
@@ -1455,7 +1467,10 @@ fn a_sidecar_dropped_alone_reads_over_the_recording_shown() {
     let ctx = desktop_context();
     let mut nothing = app(None);
     dropping(&mut nothing, &ctx, &[d.join("notes.annotations.toml")]);
-    assert_eq!(nothing.tab.error.as_deref(), Some(files::SIDECAR_ALONE));
+    assert_eq!(
+        nothing.tab.error.as_deref(),
+        Some(files::SIDECAR_ALONE.english())
+    );
     assert!(nothing.tab.opening.is_none());
     let shown = Capture::open(&ctx, d.join("identify-swd.tickwave"), None).unwrap();
     assert_eq!(shown.sidecar_path(), None);
@@ -1685,7 +1700,10 @@ fn repair_a_copy_asks_first_where_changes_arent_saved() {
     assert!(matches!(app.tab.leaving, Some(Leave::Open(Next::Repair))));
     assert!(app.tab.dialog.is_none(), "no file dialog before the answer");
     let said = quiet(&mut app, &ctx);
-    assert!(said.iter().any(|(l, _)| l == LOSE_ON_OPEN), "{said:?}");
+    assert!(
+        said.iter().any(|(l, _)| l == LOSE_ON_OPEN.english()),
+        "{said:?}"
+    );
     press(&mut app, &ctx, "Keep editing");
     assert!(app.tab.leaving.is_none() && app.tab.dialog.is_none());
     assert!(app.tab.repairable.is_some(), "still offered");

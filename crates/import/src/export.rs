@@ -14,8 +14,10 @@ use escapement_tickwave_format::header::{AnalogCoding, ChannelKind};
 use escapement_tickwave_format::mapping::Mapping;
 use escapement_tickwave_format::model::{Grid, Sample};
 use escapement_tickwave_format::samples::{Values, value_f64};
+use escapement_tickwave_words::tr;
 
 use crate::input::Input;
+use crate::merge::listed;
 use crate::recording;
 use crate::saleae::SampleRate;
 use crate::sigrok::Skipped;
@@ -59,9 +61,13 @@ impl Error {
         };
         let ((n, prefix), (fits, k)) = (scaled(rate), scaled(fits));
         let gigabytes = u64::try_from(bytes).unwrap_or(u64::MAX) as f64 / 1e9;
-        let why = format!(
-            "it takes {n} {prefix}Hz to have a sample at every edge, and that is {gigabytes:.1} GB \
-             of samples. Give a lower {field}, such as {fits}{k}"
+        let why = tr!(
+            "it takes {rate} to have a sample at every edge, and that is {size} of samples. Give a \
+             lower {field}, such as {fits}",
+            rate = format!("{n} {prefix}Hz"),
+            size = format!("{gigabytes:.1} GB"),
+            field,
+            fits = format!("{fits}{k}")
         );
         Some((why, format!("{fits}{k}")))
     }
@@ -90,12 +96,11 @@ impl Wrote {
     pub fn missing(self) -> Vec<String> {
         let left_out = self.left_out.iter().map(Skipped::to_string);
         (left_out.chain(self.lost))
-            .map(|mut line| {
+            .map(|line| {
                 // One that starts with a name has it in quotes, and keeps it as it is.
-                if let Some(first) = line.get_mut(..1) {
-                    first.make_ascii_uppercase();
-                }
-                line
+                let mut chars = line.chars();
+                let first = chars.next().map(char::to_uppercase);
+                first.into_iter().flatten().chain(chars).collect()
             })
             .collect()
     }
@@ -191,12 +196,12 @@ fn pick(footer: &Footer, asked: &[String]) -> Result<(Vec<usize>, Vec<Skipped>),
     let mut left_out = Vec::new();
     picked.retain(|&c| {
         let reason = match c.checked_sub(h.channels.len()) {
-            Some(d) => format!(
-                "it is worked out from {}, not recorded",
-                h.derived[d].operands.join(" and ")
+            Some(d) => tr!(
+                "it is worked out from {names}, not recorded",
+                names = listed(&h.derived[d].operands)
             ),
             None if footer.available(c) => return true,
-            None => "it needs a later version of tickwave to read it".to_owned(),
+            None => tr!("it needs a later version of tickwave to read it").to_owned(),
         };
         let name = names[c].clone();
         left_out.push(Skipped { name, reason });

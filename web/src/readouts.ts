@@ -13,6 +13,7 @@
 import type { MeasureKind } from "./annotations.ts";
 import type { Ratio } from "./source.ts";
 import { lowerBound } from "./search.ts";
+import { tr, trN } from "./tr.ts";
 
 export const NBSP = " ";
 export const MINUS = "−";
@@ -705,9 +706,10 @@ export function formatClockPeriod(s: PeriodStats, timebase: Ratio, m: Ratio): st
  * pauses not set aside, past 2,097,152 distinct periods".
  */
 export function clockNote(s: PeriodStats): string {
-  if (s.sourceMedian === null) return `mean of ${formatCount(s.count)} periods: no median, and pauses not set aside, past ${formatCount(DISTINCT_AT_MOST)} distinct periods`;
-  if (s.used === 1) return s.count === 1 ? "one period" : `one of ${formatCount(s.count)} periods`;
-  return s.used === s.count ? `mean of ${formatCount(s.count)} periods` : `mean of ${formatCount(s.used)} of ${formatCount(s.count)} periods`;
+  const n = formatCount(s.count);
+  if (s.sourceMedian === null) return trN(s.count, "mean of {n} periods: no median, and pauses not set aside, past {most} distinct periods", { n, most: formatCount(DISTINCT_AT_MOST) });
+  if (s.used === 1) return s.count === 1 ? tr("one period") : trN(s.count, "one of {n} periods", { n });
+  return s.used === s.count ? trN(s.count, "mean of {n} periods", { n }) : trN(s.count, "mean of {used} of {n} periods", { used: formatCount(s.used), n });
 }
 
 /** Edges in [start, end) of an ascending tick array. */
@@ -737,7 +739,7 @@ export function formatMarks(top: number, bottom: number, place: number, unit: st
 /** A scale's marks in one line, their unit said once: "2.4 to 3.4 V". */
 export function formatMarksLine(top: number, bottom: number, place: number, unit: string): string {
   const [t, b] = formatMarks(top, bottom, place, unit);
-  return top === bottom || t === b ? t : `${b.split(NBSP)[0]} to ${t}`;
+  return top === bottom || t === b ? t : tr("{first} to {second}", { first: b.split(NBSP)[0], second: t });
 }
 
 /** The widest a scale's mark in `unit` reads, which a names column keeps room for whatever range
@@ -750,7 +752,7 @@ export function widestMark(unit: string): string {
  * `formatMarks` reads it, or the one value where the two meet. */
 export function formatMarksSaid(top: number, bottom: number, place: number, unit: string): string {
   const [t, b] = formatMarks(top, bottom, place, unit);
-  return top === bottom ? t : `${b} to ${t}`;
+  return top === bottom ? t : tr("{first} to {second}", { first: b, second: t });
 }
 
 /** 1, 2 or 5 times a power of ten, the smallest not below x, and that power's exponent. Null
@@ -781,10 +783,10 @@ export function measureReading(what: MeasureKind, edges: SourceEdges, timebase: 
   const { ticks, m } = edges;
   if (what === "duration") {
     if (ticks.length < 2) return null;
-    return { value: formatSourceInterval(ticks[ticks.length - 1] - ticks[0], timebase, m), note: "first edge to last" };
+    return { value: formatSourceInterval(ticks[ticks.length - 1] - ticks[0], timebase, m), note: tr("first edge to last") };
   }
   const stats = periodStats(edges);
-  if (!stats) return { value: "\u2013", note: "no full period" };
+  if (!stats) return { value: "\u2013", note: tr("no full period") };
   const value = what === "rate" ? formatClockRate(stats, timebase, m) : formatClockPeriod(stats, timebase, m);
   return { value: value ?? "\u2013", note: clockNote(stats) };
 }
@@ -798,5 +800,5 @@ export function formatBytes(n: number): string {
     v /= 1024;
     u++;
   }
-  return u === 0 ? `${n} bytes` : `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[u]}`;
+  return u === 0 ? trN(n, "{n} bytes", { n }) : `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[u]}`;
 }

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use escapement_tickwave_format::model::{
     Analog, Channel, ChannelData, Digital, Edges, Ratio, Recording, Samples, Source, SourceFormat,
 };
+use escapement_tickwave_words::tr;
 use ini::{Ini, ParseOption};
 use rc_zip::parse::{Archive, Method};
 
@@ -42,7 +43,8 @@ pub struct Skipped {
 
 impl fmt::Display for Skipped {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "left out {}: {}", self.name, self.reason)
+        let Self { name, reason } = self;
+        f.write_str(&tr!("left out {name}: {why}", name, why = reason))
     }
 }
 

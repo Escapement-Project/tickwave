@@ -10,6 +10,7 @@ import type { LayPictures } from "./lay-pictures.ts";
 import type { Lays } from "./lays.ts";
 import { ownGestures } from "./lays-line.ts";
 import { Sheet } from "./sheet.ts";
+import { tr, trN } from "../tr.ts";
 
 export interface LaysRowsHost {
   readonly root: ShadowRoot;
@@ -50,7 +51,7 @@ export const LAYS_ROWS_CSS = `
 `;
 
 export class LaysRows {
-  readonly add = el("button", "add-row lay-row", "Row");
+  readonly add = el("button", "add-row lay-row", tr("Row"));
   /** The ×s, over the plot. */
   readonly crosses = el("div", "crosses");
   readonly #el = el("div", "pop lay-dialog");
@@ -65,10 +66,10 @@ export class LaysRows {
     add.type = "button";
     for (const [name, value] of Object.entries({ part: "button lay-row", "aria-haspopup": "dialog", "aria-expanded": "false" })) add.setAttribute(name, value);
     add.prepend(icon("plus"));
-    for (const [name, value] of Object.entries({ role: "dialog", part: "lay-dialog", tabindex: "-1", "aria-label": "Add a row" })) this.#el.setAttribute(name, value);
+    for (const [name, value] of Object.entries({ role: "dialog", part: "lay-dialog", tabindex: "-1", "aria-label": tr("Add a row") })) this.#el.setAttribute(name, value);
     this.#el.hidden = true;
     const top = el("div", "top");
-    top.append(el("h2", null, "Add a row"));
+    top.append(el("h2", null, tr("Add a row")));
     this.#el.append(top, this.#channels);
     host.root.append(this.#el);
     this.#sheet = new Sheet(this.#el, add, add, "top-start", () => this.#fill(), { onShut: () => host.pictures.stop() });
@@ -103,11 +104,11 @@ export class LaysRows {
   render(): void {
     const { stood } = this.#lays;
     const rows = stood?.table.traces.length ?? 0;
-    const off = !stood ? "" : rows >= MOST ? `A view holds at most ${MOST} rows` : this.#without.length === 0 ? "Every channel has a row" : null;
+    const off = !stood ? "" : rows >= MOST ? trN(MOST, "A view holds at most {n} row", "A view holds at most {n} rows", { n: MOST }) : this.#without.length === 0 ? tr("Every channel has a row") : null;
     this.add.disabled = off !== null;
     // What adds a row to the timeline had this place.
     this.add.style.visibility = this.#lays.given ? "" : "hidden";
-    this.add.title = off ?? "Lay another channel under these";
+    this.add.title = off ?? tr("Lay another channel under these");
     if (off !== null) this.#sheet.shut(false);
     this.place();
   }
@@ -119,7 +120,7 @@ export class LaysRows {
     while (this.crosses.children.length > places.length) this.crosses.lastElementChild!.remove();
     places.forEach(({ x, y }, k) => {
       const b = (this.crosses.children[k] as HTMLButtonElement | undefined) ?? this.#cross(k);
-      b.ariaLabel = b.title = `Take the row of ${this.#host.nameOf(plot!.traces[k].channel).whole} away`;
+      b.ariaLabel = b.title = tr("Take the row of {name} away", { name: this.#host.nameOf(plot!.traces[k].channel).whole });
       Object.assign(b.style, { left: `${x}px`, top: `${y}px` });
     });
   }

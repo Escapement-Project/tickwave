@@ -6,6 +6,7 @@ import type { ErrorOf, GroupKey, ItemAt, Selected } from "../decode/protocol.ts"
 import { channelsText } from "../attributes.ts";
 import { escapeHtml } from "../escape.ts";
 import { ContextMenu, type MenuItem, type Point } from "./menu.ts";
+import { tr } from "../tr.ts";
 
 /** What a menu copies of an item, and where the item is. */
 export interface ItemOf {
@@ -18,9 +19,9 @@ export interface ItemOf {
 
 /** An error's entry: which errors it has the reader expect, or count again. */
 const expecting = (e: ErrorOf, expect: (of: GroupKey, expects: boolean) => void): MenuItem => ({
-  label: e.expected ? "Count these as errors again" : "Expect these",
+  label: e.expected ? tr("Count these as errors again") : tr("Expect these"),
   gesture: e.says,
-  title: e.expected ? "They are errors again, in the list, on the plot and at the foot." : "They are no errors any more: no list has them, and nothing marks them.",
+  title: e.expected ? tr("They are errors again, in the list, on the plot and at the foot.") : tr("They are no errors any more: no list has them, and nothing marks them."),
   run: () => expect(e.of, !e.expected),
 });
 
@@ -75,7 +76,7 @@ export class ItemMenu {
 
   constructor(host: ItemMenuHost) {
     this.#host = host;
-    this.#menu = new ContextMenu("Item", () => host.boundary());
+    this.#menu = new ContextMenu(tr("Item"), () => host.boundary());
   }
 
   set onShut(told: () => void) {
@@ -95,18 +96,18 @@ export class ItemMenu {
     const { error } = of;
     const [write, expect] = [h.write(), h.expect()];
     this.#menu.openAt(at, of.heading, [
-      { label: "Copy its value", run: () => h.copy(of.heading) },
-      { label: "Copy the citation", run: () => h.copy(of.citation) },
-      { label: "Copy as text", run: () => h.copy(of.text) },
+      { label: tr("Copy its value"), run: () => h.copy(of.heading) },
+      { label: tr("Copy the citation"), run: () => h.copy(of.citation) },
+      { label: tr("Copy as text"), run: () => h.copy(of.text) },
       {
-        label: "Copy for a page",
-        title: "As a phrase that shows the item beside a page's text",
+        label: tr("Copy for a page"),
+        title: tr("As a phrase that shows the item beside a page's text"),
         disabled: !saved,
-        why: "Save the decoders first",
+        why: tr("Save the decoders first"),
         run: () => h.copy(forPage(h.files(), of.citation, of.heading)),
       },
-      { label: "Zoom to it", gesture: "double-click", run: () => h.frame(of.at) },
-      ...(write ? [{ label: "Note this…", run: () => write(of.at) }] : []),
+      { label: tr("Zoom to it"), gesture: tr("double-click"), run: () => h.frame(of.at) },
+      ...(write ? [{ label: tr("Note this…"), run: () => write(of.at) }] : []),
       ...(lay ? [lay] : []),
       ...(error && expect ? [expecting(error, expect)] : []),
     ], back);

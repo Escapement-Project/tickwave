@@ -3,6 +3,7 @@
 use egui::{Align2, Id, StrokeKind};
 use escapement_tickwave_look::{DotRow, Piece};
 use escapement_tickwave_view::readouts::format_source_interval;
+use escapement_tickwave_words::{Marked, tr, tr_mark, tr_n};
 
 use super::*;
 use crate::Lengths;
@@ -11,7 +12,7 @@ use crate::icons::{self, Mark};
 use crate::lengths::{self, Place, Pointed};
 
 /// What a row says of itself, how far in from the channel's name, and the side of its cross.
-const SAYS: &str = "how long each lasts";
+const SAYS: Marked = tr_mark!("how long each lasts");
 const UNDER: f32 = 8.0;
 const INSET: f32 = DotRow::INSET as f32;
 const CROSS: f32 = 12.0;
@@ -123,8 +124,13 @@ pub(super) fn show(
 fn name(r: &Response, channel: &str, of: &lengths::Of) {
     let odd = of.drawn.as_ref().map_or(0, |drawn| drawn.odd);
     let says = match odd {
-        0 => format!("How long each pulse of {channel} lasts"),
-        n => format!("How long each pulse of {channel} lasts, {n} here unlike the rest"),
+        0 => tr!("How long each pulse of {channel} lasts", channel),
+        n => tr_n!(
+            n,
+            "How long each pulse of {channel} lasts, {n} here unlike the rest",
+            channel,
+            n
+        ),
     };
     r.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, &says));
 }
@@ -143,8 +149,8 @@ fn draw(
         ..font.clone()
     };
     let said = match of.drawn.is_none() && of.waits() {
-        true => format!("{SAYS} \u{2026}"),
-        false => SAYS.to_owned(),
+        true => format!("{} \u{2026}", escapement_tickwave_words::of(SAYS)),
+        false => escapement_tickwave_words::of(SAYS).to_owned(),
     };
     // Beside a graph that has no column for names, there is room for the scale alone.
     let said = l.column.as_ref().map(|_| {
@@ -195,7 +201,10 @@ fn cross(ui: &Ui, f: &draw::Frame<'_>, cell: Rect, (id, channel): (Id, &str)) ->
     let at = pos2(cell.left() + crate::column::GRIP_AT, cell.center().y);
     let rect = Rect::from_center_size(at, Vec2::splat(CROSS + 8.0));
     let r = ui.interact(rect, id.with("shut"), Sense::click());
-    let words = format!("Take away the row of how long {channel}'s pulses last");
+    let words = tr!(
+        "Take away the row of how long {channel}'s pulses last",
+        channel
+    );
     r.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, &words));
     if ui.rect_contains_pointer(cell) || r.has_focus() {
         if r.hovered() {
@@ -207,7 +216,7 @@ fn cross(ui: &Ui, f: &draw::Frame<'_>, cell: Rect, (id, channel): (Id, &str)) ->
         }
         icons::sized(ui.painter(), (Mark::Shut, CROSS), at, p.ink_2);
     }
-    r.on_hover_text("Take this row away").clicked()
+    r.on_hover_text(tr!("Take this row away")).clicked()
 }
 
 /// A ring about the dot of `pulse`, and what that is beside the pointer.
@@ -230,7 +239,9 @@ fn read(
     let Ok(m) = own else { return };
     let long = format_source_interval(pulse.length(), f.facts.timebase, m);
     let from = format_interval(pulse.from.axis, f.facts.timebase, f.facts.step);
-    let level = if pulse.level { "high" } else { "low" };
-    let says = format!("{level} for {long}, from {from}");
+    let says = match pulse.level {
+        true => tr!("high for {time}, from {from}", time = long, from),
+        false => tr!("low for {time}, from {from}", time = long, from),
+    };
     r.clone().on_hover_text_at_pointer(says);
 }
