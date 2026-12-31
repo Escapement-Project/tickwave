@@ -541,17 +541,17 @@ fn what_an_edge_says_stays_in_the_row_of_the_trace() {
     }
 }
 
+/// So that a name has the room it has without a form: the pointer on the trace reads it there.
 #[test]
-fn what_the_row_reads_ends_before_the_flags() {
+fn the_flags_stand_in_the_place_of_what_the_row_reads() {
     let rails = overlaid_sidecar(RAILS);
-    // Close enough that a column holds a sample at most, whose value there is room for.
     let shared = || {
         let mut h = overlaid(Some(&rails), &[V5, V3, V1], 4_000..6_000);
         h.state_mut().column = true;
         h.state_mut().two_levels = Some(TwoLevels::new(V3, "V3 digital"));
         h
     };
-    for (mut h, read) in [(form_of(&clock()).0, 1), (shared(), 3)] {
+    for mut h in [form_of(&clock()).0, shared()] {
         stepped(&mut h, "its flags", |h| flag(h, "low").is_some());
         settled(&mut h);
         let still = beside(&h);
@@ -559,15 +559,10 @@ fn what_the_row_reads_ends_before_the_flags() {
         let on = pos2(s.layout.plot.center().x, s.layout.traces[0].bottom() - 4.0);
         h.event(egui::Event::PointerMoved(on));
         h.run_steps(3);
-        let mut reads = beside(&h);
-        reads.retain(|t| still.iter().all(|s| s.0 != t.0));
-        assert_eq!(reads.len(), read, "{:?} after {still:?}", beside(&h));
-        for name in ["high", "low"] {
-            let left = place(&h, name).left();
-            for (says, at) in &reads {
-                assert!(at.right() < left, "{says} at {at:?}, {name} from {left}");
-            }
-        }
+        assert_eq!(beside(&h), still);
+        h.state_mut().two_levels = None;
+        h.run_steps(3);
+        assert_ne!(beside(&h), still, "without them it reads");
     }
 }
 

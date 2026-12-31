@@ -392,7 +392,7 @@ pub(crate) struct Frame<'a> {
     /// cursors is.
     pub item: Option<&'a Range<i64>>,
     /// The row, by the first of its traces, that has the flags of a digital channel's levels at its
-    /// scale, and where those begin: its readings keep clear of them.
+    /// scale, in the place of its readings, and where those begin.
     pub flags: Option<(usize, f32)>,
 }
 

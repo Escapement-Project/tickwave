@@ -50,7 +50,7 @@ pub(super) fn paint(
     let line = LINE.max(f.layout.label_row);
     let middle = |k: usize| rect.center().y + (k as f32 - (lines - 1) as f32 / 2.0) * line;
     let left = rect.left() + NAME_AT;
-    let scale = scale_left(f, placed, o.traces[0].0);
+    let (scale, moment) = beside_scale(f, placed, o.traces[0].0, moment);
     if let Some(label) = overlay.label() {
         let (galley, _) = cut(painter, label, &p.labels, ink, scale - left);
         let at = Align2::LEFT_CENTER.anchor_size(pos2(left, middle(0)), galley.size());
@@ -95,10 +95,7 @@ pub(super) fn paint(
         figures: moment.map_or_else(Vec::new, |_| {
             draw::figures_beside(painter, f, o.traces[0].0)
         }),
-        reads: match f.flags {
-            Some((first, _)) if first == o.traces[0].0 => scale,
-            _ => reads_to(rect.x_range()),
-        },
+        reads: reads_to(rect.x_range()),
     };
     for (k, (pen, length)) in looks.iter().enumerate() {
         draw::swatch(painter, pos2(left, at(k)), *length, pen);
