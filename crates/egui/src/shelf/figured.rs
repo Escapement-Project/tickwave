@@ -24,7 +24,7 @@ use super::pairs::EVERY;
 use super::table::{NONE, WAITS, is_wire, shown, shown_total, with_column};
 use super::whole::To;
 use super::{Export, Scene};
-use crate::viewer::{Alone, Facts, Viewer, again, insist};
+use crate::viewer::{Alone, Facts, ReadAs, Viewer, again, insist};
 
 /// With more rows read than this, those out of sight go before others are asked for.
 const KEPT: usize = 512;
@@ -33,8 +33,6 @@ const SLOW: f64 = 1.0;
 
 /// How long the recording was when something was read of it.
 type Grown = i64;
-/// The recording and the moves figures were read with (`Viewer::read_as`).
-type ReadAs = (u64, u64, Vec<(usize, i64)>);
 /// How the host moves and trims the channels.
 type Shape = Arc<[ChannelShape]>;
 

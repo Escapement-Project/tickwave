@@ -16,7 +16,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
 
 use crate::palette::Palette;
-use crate::viewer::{Alone, STOPPED, Viewer, again, insist, passes};
+use crate::viewer::{Alone, ReadAs, STOPPED, Viewer, again, insist, passes};
 
 /// The digital channels with a row of how long each of their pulses lasts, which the host keeps between
 /// frames (`Graph::lengths`).
@@ -25,9 +25,6 @@ pub struct Lengths {
     rows: BTreeMap<usize, Of>,
     pub(crate) pointed: Option<Pointed>,
 }
-
-/// What was read, and as what: the viewer, its recording, and its channels' moves.
-type ReadAs = (u64, u64, Vec<(usize, i64)>);
 
 /// What one channel's row shows.
 #[derive(Default)]

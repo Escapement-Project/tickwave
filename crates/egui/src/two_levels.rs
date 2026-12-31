@@ -15,7 +15,7 @@ use escapement_tickwave_view::readouts::{
     NiceStep, Unit, format_scaled, nice_step, prefixed_units, rational, round_at, unit_for,
 };
 
-use crate::viewer::{Alone, STOPPED, Viewer};
+use crate::viewer::{Alone, ReadAs, STOPPED, Viewer};
 
 /// For how long the levels hold still before their edges are counted, in seconds.
 const HOLDS: f64 = 0.25;
@@ -70,10 +70,10 @@ pub enum LevelsAsked {
 
 type Reading<T> = Alone<Result<T, String>>;
 
-/// What was read, and as what: the viewer, its recording, its channels' moves, and the two levels.
+/// What was read as what, and the two levels.
 #[derive(Clone, Debug, PartialEq)]
 struct Of {
-    read_as: (u64, u64, Vec<(usize, i64)>),
+    read_as: ReadAs,
     levels: [f64; 2],
 }
 

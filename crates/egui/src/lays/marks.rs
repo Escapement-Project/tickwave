@@ -9,14 +9,14 @@ use escapement_tickwave_view::Error;
 use escapement_tickwave_view::format::annotations::persistence::Edge;
 use escapement_tickwave_view::persistence::Persistence;
 
-use crate::viewer::{Alone, Viewer, insist};
+use crate::viewer::{Alone, ReadAs, Viewer, insist};
 
 /// How many equal parts of the recording are told apart: more than a strip has columns.
 const PARTS: i64 = 2048;
 
 /// What marks are of, by which they are found anew: what the view is taken at, as a table's text
 /// gives it, and how the recording was read.
-type Of = (String, (u64, u64, Vec<(usize, i64)>));
+type Of = (String, ReadAs);
 
 #[derive(Default)]
 pub(super) struct Marks {
