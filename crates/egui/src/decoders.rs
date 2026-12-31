@@ -4,15 +4,15 @@
 //! field is left. One being added is put on as a whole. A refusal keeps the form open, saying why and
 //! marking the setting it names.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, OnceCell};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use egui::{Context, Key, Label, Response, RichText, Ui};
 use escapement_tickwave_decode::recipe::{Analysis as Planned, Input, Recipe, Registry};
 use escapement_tickwave_decode::{Bound, Definition, Setting, SettingDecl};
 use escapement_tickwave_present::decoding::settings::Typed;
-use escapement_tickwave_present::decoding::{Change, Offer, Running, shown_as};
+use escapement_tickwave_present::decoding::{Change, Offer, Running};
 
 use self::form::{Act, Form, Made};
 pub(crate) use self::list::Decoders;
@@ -21,9 +21,10 @@ pub use self::list::{OtherRows, RowAsk};
 use escapement_tickwave_view::ChannelInfo;
 
 use crate::graph::{Place, Shown};
+use crate::layout::Name;
 use crate::palette::Palette;
 use crate::sheet::{Back, Sheet};
-use crate::viewer::Viewer;
+use crate::viewer::{Facts, Viewer};
 
 mod fields;
 mod form;
@@ -59,15 +60,44 @@ pub(crate) struct Configured<'a> {
     pub recorded: Option<Vec<(String, Setting)>>,
 }
 
+/// The names the recording's channels show under, by those they were recorded with: read from `facts`
+/// and the host's `names` (`Graph::names`) once one is asked for.
+pub(crate) struct ShownNames<'a> {
+    names: &'a [(usize, &'a str)],
+    facts: &'a Facts,
+    by_own: OnceCell<HashMap<&'a str, Name<'a>>>,
+}
+
+impl<'a> ShownNames<'a> {
+    pub(crate) fn new(names: &'a [(usize, &'a str)], facts: &'a Facts) -> Self {
+        Self {
+            names,
+            facts,
+            by_own: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn of<'c>(&'c self, own: &'c str) -> Name<'c> {
+        let by_own = self.by_own.get_or_init(|| {
+            let channels = self.facts.channels.iter().enumerate();
+            channels
+                .map(|(c, info)| (info.name.as_str(), Name::of(self.names, self.facts, c)))
+                .collect()
+        });
+        by_own.get(own).copied().unwrap_or(Name {
+            shown: own,
+            whole: own,
+        })
+    }
+}
+
 /// What the sheet shows and changes.
 pub(crate) struct Stack<'a> {
     pub analyses: Vec<Configured<'a>>,
     pub registry: &'a Registry,
     /// The recording's channels a wire port can read, by name.
     pub channels: &'a [String],
-    /// The name a channel shows under, by its name in the recording, where the host's graph gives
-    /// it another (`Graph::names`).
-    pub shown: &'a [(&'a str, &'a str)],
+    pub names: &'a ShownNames<'a>,
     /// The last change asked for is made or refused, and another can be. Why it was refused.
     pub settled: bool,
     pub refused: Option<&'a str>,
@@ -86,9 +116,9 @@ pub(crate) struct Stack<'a> {
 }
 
 impl Stack<'_> {
-    /// The name channel `c` shows under: the host's, else its own.
-    fn name<'c>(&'c self, c: &'c str) -> &'c str {
-        shown_as(self.shown, c)
+    /// The name channel `c` shows under, `c` its name in the recording, and its whole one.
+    fn name<'c>(&'c self, c: &'c str) -> Name<'c> {
+        self.names.of(c)
     }
 
     /// The settings of `def` a form shows for `table`, one of the form's `tables`: those that apply
@@ -125,7 +155,7 @@ impl Stack<'_> {
 
     /// What the list offers (`Running::offers`).
     fn offers(&self) -> Vec<Offer> {
-        (self.running).offers(self.registry, self.recipe, |c| self.name(c))
+        (self.running).offers(self.registry, self.recipe, |c| self.name(c).shown)
     }
 
     /// Where the rows of `a` stand among the graph's, by a wire of the decoder it is stacked on.

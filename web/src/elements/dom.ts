@@ -2,6 +2,7 @@
 // forms, so it holds its place as it changes, a list drawn again under a press, a file saved as a download, the element that scrolls
 // one into view, and the element with the focus.
 
+import type { Name } from "../render/names.ts";
 import { isPath } from "../render/fit.ts";
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | null, text?: string): HTMLElementTagNameMap[K] {
@@ -9,6 +10,27 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string | 
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+}
+
+/** `name` both ways: one that isn't a channel's is whole as it is. */
+export const named = (name: string | Name): Name => (typeof name === "string" ? { shown: name, whole: name } : name);
+
+/** Has `on`, which shows `shown`, give the `whole` of it where that's longer: over it, and to a screen
+ * reader. */
+export function sayWhole(on: HTMLElement, shown: string, whole = shown): void {
+  if (whole !== shown) [on.title, on.ariaLabel] = [whole, whole];
+}
+
+/** The choice of a channel by its `name`, `value` in its list. */
+export function optionOf({ shown, whole }: Name, value: string): HTMLOptionElement {
+  const o = new Option(shown, value);
+  sayWhole(o, shown, whole);
+  return o;
+}
+
+/** Has the list of channels `s` say the whole name of the one chosen over it, or else what it is for, `says`. */
+export function titleChosen(s: HTMLSelectElement, says: string): void {
+  s.title = s.selectedOptions[0]?.title || says;
 }
 
 /** Has `on`, whose style cuts what is wider than it, say a channel's name: a path through a simulator's

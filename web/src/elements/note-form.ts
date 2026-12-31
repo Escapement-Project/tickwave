@@ -6,7 +6,8 @@
 import { idFrom } from "../note-id.ts";
 import { swatch, type Look, type Role } from "../roles.ts";
 import { Ask, ASK_CSS } from "./ask.ts";
-import { el } from "./dom.ts";
+import type { Name } from "../render/names.ts";
+import { el, optionOf } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { NoteFigures, NOTE_FIGURES_CSS } from "./note-figures.ts";
 import { NoteRole, NOTE_ROLE_CSS } from "./note-role.ts";
@@ -31,7 +32,7 @@ export type Written = Omit<WrittenNote, "start" | "end">;
 export interface NoteFormHost {
   time(tick: number): string;
   /** The recording's channels, by their names in it and as they're shown. */
-  channels(): readonly { readonly name: string; readonly says: string; readonly digital: boolean }[];
+  channels(): readonly { readonly name: string; readonly says: Name; readonly digital: boolean }[];
   roles(): readonly Role[];
   look(role: string | Role): { readonly look: Look; readonly line: number } | null;
   /** The kinds the notes there are have. */
@@ -381,7 +382,9 @@ export class NoteForm {
     for (const c of this.#host.channels()) {
       const box = this.#on.get(c.name)!;
       box.addEventListener("change", () => this.#channelsChanged());
-      on.append(chip(box, c.says, c.says === c.name ? "" : c.name));
+      const { shown, whole } = c.says;
+      on.append(chip(box, shown, shown === c.name ? "" : c.name));
+      if (whole !== shown) box.ariaLabel = whole;
     }
     this.#kind.value = note.kind;
     this.#kind.setAttribute("aria-label", "Kind");
@@ -429,7 +432,7 @@ export class NoteForm {
     this.#paint.append(el("span", "quiet"), chips, this.#role.el);
     const wires = this.#host.channels().filter((c) => c.digital);
     this.#wire.setAttribute("aria-label", "Of which wire");
-    this.#wire.append(...wires.map((c) => new Option(c.says, c.name)));
+    this.#wire.append(...wires.map((c) => optionOf(c.says, c.name)));
     const of = note.measure?.channel;
     if (of !== undefined && !wires.some((c) => c.name === of)) this.#wire.append(new Option(of, of));
     if (of !== undefined) this.#wire.value = of;
@@ -528,8 +531,10 @@ export class NoteForm {
 
   #sayPaint(): void {
     const on = this.channels;
-    const says = this.#host.channels().filter((c) => on.includes(c.name)).map((c) => c.says);
-    this.#paint.firstElementChild!.textContent = says.length === 0 ? "who drives the wires" : `who drives ${says.join(", ")}`;
+    const names = this.#host.channels().filter((c) => on.includes(c.name)).map((c) => c.says);
+    const says = (is: keyof Name) => (names.length === 0 ? "who drives the wires" : `who drives ${names.map((n) => n[is]).join(", ")}`);
+    const words = this.#paint.firstElementChild as HTMLElement;
+    [words.textContent, words.title] = [says("shown"), says("shown") === says("whole") ? "" : says("whole")];
     for (const c of this.#paint.querySelectorAll<HTMLButtonElement>("[data-paint]")) c.setAttribute("aria-pressed", String(c.dataset.paint === this.#pressed));
   }
 

@@ -4,7 +4,9 @@
 
 import type { Derive, FromWorker, Settings, ToWorker } from "../web/src/convert/protocol.ts";
 import type { CapturePictures } from "../web/src/elements/capture-pictures.ts";
+import { optionOf, titleChosen } from "../web/src/elements/dom.ts";
 import { Sheet } from "../web/src/elements/sheet.ts";
+import { Names } from "../web/src/render/names.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
 import type { StartedWorker } from "../web/src/wasm/start.ts";
 import { converter } from "./converter.ts";
@@ -41,13 +43,15 @@ interface Missing {
 export const captureChoices = (taking: Taking): Choice[] =>
   taking.rows
     .filter((r) => r.typedUnit || r.derive?.rule === "sensor")
-    .map((r) => ({ key: r.key, name: taking.nameOf(r.key), unit: r.typedUnit?.value.trim() ?? r.unit ?? "", added: r.derive !== null }));
+    .map((r) => ({ key: r.key, name: taking.called(r.key), unit: r.typedUnit?.value.trim() ?? r.unit ?? "", added: r.derive !== null }));
 
 /** The channels to work from in a finished recording. One that states no unit can't be given one there. */
-export const recordingChoices = (info: RecordingInfo): Choice[] =>
-  info.channels.flatMap((c) =>
-    c.kind === "analog" && c.unit !== "" && (!c.derived || c.derived.op === "scale") ? [{ key: c.name, name: c.name, unit: c.unit, added: c.derived !== undefined }] : [],
+export function recordingChoices(info: RecordingInfo): Choice[] {
+  const names = new Names(info);
+  return info.channels.flatMap((c) =>
+    c.kind === "analog" && c.unit !== "" && (!c.derived || c.derived.op === "scale") ? [{ key: c.name, name: names.of(c.name), unit: c.unit, added: c.derived !== undefined }] : [],
   );
+}
 
 /** `of`, a capture's settings, for only `d` and the channels it takes, made quickly rather than small. */
 export function alone(d: Derive, taking: Taking, of: Settings): Settings {
@@ -147,11 +151,12 @@ export class WorkedOut {
       if (!want) continue;
       word.textContent = want.word;
       const had = select.value;
-      select.replaceChildren(...want.of.map((c) => new Option(c.name, c.key)));
+      select.replaceChildren(...want.of.map((c) => optionOf(c.name, c.key)));
       const free = want.of.filter((c) => !taken.includes(c.key));
-      const likely = free.find((c) => SENSOR.test(c.name) === (want.word === "Sensor"));
+      const likely = free.find((c) => SENSOR.test(c.name.shown) === (want.word === "Sensor"));
       const at = free.find((c) => c.key === had) ?? likely ?? free[0] ?? want.of[0];
       if (at) select.value = at.key;
+      titleChosen(select, "");
       taken.push(select.value);
       const none = want.word === "Current" && want.of.length === 0;
       select.hidden = canvas.hidden = none;

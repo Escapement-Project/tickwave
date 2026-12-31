@@ -47,12 +47,11 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_decode::{KindId, Span};
 use escapement_tickwave_present::decoding::{Common, Entry, Group, Opens, Running, SearchFor};
 use escapement_tickwave_present::find::{Query, RowsOf};
-use escapement_tickwave_present::{self as present, Index};
+use escapement_tickwave_present::{self as present, Index, persistence};
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::shape::ChannelShape;
 
-use crate::cells::scopes;
 use crate::decode::about::Of;
 use crate::decode::{
     Analysis, Around, Chosen, Decode, DecodeState, Expected, InnerGuard, KeptItem, rebound_since,
@@ -62,9 +61,11 @@ use crate::grip;
 use crate::icons;
 use crate::keyboard::{keyboard_last, letters};
 use crate::keys::{self, KEYS, Press};
+use crate::layout::Name;
 use crate::lays::Lays;
 use crate::modal::button_height;
 use crate::palette::Palette;
+use crate::pick::Choice;
 use crate::rows::ROW_STEP;
 use crate::track::decoder_roles;
 use crate::viewer::{Facts, Viewer};
@@ -727,16 +728,25 @@ struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// The name channel `c` shows under.
-    fn channel(&self, c: usize) -> &str {
-        let own = || self.facts.channels.get(c).map_or("", |c| c.name.as_str());
-        (self.names.iter().find(|(of, _)| *of == c)).map_or_else(own, |(_, name)| name)
+    /// The name channel `c` shows under, and its whole one.
+    fn named(&self, c: usize) -> Name<'_> {
+        Name::of(self.names, self.facts, c)
     }
 
-    /// The name of each channel in a list to choose from: without the scopes that all of them share.
-    fn listed<'s>(&'s self) -> impl Fn(usize) -> &'s str {
-        let from = scopes((0..self.facts.channels.len()).map(|c| self.channel(c)));
-        move |c| self.channel(c).get(from..).unwrap_or_default()
+    /// The name that is drawn for channel `c`.
+    fn channel(&self, c: usize) -> &str {
+        self.named(c).shown
+    }
+
+    /// Channel `c` in a list to choose from.
+    fn choice(&self, c: usize) -> Choice<'_> {
+        let name = self.named(c);
+        Choice::new(name.shown).whole(name.whole)
+    }
+
+    /// The name channel `c` is said and copied by.
+    fn whole(&self, c: usize) -> &str {
+        self.named(c).whole
     }
 
     /// The tick of channel `c`'s source: what a time of that channel alone reads to.
@@ -910,7 +920,8 @@ impl<'a> Shelf<'a> {
         let held = bound.as_ref().map(|(r, recipe)| (&**r, *recipe));
         let r = held.map(|(r, _)| r);
         let ids = foot::ids(&entries, r);
-        let firsts = foot::first_wires(&entries, held, (&self.viewer.facts(), self.names));
+        let facts = self.viewer.facts();
+        let firsts = foot::first_wires(&entries, held, (&facts, self.names));
         let errors = entries.iter().find(|e| e.opens == Opens::Errors);
         self.state.unsearched |= errors.is_some_and(|e| e.count.is_none());
         foot::show(
@@ -993,14 +1004,18 @@ impl<'a> Shelf<'a> {
         let lays = self.lays.as_ref().filter(|l| l.any(self.viewer))?;
         let does = match lays.views().latest() {
             _ if self.state.aside => "Back to the timeline".to_owned(),
-            Some(view) => lays.every(&view.table.anchor),
+            Some(view) => lays.every(&view.table.anchor, persistence::By::Whole),
             None => match lays.holds().first() {
-                Some(at) => format!("Lay {} over the others", lays.every(&at)),
+                Some(at) => format!(
+                    "Lay {} over the others",
+                    lays.every(&at, persistence::By::Whole)
+                ),
                 None => String::new(),
             },
         };
         Some(foot::LaysEntry {
-            named: lays.named(),
+            named: lays.named(persistence::By::Shown),
+            whole: lays.named(persistence::By::Whole).map(|(name, _)| name),
             does,
             on: self.state.aside,
         })

@@ -3,7 +3,7 @@
 //!
 //! [`look`] reads a recording's stored channels twice each, an analog one three times, and keeps no list
 //! of edges, so its memory doesn't grow with the recording. [`beside`] then tells whose edges a set of
-//! places lies beside.
+//! places lies beside. [`names`] says what a view calls the channels.
 //!
 //! A rule that can't tell says nothing: an `Option` is None, or a list leaves the case out. No length is
 //! measured across lost samples, nor before a channel's first edge or after its last.
@@ -16,6 +16,7 @@ mod follows;
 mod lasts;
 mod lengths;
 mod levels;
+pub mod names;
 mod pieces;
 mod room;
 mod side_by_side;

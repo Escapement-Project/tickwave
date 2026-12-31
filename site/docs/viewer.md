@@ -31,6 +31,12 @@ This is a debug probe connecting to a chip:
   each decoder found, and how many notes. [Press one](#the-lists) and its list opens over it. Press
   it again and the list shuts.
 
+If your capture comes from a simulator, each wire is named by its whole path, and most of that says the
+same for all of them. tickwave leaves out the scopes that every channel is in, so
+`testbench.board.i2c.scl` can be just `i2c.scl`. The whole path is over the name when you point at it.
+You can find a wire by either, and what you copy or save has the whole one. A name you typed stays as
+you typed it.
+
 On the Open page, the corner has the recording's name as well. Press it to see how long the
 recording is, what it was converted from and how finely it tells time apart, and for everything else
 you can do with it: open another, save a picture, print it, see the keys, or change [how the page
@@ -226,9 +232,6 @@ notes, or copy a line for a page that shows just that part of your recording.
 To see how long a chip takes to answer, or how long a data line is steady before each clock edge,
 put cursor A on one edge and B on the other. Press Every pair between their flags, and a list opens
 with every such pair in the recording.
-
-If your capture comes from a simulator, the list leaves out the scopes that all its wires share, so
-`top.i2c.scl` can be just `scl` there.
 
 You don't need the cursors for it. "Time between two wires" at the foot opens the same list on the row
 you pressed last. It starts with the time from one rise to the next, which for a clock is its periods.

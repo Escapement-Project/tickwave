@@ -894,13 +894,12 @@ fn traced(ui: &mut Ui, scene: &Scene<'_>, traces: &Traces, did: &mut Did) {
     let read: Vec<usize> = (0..channels.len())
         .filter(|&c| channels[c].unavailable.is_none())
         .collect();
-    let listed = scene.listed();
-    let choices: Vec<Choice<'_>> = read.iter().map(|&c| Choice::new(listed(c))).collect();
+    let choices: Vec<Choice<'_>> = read.iter().map(|&c| scene.choice(c)).collect();
     let id = ui.scope_id().with("trace");
-    let choose = Pick::new(id, listed(now), "Channel", &choices)
+    let choose = Pick::new(id, scene.channel(now), "Channel", &choices)
         .current(read.iter().position(|&c| c == now));
     let (button, taken) = pick::pick(ui, p, &choose);
-    icons::named(&button, &format!("Channel: {}", scene.channel(now)));
+    icons::named(&button, &format!("Channel: {}", scene.whole(now)));
     button.on_hover_text("The channel of the small traces");
     if let Some(k) = taken {
         did.acts.push(Act::Trace(read[k]));

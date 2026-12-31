@@ -177,6 +177,11 @@ channels moved and before which, and the host changes what it gives `Graph::orde
 dragged moves as it passes the middle of its neighbour, and Escape puts it back. Moved rows slide to
 their places over 150 ms, or are there at once with `Graph::motion(false)`.
 
+A channel shows under the name you give it with `Graph::names`, else under its recorded one without the
+scopes that all of the recording's channels share: `testbench.board.i2c.scl` can be `i2c.scl`. The
+pointer over it, a screen reader and what is copied have the whole name. For words of yours beside the
+graph, `Viewer::names` gives both, and a `ChannelSheet` takes them.
+
 `Graph::kept` keeps the first channels of `Graph::order` at the top, where they stay in sight as the
 others scroll under them. A decoder stays there with all its rows. A row then moves only among those
 kept or among the others. Where the kept ones would take over three fifths of what shows, they scroll

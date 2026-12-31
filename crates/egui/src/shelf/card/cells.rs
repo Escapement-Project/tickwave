@@ -545,7 +545,7 @@ impl Cells<'_> {
     ) -> Response {
         let (p, c) = (self.inks.p, &self.held.cells[i]);
         let r = on.pressable(rect, i);
-        let whole = c.cell.texts.first().map_or("", String::as_str);
+        let whole = (c.whole.as_ref().or(c.cell.texts.first())).map_or("", String::as_str);
         let text = c.cell.texts.get(text).map_or("", String::as_str);
         let wrong = if c.wrong() { "an error" } else { "" };
         let said: Vec<&str> = ([&*c.cell.name, whole, wrong].into_iter())

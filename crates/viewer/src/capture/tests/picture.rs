@@ -203,7 +203,7 @@ fn a_picture_doesnt_say_that_the_lane_holds_no_notes() {
     fs::write(sidecar::beside(&recording), hand).unwrap();
     let mut scene = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     scene.catalogued();
-    let data = (scene.named().iter()).position(|c| c.name == "SWDIO");
+    let data = (scene.channels.iter()).position(|c| c.name == "SWDIO");
     scene.rows.set(data.unwrap(), false);
     scene.until("the view's answer", |s| {
         s.viewer_answered() && !s.viewer_busy()
@@ -352,7 +352,7 @@ fn an_svg_has_the_rows_as_they_were_set() {
     scene.rows.set(hidden, false);
     let last = *scene.rows.lanes.last().unwrap();
     scene.rows.move_to(&[last], Some(channel));
-    let name = |c: usize| scene.named()[c].name.clone();
+    let name = |c: usize| scene.channels[c].name.clone();
     let shown: Vec<String> = scene.rows.shown().map(name).collect();
     assert_eq!(shown[..2], [name(last), name(channel)]);
     scene.quiet();

@@ -2,7 +2,8 @@
 // of it a list to choose from; before it, where there are several views, which one; after it the bin.
 
 import type { PersistenceAnchor } from "../annotations.ts";
-import { el } from "./dom.ts";
+import type { Name } from "../render/names.ts";
+import { el, named, optionOf, titleChosen } from "./dom.ts";
 import { icon } from "./icons.ts";
 import type { Lays } from "./lays.ts";
 import { anchorKey } from "./laying.ts";
@@ -35,7 +36,7 @@ export function ownGestures(of: HTMLElement): void {
 export class LaysLine {
   readonly el = el("div", "lays");
   readonly #lays: Lays;
-  readonly #shownName: (channel: string) => string;
+  readonly #nameOf: (channel: string) => Name;
   readonly #which = this.#select("lays-which", "Which persistence view", (id) => this.#lays.show(id));
   readonly #edge = this.#select("edge", "At what", () => {
     const { at } = this.#lays;
@@ -52,8 +53,8 @@ export class LaysLine {
   readonly #bin = el("button", "tool");
   #said = "";
 
-  constructor(lays: Lays, shownName: (channel: string) => string) {
-    [this.#lays, this.#shownName] = [lays, shownName];
+  constructor(lays: Lays, nameOf: (channel: string) => Name) {
+    [this.#lays, this.#nameOf] = [lays, nameOf];
     this.#edge.append(...EDGES.map(([edge, says]) => new Option(says, edge)));
     this.#bin.type = "button";
     this.#bin.ariaLabel = this.#bin.title = "Take this view away";
@@ -90,12 +91,12 @@ export class LaysLine {
     const wires = stand?.wires ?? (at.by === "edge" ? [at.channel] : []);
     const kinds = stand?.kinds ?? (at.by === "edge" ? [] : [at]);
     const besides = stand?.besides ?? "";
-    const [named, said] = [wires.map(this.#shownName), kinds.map((k) => this.#lays.every(k))];
-    const says = JSON.stringify([names, wires, kinds, named, said, besides, stand !== null]);
+    const choices = [...wires.map(this.#nameOf), ...kinds.map((k) => named(this.#lays.every(k)))];
+    const says = JSON.stringify([names, wires, kinds, choices, besides, stand !== null]);
     if (says !== this.#said) {
       this.#said = says;
       this.#choices = [...wires.map((channel) => ({ by: "edge", channel, edge: "rise" }) as const), ...kinds];
-      const options = [...named, ...said].map((words, i) => new Option(words, String(i)));
+      const options = choices.map((name, i) => optionOf(name, String(i)));
       const group = (label: string, of: readonly HTMLOptionElement[]) => {
         const g = Object.assign(document.createElement("optgroup"), { label });
         g.append(...of);
@@ -113,6 +114,7 @@ export class LaysLine {
     this.#edge.value = wire ? at.edge : "rise";
     const is = anchorKey(wire ? { ...at, edge: "rise" } : at);
     this.#what.value = String(this.#choices.findIndex((c) => anchorKey(c) === is));
+    titleChosen(this.#what, this.#what.ariaLabel!);
     this.#which.value = shown;
   }
 }

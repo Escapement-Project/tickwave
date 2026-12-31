@@ -1040,7 +1040,7 @@ in these tables:
 | `groups` | channels that belong together, such as the recordings of a merge: `[{name, channels}]`, the channels by name. Each group's rows sit under a head row with its name. While the view shapes, a channel's grip moves its row only among its own group's rows |
 | `aligns` | each group's alignment, by its name: the ticks all its channels are moved by, later when positive, on top of each channel's own offset. Setting it moves the groups it names |
 | `clocks` | the groups that are held, by name, as two recordings whose clocks don't run alike are lined up: each `{stretch, pins}`, `stretch` how many times as long its ticks are, as `{num, den}`, and `pins` where it's held and where it was stretched from last, in its ticks as recorded. Setting it stretches the groups it names, and null lets one go. Only a merge's preview (`previewMerge`) can be stretched |
-| `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. The names column, the summary's facts, what's measured from A to B, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, shows the recorded name. Setting `shape` leaves it |
+| `names` | the name each channel shows under, by its recorded name: `{recorded: shown}`, as the Open page sets it while a reader types a new name. A channel with none here shows without the scopes that all of the recording's channels share (The rows, below), or whole where that would be a name given here. The names column, the summary's facts, what's measured from A to B, the controls' accessible names and the decoder dialog's channel choices give it. Everything else keeps the recorded name: the recording, `shape`, `groups`, `channels`, the sidecar's annotations and the events, but for `tickwave-summary`, which gives the facts as shown, and `tickwave-persistences`, whose labels name channels as shown. A name left empty, or the recorded one, takes the name given away. Setting `shape` leaves it |
 | `annotationsText` | the sidecar's hand-written file as text, in place of the file at `annotations`, whose includes it still reads; with no `annotations`, the includes are the recording's bundled files. The view redraws the annotations and keeps its place and its cursors. Its `[[decode]]` tables bind the decode again where they differ from those it decodes; a page can write each `tickwave-recipe` back into the text as it fires, and a change's tables bind nothing, even where the text comes after the reader's next change. Other errors expected in its `[view]` table (`expected`, `expected_kinds`) are taken without binding again. Null goes back to the file |
 | `summary` | the recording's own `title` and `facts`, the facts as one line, and `matches`: whether the text the page wrote matches them. Null until the view has read what they need. The title is whole here, where the view shows its first 1,000 characters |
 | `selectedItem` | the item selected on a track, `{citation, analysis, kind, start, end, label}`: its citation, its analysis's id, its kind, its start and end in ticks and its fullest label. The property is null when nothing is selected. An open item has an `end` key with value null. It stays null if a gap or the recording's end cuts the item short. Check for null before using `end` as a tick. JavaScript treats null as zero in arithmetic. Setting it to a citation, or to another view's `selectedItem`, selects that item and moves the plot to it, as a row of a list does, first to a window narrow enough for the decode to hold it at the view's width where the view is zoomed out; until the decode has found it, it reads as it did. A citation the decode can't find there leaves it null, and the shelf says why. Set before the decode binds, it applies once it has. Null clears the selection |
@@ -1185,7 +1185,8 @@ and names its recording to a screen reader.
 
 A page can write the title and the facts itself, as spans with `slot="title"` and `slot="facts"`
 (The title and the facts, above), and the view shows the page's text in place of its own. Once the footer is in, it
-compares the two, taking any run of spaces as one, and warns in the console of each that differs.
+compares the two, taking any run of spaces as one, and warns in the console of each that differs. The
+facts can name a simulator's wires as they show or by their whole paths.
 Where the page names no channels and the recording has a sidecar, named or bundled, the facts count
 the channels its stored view names. So the view reads that first, and only then fills in its own
 facts, compares, and sends its summary. A sidecar that doesn't read leaves the facts on every
@@ -1292,6 +1293,14 @@ rows, and the chevron opens the rest.
 The names column is 232 px wide where the view has 860 px or more, and 176 px down to 640. Under
 that, each name stands on a line of its own over its row. A name that doesn't fit is cut, and shows
 whole on hover. The path of a simulator's wire, as `top.i2c.scl`, is cut at its start.
+
+A dump from a simulator names each channel by its path, and a view leaves out the scopes that all of
+the recording's channels share: `testbench.board.i2c.scl` shows as `i2c.scl`, or as `scl` where every
+channel is in `testbench.board.i2c`. That turns on the recording, so hiding or moving rows changes no
+name, and no two channels come to show alike. Where one channel isn't named by a path, as `3.3V`, all of
+them show whole. The whole name is in the name's title and in the channel's sheet, and it's what a
+screen reader says and what is copied. Attributes, properties and the sidecar take the whole name
+alone. `tickwave render` draws it whole too.
 
 At the column's right, each row reads at the pointer, or where the selected item starts while the
 pointer is elsewhere: a channel its level or its value, or the greatest and the least where one pixel

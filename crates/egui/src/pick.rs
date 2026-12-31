@@ -25,6 +25,9 @@ use crate::palette::Palette;
 #[non_exhaustive]
 pub struct Choice<'a> {
     pub(crate) label: &'a str,
+    /// The whole of what its words shorten: said in their place, shown on hover, and it finds the choice
+    /// too.
+    pub(crate) whole: Option<&'a str>,
     /// Drawn before its words, which then have their hint at the row's right end.
     pub(crate) mark: Option<Mark>,
     pub(crate) ticked: Option<bool>,
@@ -39,6 +42,7 @@ impl<'a> Choice<'a> {
     pub fn new(label: &'a str) -> Self {
         Self {
             label,
+            whole: None,
             mark: None,
             ticked: None,
             hint: None,
@@ -53,10 +57,26 @@ impl<'a> Choice<'a> {
         self
     }
 
+    /// Its name `whole`, where its label is a shorter one: a screen reader has that, the pointer shows it,
+    /// and typing either finds the choice.
+    pub fn whole(mut self, whole: &'a str) -> Self {
+        self.whole = Some(whole).filter(|whole| *whole != self.label);
+        self
+    }
+
     /// Words beside the choice, in the secondary ink.
     pub fn hint(mut self, hint: &'a str) -> Self {
         self.hint = Some(hint);
         self
+    }
+
+    /// What a screen reader has of it.
+    fn said(&self) -> String {
+        let name = self.whole.unwrap_or(self.label);
+        match self.hint {
+            Some(hint) => format!("{name}, {hint}"),
+            None => name.to_owned(),
+        }
     }
 
     /// Words over the choice, which head it and those after it until something is typed.
@@ -180,10 +200,20 @@ impl<'a> Pick<'a> {
     }
 
     /// The choices that match what is `typed`, by their places, best first, and which of their
-    /// characters do; then those that their hint alone finds.
+    /// characters do; then those that their whole name alone finds, and those that their hint does.
     fn matching(&self, typed: &str) -> Vec<(usize, Vec<u32>)> {
         let labels: Vec<&str> = self.choices.iter().map(|c| c.label).collect();
         let mut matching = rank(typed, &labels);
+        if self.choices.iter().any(|c| c.whole.is_some()) {
+            let wholes: Vec<&str> = (self.choices.iter())
+                .map(|c| c.whole.unwrap_or(c.label))
+                .collect();
+            for (k, _) in rank(typed, &wholes) {
+                if matching.iter().all(|(of, _)| *of != k) {
+                    matching.push((k, vec![]));
+                }
+            }
+        }
         let typed = typed.trim().to_lowercase();
         for (k, c) in self.choices.iter().enumerate() {
             let hint = c.hint.filter(|_| c.by_hint);
@@ -240,7 +270,14 @@ pub fn pick(ui: &mut Ui, palette: &Palette, p: &Pick<'_>) -> (Response, Option<u
     };
     let words = (words, arrow(ui));
     let button = ui.add(Button::new(words).min_size(egui::vec2(width, 0.0)));
-    button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), p.text.text()));
+    let current = p.current.and_then(|k| p.choices.get(k));
+    let whole = current.filter(|c| c.label == said).and_then(|c| c.whole);
+    let name = whole.unwrap_or(said);
+    button.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), name));
+    let button = match whole {
+        Some(whole) => button.on_hover_text(whole),
+        None => button,
+    };
     let popup = id.with("popup");
     let was = Popup::is_id_open(ui.ctx(), popup);
     let opening = button.clicked() && !was;
@@ -427,9 +464,24 @@ fn row(
     matched: &[u32],
     lit: bool,
 ) -> Response {
-    if let Some(mark) = choice.mark {
-        return with_mark(ui, palette, (choice, mark), matched, lit);
+    let r = match choice.mark {
+        Some(mark) => with_mark(ui, palette, (choice, mark), matched, lit),
+        None => in_words(ui, palette, choice, matched, lit),
+    };
+    match choice.whole {
+        Some(whole) => r.on_hover_text(whole),
+        None => r,
     }
+}
+
+/// `row`, of a choice without a mark.
+fn in_words(
+    ui: &mut Ui,
+    palette: &Palette,
+    choice: &Choice<'_>,
+    matched: &[u32],
+    lit: bool,
+) -> Response {
     let words = marked(palette, choice, matched);
     let fill = match lit {
         true => palette.wash,
@@ -443,10 +495,9 @@ fn row(
             None => ui.add(Button::new(words).frame(false)),
         }
     });
-    // By its text the row's name would run the two together.
-    if let (None, Some(hint)) = (choice.ticked, choice.hint) {
-        let name = format!("{}, {hint}", choice.label);
-        (row.inner).widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    // By its text the row's name would run the two together, or be the short one.
+    if choice.ticked.is_none() && (choice.hint.is_some() || choice.whole.is_some()) {
+        (row.inner).widget_info(|| WidgetInfo::labeled(Role::Button, true, choice.said()));
     }
     row.inner
 }
@@ -462,11 +513,7 @@ fn with_mark(
 ) -> Response {
     let size = vec2(ui.available_width(), MARKED);
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
-    let name = match choice.hint {
-        Some(hint) => format!("{}, {hint}", choice.label),
-        None => choice.label.to_owned(),
-    };
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &name));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), choice.said()));
     if lit {
         ui.painter().rect_filled(rect, 6.0, p.wash);
     }

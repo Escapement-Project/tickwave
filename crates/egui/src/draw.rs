@@ -19,7 +19,9 @@ use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
 
-use crate::layout::{KEY_GAP, Layout, Overlaid, Part, Shift, Shifts, View, row_label, shown_name};
+use crate::layout::{
+    KEY_GAP, Layout, Name, Overlaid, Part, Shift, Shifts, View, row_label, shown_name,
+};
 use crate::notes::{CitedMarker, Drawing, WrittenNote};
 use crate::palette::{PROVISIONAL_DASH, Palette};
 use crate::rows::Row;
@@ -391,8 +393,14 @@ pub(crate) struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// The name drawn for channel `c`.
     pub(crate) fn name(&self, c: usize) -> &str {
         shown_name(self.names, self.facts, c)
+    }
+
+    /// That, and the whole one.
+    pub(crate) fn named(&self, c: usize) -> Name<'_> {
+        Name::of(self.names, self.facts, c)
     }
 
     /// Whether row `r`, an overlaid one by its first trace, is one it draws this time.

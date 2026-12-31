@@ -671,7 +671,8 @@ fn found<'s>(
         let at = typed_time(&find.typed, scene.timebase, scene.length);
         rows.extend(at.map(Found::Time));
         rows.extend(cited(find, scene));
-        let named = |c: &usize| sought.query.matches(scene.channel(*c));
+        // Which finds it by the short name that shows as well, the end of the whole one.
+        let named = |c: &usize| sought.query.matches(scene.whole(*c));
         let channels = (0..scene.facts.channels.len()).filter(named);
         rows.extend(channels.map(Found::Channel));
     }

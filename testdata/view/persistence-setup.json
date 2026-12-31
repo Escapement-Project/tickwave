@@ -24,6 +24,12 @@
         { "kind": "reset, late", "count": 2, "channels": [] }
       ]
     },
+    "scoped": {
+      "channels": [
+        { "name": "top.bus.scl", "shown": "scl", "whole": "top.bus.scl", "digital": true, "edges": 9 },
+        { "name": "top.bus.sda", "shown": "SDA", "digital": true, "edges": 4 }
+      ]
+    },
     "wires": {
       "channels": [
         { "name": "A", "shown": "A", "digital": true, "edges": 10 },
@@ -105,6 +111,9 @@
         { "fn": "every", "args": { "holds": "board", "at": "D0:edge" }, "expect": "every change of SCL" },
         { "fn": "every", "args": { "holds": "board", "at": "uart/byte" }, "expect": "every console byte" },
         { "fn": "every", "args": { "holds": "board", "at": "#write" }, "expect": "every \u201cwrite\u201d note" },
+        { "fn": "every", "args": { "holds": "scoped", "at": "top.bus.scl:rise" }, "expect": "every rise of scl" },
+        { "fn": "every", "args": { "holds": "scoped", "at": "top.bus.scl:rise", "whole": true }, "expect": "every rise of top.bus.scl", "note": "What is read out has the path." },
+        { "fn": "every", "args": { "holds": "scoped", "at": "top.bus.sda:rise", "whole": true }, "expect": "every rise of SDA", "note": "The name the reader gave." },
         { "fn": "many", "args": { "holds": "board", "at": "D0:rise", "n": 5567 }, "expect": "SCL rises" },
         { "fn": "many", "args": { "holds": "board", "at": "D0:rise", "n": 1 }, "expect": "SCL rise" },
         { "fn": "many", "args": { "holds": "board", "at": "D0:edge", "n": 0 }, "expect": "SCL changes" },

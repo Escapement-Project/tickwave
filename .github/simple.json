@@ -98,7 +98,7 @@
   "crates/egui/src/graph.rs Graph::handles": 128,
   "crates/egui/src/graph.rs Graph::scale_gestures": 84,
   "crates/egui/src/graph.rs Widget for Graph::ui": 254,
-  "crates/egui/src/graph/persistence.rs Graph::persistence_ui": 147,
+  "crates/egui/src/graph/persistence.rs Graph::persistence_ui": 144,
   "crates/egui/src/graph/persistence/controls.rs Graph::persist_input": 118,
   "crates/egui/src/graph/persistence/controls.rs Graph::persist_scale": 94,
   "crates/egui/src/graph/shaping.rs Graph::row_bar": 97,

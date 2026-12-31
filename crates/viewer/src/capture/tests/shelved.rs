@@ -166,7 +166,7 @@ fn a_hidden_channel_comes_back_from_the_rows_end() {
     assert_eq!(had(&mut scene), [], "both have a row");
     scene.whole(vec![pressed(egui::Key::Escape)]);
     let channel = scene
-        .named()
+        .channels
         .iter()
         .position(|c| c.name == "SWDIO")
         .unwrap();

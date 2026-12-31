@@ -635,7 +635,7 @@ impl Graph<'_> {
             let range = match t.shared {
                 true => said(ks[0]).unwrap_or_default(),
                 false => (ks.iter())
-                    .filter_map(|&k| said(k).map(|r| format!("{} {r}", t.traces[k].name)))
+                    .filter_map(|&k| said(k).map(|r| format!("{} {r}", t.traces[k].said)))
                     .collect::<Vec<_>>()
                     .join(", "),
             };

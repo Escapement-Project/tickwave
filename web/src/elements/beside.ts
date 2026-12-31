@@ -5,17 +5,17 @@ import type { TraceStretch } from "../decode/protocol.ts";
 import type { Palette } from "../palette.ts";
 import { readAt } from "../prober.ts";
 import { formatMarks, formatValue } from "../readouts.ts";
-import { unscoped } from "../render/fit.ts";
+import type { Name } from "../render/names.ts";
 import { SmallTraces, type Recorded, type SmallRow } from "../render/small.ts";
 import type { AnalogChannel } from "../source.ts";
-import { el } from "./dom.ts";
+import { el, optionOf } from "./dom.ts";
 import { valueAt } from "./measured.ts";
 
 /** The recording beside whose list the traces stand, as the view shows it. */
 export interface Beside extends Recorded {
   readonly palette: Palette;
-  /** The name channel `index` shows under. */
-  name(index: number): string;
+  /** What channel `index` is called. */
+  name(index: number): Name;
 }
 
 export interface BesideRow extends SmallRow {
@@ -87,11 +87,10 @@ export class BesideRows {
     const on = of !== null && index !== NOTHING;
     this.#traces.take(of, !on ? [] : index === ALL ? wires : [index]);
     const both = wires.length > 1;
-    const names = unscoped(channels.map((_, i) => of!.name(i)));
-    const options = JSON.stringify([both, channels.map((c, i) => [c.kind, names[i]])]);
+    const options = JSON.stringify([both, channels.map((c, i) => [c.kind, of!.name(i)])]);
     if (this.#select.dataset.says !== options) {
       this.#select.dataset.says = options;
-      const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [new Option(names[i], String(i))]));
+      const each = channels.flatMap((c, i) => (c.kind === "unavailable" ? [] : [optionOf(of!.name(i), String(i))]));
       this.#select.replaceChildren(...(both ? [new Option("both wires", String(ALL))] : []), ...each);
     }
     this.#select.value = String(index);
@@ -130,7 +129,7 @@ export class BesideRows {
     const [value, unit] = hi.split("\u00a0");
     const scale = lo === "" ? "" : `${unit !== undefined && lo.endsWith(`\u00a0${unit}`) ? lo.slice(0, -unit.length - 1) : lo}\u2013${value}${unit === undefined ? "" : `\u00a0${unit}`}`;
     if (this.#scale.textContent !== scale) this.#scale.textContent = scale;
-    this.el.title = `Beside each row, ${time(stretch[1])} of ${this.#index === ALL ? "both wires" : of.name(this.#index)}${scale ? `, ${scale}` : ""}`;
+    this.el.title = `Beside each row, ${time(stretch[1])} of ${this.#index === ALL ? "both wires" : of.name(this.#index).whole}${scale ? `, ${scale}` : ""}`;
     for (const r of rows) {
       const says = this.#index === ALL ? "" : (this.#value(r) ?? "");
       if (r.value.textContent !== says) r.value.textContent = says;

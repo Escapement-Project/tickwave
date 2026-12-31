@@ -13,6 +13,8 @@ import { icon } from "./icons.ts";
 /** A cell, in the look of an error where `fault`: its name says why, as it is none. */
 export interface CellShown extends CellAnswer {
   readonly fault?: boolean;
+  /** What it says with a channel's whole name, where it has a shorter one. */
+  readonly whole?: string;
 }
 
 /** What has cells: an item, or a pair of edges. */
@@ -345,7 +347,7 @@ export class Cells {
     b.type = "button";
     b.dataset.key = `cell ${i}`;
     const text = c.texts[this.#places[i].text] ?? "";
-    const whole = c.texts[0] ?? "";
+    const whole = c.whole ?? c.texts[0] ?? "";
     const words = el("span", null);
     if (text !== "") words.append(el("b", null, text));
     // What went wrong is said by its words, not by the name of its kind too.

@@ -9,10 +9,11 @@ use egui::{
     Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use escapement_tickwave_decode::grouped;
+use escapement_tickwave_present::persistence::{By, Channel};
 use escapement_tickwave_view::format::annotations::persistence::TRACES_AT_MOST;
 use escapement_tickwave_view::readouts::format_interval;
 
-use super::super::{Laid, Table, TraceRow, draw_marks, key_job};
+use super::super::{Laid, Table, TableTrace, TraceRow, draw_marks, key_job};
 use super::{Kept, On, Reads};
 use crate::cells::{self, Cell};
 use crate::column::Moment;
@@ -136,7 +137,7 @@ impl Graph<'_> {
         if laid.height < CROSS + 2.0 * t.figure_row {
             cross.x = right - draw::text_width(painter, p, READS, &p.figures) - CROSS / 2.0;
         }
-        let name = &t.traces[k].name;
+        let TableTrace { name, said, .. } = &t.traces[k];
         let several = t.traces.len() > 1 && self.grips;
         let cell = Cell {
             rect,
@@ -154,8 +155,8 @@ impl Graph<'_> {
             reading: &[],
         };
         let (at, cut) = cell.paint(painter, p);
-        if cut {
-            cells::whole_name(ui, at, ("a name of the view", k), name);
+        if cut || name != said {
+            cells::whole_name(ui, at, ("a name of the view", k), said);
         }
         if let Some([high, low]) = counts {
             let (top, bottom) = laid.inside();
@@ -169,7 +170,7 @@ impl Graph<'_> {
                 painter.galley(at.min, words, p.ink_2);
             }
         }
-        (several && away(ui, p, k, cross, name)).then_some(k)
+        (several && away(ui, p, k, cross, said)).then_some(k)
     }
 
     /// The names of `row`, of channels with values, a line each with its look and its cross. The
@@ -197,14 +198,14 @@ impl Graph<'_> {
             let (pen, length) = t.traces[k].swatch(p, ppp);
             draw::swatch(painter, pos2(left, y), length, &pen);
             let room = right - from - if several { CROSS } else { 0.0 };
-            let name = &t.traces[k].name;
+            let TableTrace { name, said, .. } = &t.traces[k];
             let (words, cut) = cells::cut_name(painter, name, &p.labels, p.ink, room);
             let at = Align2::LEFT_CENTER.anchor_size(pos2(from, y), words.size());
             painter.galley(at.min, words, p.ink);
-            if cut {
-                cells::whole_name(ui, at, ("a name of the view", k), name);
+            if cut || name != said {
+                cells::whole_name(ui, at, ("a name of the view", k), said);
             }
-            if several && away(ui, p, k, pos2(right - CROSS / 2.0, y), name) {
+            if several && away(ui, p, k, pos2(right - CROSS / 2.0, y), said) {
                 pressed = Some(k);
             }
         }
@@ -236,9 +237,9 @@ impl Graph<'_> {
         let p = self.palette;
         let table = &lays.views().shown()?.table;
         let without = lays.holds().channels.iter();
-        let without: Vec<(String, String)> = without
+        let without: Vec<Channel> = without
             .filter(|c| table.traces.iter().all(|t| t.channel != c.name))
-            .map(|c| (c.name.clone(), c.shown.clone()))
+            .cloned()
             .collect();
         let off = match (table.traces.len() >= TRACES_AT_MOST, without.is_empty()) {
             (true, _) => Some(format!("A view holds at most {TRACES_AT_MOST} rows")),
@@ -272,13 +273,8 @@ impl Graph<'_> {
         shown?.inner.map(Asks::Add)
     }
 
-    /// The channels `without` a row, by their names and as they are shown. The one taken.
-    fn lay_list(
-        &self,
-        ui: &mut Ui,
-        without: &[(String, String)],
-        lays: &mut Lays,
-    ) -> Option<String> {
+    /// The channels `without` a row, as they are shown. The name of the one taken.
+    fn lay_list(&self, ui: &mut Ui, without: &[Channel], lays: &mut Lays) -> Option<String> {
         let p = self.palette;
         ui.set_width(WIDE);
         ui.horizontal(|ui| {
@@ -293,21 +289,21 @@ impl Graph<'_> {
         ui.separator();
         let ppp = ui.ctx().pixels_per_point();
         let words: Vec<_> = (without.iter())
-            .map(|(_, shown)| add_name(ui, p, shown))
+            .map(|c| add_name(ui, p, &c.shown))
             .collect();
         let widest = (words.iter()).fold(NAMES[0], |wide, w| wide.max(w.size().x.ceil()));
         let picture = vec2(WIDE - widest - 3.0 * PAD, PICTURE);
         let size = [picture.x, picture.y].map(|n| (n * ppp).round() as u32);
-        let names = without.iter().map(|(name, _)| name.clone()).collect();
+        let names = without.iter().map(|c| c.name.clone()).collect();
         let pictures = lays.pictures((ui.ctx(), self.viewer), names, size);
         let list = ScrollArea::vertical().max_height(MOST - LINE);
         let list = list.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut taken = None;
-            for ((name, shown), words) in without.iter().zip(words) {
-                let r = add_line(ui, p, (shown, words), (pictures.get(name), picture));
+            for (c, words) in without.iter().zip(words) {
+                let r = add_line(ui, p, (c, words), (pictures.get(&c.name), picture));
                 if r.clicked() {
-                    taken = Some(name.clone());
+                    taken = Some(c.name.clone());
                 }
             }
             taken
@@ -327,22 +323,22 @@ fn add_name(ui: &Ui, p: &Palette, shown: &str) -> Arc<Galley> {
     ui.painter().layout_job(job)
 }
 
-/// A line of the list: a channel `shown` so, in `words`, and its picture, `size` large, once there
-/// is one.
+/// A line of the list: a `channel`, in `words`, and its picture, `size` large, once there is one.
 fn add_line(
     ui: &mut Ui,
     p: &Palette,
-    (shown, words): (&str, Arc<Galley>),
+    (channel, words): (&Channel, Arc<Galley>),
     (picture, size): (Option<&egui::TextureHandle>, egui::Vec2),
 ) -> Response {
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, shown));
+    let whole = channel.called(By::Whole);
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, whole));
     if !ui.is_rect_visible(rect) {
         return r;
     }
     lit(ui, p, &r, rect);
     let painter = ui.painter();
-    let (y, cut) = (rect.center().y, words.elided);
+    let (y, cut) = (rect.center().y, words.elided || channel.whole.is_some());
     let at = pos2(rect.left() + PAD, y - words.size().y / 2.0);
     painter.galley(at, words, p.ink);
     if let Some(picture) = picture {
@@ -351,7 +347,7 @@ fn add_line(
         painter.image(picture.id(), Rect::from_min_size(at, size), uv, p.ink);
     }
     match cut {
-        true => r.on_hover_text(shown),
+        true => r.on_hover_text(whole),
         false => r,
     }
 }

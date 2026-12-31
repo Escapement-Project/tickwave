@@ -326,7 +326,7 @@ export class MeasureList {
   #stand(l: Loaded, both: boolean): void {
     const plot = this.#host.plot();
     const rows = this.#rows;
-    const made = [l.info, plot.palette, both, ...rows.flatMap((t) => [t.index, t.channel, plot.shownName(t.channel)])];
+    const made = [l.info, plot.palette, both, ...rows.flatMap((t) => [t.index, t.channel, plot.shownName(t.channel), plot.wholeName(t.channel)])];
     if (made.length === this.#made.length && made.every((v, i) => v === this.#made[i])) return this.#widen(l);
     const again = made[0] === this.#made[0] && both === this.#both;
     if (l.source !== this.#asked.of) {
@@ -422,20 +422,21 @@ export class MeasureList {
 
   #line(l: Loaded, track: Track, both: boolean): Line {
     const c = track.channel as AnalogChannel | DigitalChannel;
-    const name = this.#host.plot().shownName(c);
+    const { shown, whole } = this.#host.plot().names.of(c.name);
     const row = el("tr", "of");
     const head = el("th", null);
     head.scope = "row";
     const words = el("span", null);
-    sayName(words, name);
+    sayName(words, shown);
+    if (whole !== shown) head.ariaLabel = whole;
     // A worked-out channel has no samples of its own to time.
     const opens = both && c.kind === "analog" && !c.derived && l.source.swings ? el("button", "opens") : null;
     if (opens) {
       opens.type = "button";
       opens.append(icon("slope"), words);
       opens.addEventListener("click", () => this.#toggle(line));
-      sayOpens(opens, name, false);
-    } else words.title = name;
+      sayOpens(opens, whole, false);
+    } else words.title = whole;
     head.append(opens ?? words);
     const note = mayNote(c, both) ? el("span", "note") : null;
     if (note) {
@@ -474,7 +475,7 @@ export class MeasureList {
   #open(line: Line): void {
     const { track: { index }, opens, row } = line;
     if (!opens) return;
-    const name = this.#host.plot().shownName(line.c);
+    const name = this.#host.plot().wholeName(line.c);
     const under = new SwingsUnder({
       loaded: () => this.#host.loaded(),
       write: (td, cell) => this.#sayCell(td, line, cell),
@@ -501,7 +502,7 @@ export class MeasureList {
     line.under?.row.remove();
     line.under = null;
     line.row.querySelector<HTMLTableCellElement>(".trace")!.rowSpan = 1;
-    sayOpens(line.opens!, this.#host.plot().shownName(line.c), false);
+    sayOpens(line.opens!, this.#host.plot().wholeName(line.c), false);
   }
 
   #sayUnder(line: Line): void {
@@ -778,7 +779,7 @@ export class MeasureList {
       const periods = line.between?.is.cycles.periods ?? null;
       const whole = !periods || periods.used === periods.count;
       return {
-        name: this.#host.plot().shownName(line.c),
+        name: this.#host.plot().wholeName(line.c),
         channel: line.c,
         cells: line.cells,
         note: [noteOf(line.c, line.between?.is.gaps ?? 0), ...(whole ? [] : [clockNote(periods)])].filter((s) => s !== "").join("; "),

@@ -1,6 +1,6 @@
 //! The entries of a menu.
 
-use eframe::egui::{Button, Ui, Widget};
+use eframe::egui::{Button, Role, Ui, Widget, WidgetInfo};
 use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::keys::Press;
 use escapement_tickwave_egui::{RowEntry, RowWay};
@@ -41,8 +41,15 @@ pub fn offered(ui: &mut Ui, item: impl Widget, on: bool, more: Option<&str>) -> 
 
 /// An entry of a row's sheet, in the row's menu. What the reader asked for, where it was chosen.
 pub fn of_a_row(ui: &mut Ui, entry: &RowEntry<'_>) -> Option<RowWay> {
-    let words = Button::new(&*entry.words);
-    let more = entry.off.or(entry.says.as_deref());
+    let whole = entry.whole.as_deref();
+    let words = |ui: &mut Ui| {
+        let on = ui.is_enabled();
+        let r = ui.add(Button::new(&*entry.words));
+        let said = whole.unwrap_or(&entry.words);
+        r.widget_info(|| WidgetInfo::labeled(Role::Button, on, said));
+        r
+    };
+    let more = entry.off.or(entry.says.as_deref()).or(whole);
     let chosen = offered(ui, words, entry.way.is_some(), more);
     entry.way.clone().filter(|_| chosen)
 }

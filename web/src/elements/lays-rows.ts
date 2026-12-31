@@ -1,8 +1,9 @@
 // The rows of a persistence view that a reader sets up: the × at each name, which takes its row away,
 // and "+ Row" under them with the channels that have none, each as it looks laid over itself.
 
+import type { Name } from "../render/names.ts";
 import { CROSS, type PersistencePlot } from "../render/persistence.ts";
-import { el, sayName } from "./dom.ts";
+import { el, sayName, sayWhole } from "./dom.ts";
 import { FINGER_PX } from "./finger.ts";
 import { icon } from "./icons.ts";
 import type { LayPictures } from "./lay-pictures.ts";
@@ -16,7 +17,7 @@ export interface LaysRowsHost {
   readonly pictures: LayPictures;
   /** The plot of the view that shows. */
   plot(): PersistencePlot | null;
-  shownName(channel: string): string;
+  nameOf(channel: string): Name;
 }
 
 /** `TRACES_AT_MOST`, crates/format/src/annotations/persistence.rs. */
@@ -118,7 +119,7 @@ export class LaysRows {
     while (this.crosses.children.length > places.length) this.crosses.lastElementChild!.remove();
     places.forEach(({ x, y }, k) => {
       const b = (this.crosses.children[k] as HTMLButtonElement | undefined) ?? this.#cross(k);
-      b.ariaLabel = b.title = `Take the row of ${plot!.traces[k].name} away`;
+      b.ariaLabel = b.title = `Take the row of ${this.#host.nameOf(plot!.traces[k].channel).whole} away`;
       Object.assign(b.style, { left: `${x}px`, top: `${y}px` });
     });
   }
@@ -144,9 +145,11 @@ export class LaysRows {
       const canvas = el("canvas", null);
       canvas.setAttribute("aria-hidden", "true");
       const name = el("b", null);
-      sayName(name, this.#host.shownName(channel));
+      const { shown, whole } = this.#host.nameOf(channel);
+      sayName(name, shown);
       b.append(name, canvas);
-      b.title = b.firstElementChild!.textContent!;
+      b.title = whole;
+      sayWhole(b, shown, whole);
       b.addEventListener("click", () => {
         this.#sheet.shut(true);
         this.#lays.withRow(channel);

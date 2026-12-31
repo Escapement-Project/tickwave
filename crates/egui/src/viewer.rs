@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use escapement_tickwave_look::names;
 use escapement_tickwave_view::format::annotations::{Colour, Included, Role};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
@@ -270,6 +271,8 @@ pub(crate) struct Facts {
     )]
     pub steps: Arc<[Ratio]>,
     pub channels: Arc<[ChannelInfo]>,
+    /// The name each channel shows under where the host gives it none (`layout::shown_name`).
+    pub shown: Arc<[String]>,
     /// The recording has annotations, read or not, its aliases of decoded items among them: the
     /// graph shows its lane of notes where `Notes::Annotated` asks.
     pub markers: bool,
@@ -327,6 +330,7 @@ impl Facts {
                 .map(|c| r.mapping(c).map_or(Ratio::ONE, |map| map.m()))
                 .collect(),
             channels: r.channels().into(),
+            shown: names::of(r).into(),
             markers: annotated,
             live,
             length: r.length(),
@@ -1812,6 +1816,7 @@ mod tests {
                 step: Ratio::ONE,
                 steps: Arc::new([]),
                 channels: Arc::new([]),
+                shown: Arc::new([]),
                 markers: false,
                 live: true,
                 length: 0,
