@@ -30,6 +30,8 @@ pub(super) enum Reveal {
     Channels(Vec<usize>),
     /// That of the decoded item selected.
     Item,
+    /// That of the form for a digital channel, and the one it's on.
+    Form,
     /// The rows as they were before the last `Channels`.
     Back,
 }
@@ -250,6 +252,12 @@ impl Capture {
                     .and_then(|(_, state)| state.chosen.row)
                     .into_iter()
                     .collect()
+            }
+            Some(Reveal::Form) => {
+                let form = self.works.form.as_ref();
+                let of = form.and_then(|form| shown.row_of(form.levels.channel()));
+                // Once it is drawn.
+                (shown.made).map_or_else(Vec::new, |made| of.into_iter().chain([made]).collect())
             }
             Some(Reveal::Back) | None => vec![],
         };

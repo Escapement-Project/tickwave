@@ -389,12 +389,18 @@ fn laid_out<'a>(
     clip: Rect,
 ) -> impl Iterator<Item = (usize, Row, Rect)> + 'a {
     let cell = move |r| Rect::from_x_y_ranges(gutter, f.layout.row(r).y_range());
-    let own = |r: Row| f.draws(r) && !matches!(r, Row::Held(_) | Row::Under(_));
+    let own = |r: Row| f.draws(r) && !matches!(r, Row::Held(_) | Row::Under(_) | Row::Made(_));
     let rows = (f.layout.order.iter().enumerate())
         .map(move |(place, &r)| (place, r, cell(r)))
         .filter(move |&(_, r, _)| own(r));
     let beyond = beyond_sight(rows.clone().map(|(i, _, at)| (i, at.intersects(clip))));
     rows.filter(move |(i, _, at)| at.intersects(clip) || beyond.contains(i))
+}
+
+/// Where what stands beside the scale of the row whose first trace is `i` ends.
+fn scale_left(f: &Frame, placed: &Placed, i: usize) -> f32 {
+    let flags = f.flags.filter(|flags| flags.0 == i);
+    flags.map_or(placed.marks, |flags| flags.1) - 4.0
 }
 
 /// The cells of the graph's own rows, each with what its channels read at `moment`, their names left
@@ -416,13 +422,13 @@ pub(crate) fn rows(
         let ink = if read { p.ink } else { p.ink_2 };
         let inset = placed.insets[place];
         let (channel, right) = match r {
-            Row::Held(_) | Row::Under(_) => continue,
+            Row::Held(_) | Row::Under(_) | Row::Made(_) => continue,
             Row::Trace(i) => match l.overlaid_of(i) {
                 Some(o) => {
                     overlaid::paint(ui, f, (o, rect, ink), moment, (placed, names), presses);
                     continue;
                 }
-                None => (f.traces[i].channel, placed.marks - 4.0),
+                None => (f.traces[i].channel, scale_left(f, placed, i)),
             },
             Row::Lane(k) => (f.lanes[k], reads_to(gutter)),
         };

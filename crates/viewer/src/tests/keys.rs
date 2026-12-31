@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
-use super::shaping::nodes;
+use super::shaping::{nodes, right_click};
 use super::*;
 use crate::keys::{ANYWHERE, APP, FIELDS, HELP, TABS};
 
@@ -229,6 +229,21 @@ impl Scene {
         let mut scene = scene.at(Control(Some(Role::ListBox), "notes"));
         scene.press_key(Key::Enter);
         open_list(&mut scene.app, List::Cursors);
+        scene.still();
+        scene
+    }
+
+    /// The form for a digital channel from V, its edges counted.
+    fn digital() -> Self {
+        let mut scene = Self::recording("energy.tickwave", None);
+        assert!(right_click(&mut scene.app, &scene.ctx, "V"));
+        press(&mut scene.app, &scene.ctx, "Digital from V\u{2026}");
+        let counted = |n: &crate::testing::Node| n.value.ends_with(" edges");
+        let started = std::time::Instant::now();
+        while !nodes(&mut scene.app, &scene.ctx).iter().any(counted) {
+            assert!(started.elapsed() < crate::testing::HANGS, "the edges");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         scene.still();
         scene
     }
@@ -625,6 +640,13 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.send(Event::Text("80 %".into()));
             scene
         }
+        places::MADE if press == Press::Key(Key::Enter) => {
+            let mut scene = Scene::digital().at(a(Role::TextInput, "High from"));
+            scene.send(held(Key::A, Modifiers::COMMAND));
+            scene.send(Event::Text("3300 mV".into()));
+            scene
+        }
+        places::MADE => Scene::digital().at(a(Role::Slider, "high")),
         // Its page, not at its start nor its end.
         HELP => {
             let mut scene = swd();

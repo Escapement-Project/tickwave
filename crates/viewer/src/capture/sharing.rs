@@ -35,16 +35,18 @@ impl Capture {
         (self.annotating.editing).take(ctx, Change::Rows(sharing));
     }
 
+    /// The channels of the row that channel `c` is in, hidden ones too.
+    pub(super) fn row_of(&self, c: usize) -> Vec<usize> {
+        let overlays = self.viewer.recording(|r| r.overlays()).unwrap_or_default();
+        let mut rows = overlays.iter().map(|o| o.channels().collect::<Vec<_>>());
+        rows.find(|row| row.contains(&c)).unwrap_or(vec![c])
+    }
+
     /// Moves rows as `moved` says, with all the channels that share one of them, hidden ones too: one
     /// taken out of it then stands beside it.
     pub(super) fn move_rows(&mut self, moved: &RowsMoved) {
-        let overlays = self.viewer.recording(|r| r.overlays()).unwrap_or_default();
-        let sharing = |c: usize| -> Vec<usize> {
-            let mut rows = overlays.iter().map(|o| o.channels().collect::<Vec<_>>());
-            rows.find(|row| row.contains(&c)).unwrap_or(vec![c])
-        };
         let mut channels = Vec::new();
-        for c in moved.channels.iter().flat_map(|&c| sharing(c)) {
+        for c in moved.channels.iter().flat_map(|&c| self.row_of(c)) {
             if !channels.contains(&c) {
                 channels.push(c);
             }

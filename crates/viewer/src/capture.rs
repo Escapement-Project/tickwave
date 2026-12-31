@@ -6,6 +6,7 @@ pub mod body;
 mod channel;
 mod decoder;
 mod decoding;
+mod digital;
 mod folding;
 mod followed;
 mod going;
@@ -1227,6 +1228,12 @@ impl Capture {
             return;
         };
         shaping.take_over(was);
+        let form = shown.works.form.as_ref();
+        if let Some((name, levels)) = form.and_then(|f| Some((f.adds.as_ref()?, &f.levels)))
+            && let Some(made) = levels.changed()
+        {
+            shaping.call(&shown.channels[made].name, name);
+        }
         let listed = shaping.order();
         self.stand_as(ctx, shown, &listed);
     }
@@ -1640,6 +1647,10 @@ impl Capture {
             }
         }
         graph = graph.writing(written);
+        // A picture has the rows there are.
+        if let Some(form) = self.works.form.as_mut().filter(|_| !self.picture.next()) {
+            graph = graph.two_levels(&mut form.levels);
+        }
         let response = if let Some((decode, state)) = &mut self.decoding.decode {
             ui.add(graph.decoded(decode, state).shelved())
         } else {
@@ -1666,6 +1677,7 @@ impl Capture {
                 self.drawn = figures_of(shown, response.rect);
             }
         }
+        self.follow_form(ui.ctx());
         shown
     }
 

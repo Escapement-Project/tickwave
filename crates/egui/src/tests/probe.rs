@@ -2443,6 +2443,7 @@ fn placing() -> crate::layout::Layout {
         Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1))
     };
     crate::layout::Layout {
+        made: Rect::NOTHING,
         rect: r(0.0, 0.0, 1000.0, 384.0),
         gutter: r(0.0, 0.0, 100.0, 384.0),
         plot: r(100.0, 0.0, 1000.0, 300.0),
@@ -2539,6 +2540,24 @@ fn a_reading_sits_beside_its_row_on_the_side_toward_the_rows_middle() {
     assert_eq!(r.bottom(), lane.top() - 4.0, "over the second");
 }
 
+/// Beside the row of a digital channel being made, one goes elsewhere than over it.
+#[test]
+fn a_reading_leaves_the_row_being_made_clear() {
+    use crate::rows::Row;
+    let mut layout = placing();
+    layout.made = layout.lanes.remove(0);
+    layout.order = vec![Row::Trace(0), Row::Made(None), Row::Lane(0)];
+    for (row, rect) in [
+        (Row::Trace(0), layout.traces[0]),
+        (Row::Lane(0), layout.lanes[0]),
+    ] {
+        let p = Pos2::new(500.0, rect.center().y);
+        let probed = probed_in(row, rect, p.x);
+        let r = placed_in(&probed, false, p, &layout, layout.rect, &[]);
+        assert!(!r.intersects(layout.made), "{r:?} over {:?}", layout.made);
+    }
+}
+
 /// A reading beside the pointer keeps 16 points from it, its cursor's 12 and the gap's 4, whichever
 /// side it takes, in a tall row and beside a lane alike.
 #[test]
@@ -2630,6 +2649,7 @@ fn every_reading_stays_inside_what_shows_of_the_graph() {
     );
     // One lane and its axis, the axis cut off at the foot of the screen: over it, on screen.
     let one = crate::layout::Layout {
+        made: Rect::NOTHING,
         rect: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 54.0)),
         gutter: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(100.0, 54.0)),
         plot: Rect::from_min_max(Pos2::new(100.0, 0.0), Pos2::new(1000.0, 0.0)),

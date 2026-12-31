@@ -351,6 +351,23 @@ rest in orange with their length beside them. `Lengths::show` gives a channel it
 the reader asks with `RowWay::Lengths` in the channel's sheet or your menu. The recording is gone over once
 for each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
 
+### A digital channel from an analog one
+
+With the `decode` feature, `Graph::two_levels` shows a form for a digital channel that is high once an
+analog one reaches one level and low once it falls to another. Both levels lie on the analog channel's
+trace, where the reader drags them, and start at a third and two thirds of the way between the two values
+that the signal rests at. A row under that one has the channel's name, fields for the levels, how many
+edges they give in the whole recording, and the digital trace. The pointer near an edge shows the sample
+that made it.
+
+You keep a `TwoLevels` while the form is open and give it to the graph in every frame. Its trace and its
+count are read away from your frames. `TwoLevels::asked` says what the reader asked: to put it away, or to
+make the channel, with its name and both levels. Making it is yours, for example with the `levels` rule of
+`escapement-tickwave-import`. While you do, `TwoLevels::works` holds the levels still, and
+`TwoLevels::refused` says why there is no channel. For other levels of a channel made so,
+`TwoLevels::changes` puts the form in that one's place. The channel's sheet and your menu ask for either
+with `RowWay::Digital` and `RowWay::Levels`, once your `ChannelRow` says that they can.
+
 ## The viewer
 
 `Viewer::open` opens a finished recording at a path. `Viewer::open_bytes` opens one from the `Bytes`

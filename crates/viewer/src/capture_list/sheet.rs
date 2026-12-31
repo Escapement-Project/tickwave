@@ -12,6 +12,14 @@ use crate::keys::{self, VIEWS};
 use crate::lines::named;
 use crate::look;
 
+/// What the sheet asked of a channel worked out here.
+pub enum AtSheet {
+    /// It was taken away.
+    Removed(usize),
+    /// Other levels for a digital one.
+    Levels(usize),
+}
+
 /// The words of the times' fields, before and after the channel's name for a screen reader, and what
 /// each says while it is empty.
 const TIMES: [(&str, &str, &str, &str); 3] = [
@@ -88,17 +96,16 @@ impl Shaping {
     }
 
     /// Shows the sheet that is open, `idle` where it takes changes, before the graph is drawn, which
-    /// would have its Escape; `trimmed` where the graph has a trim that it takes back. The channel it
-    /// took away, if it did.
+    /// would have its Escape; `trimmed` where the graph has a trim that it takes back.
     pub fn show_sheet(
         &mut self,
         ctx: &Context,
         p: &Palette,
         (idle, trimmed): (bool, bool),
-    ) -> Option<usize> {
+    ) -> Option<AtSheet> {
         let opened = self.opened.take()?;
         let r = (self.rows.iter()).position(|r| r.channel == opened.channel)?;
-        let (mut open, mut left, mut removes) = (true, false, false);
+        let (mut open, mut left, mut removes, mut changes) = (true, false, false, false);
         let about = self.about(&self.rows[r]);
         let row = &mut self.rows[r];
         let escaped = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -113,14 +120,20 @@ impl Shaping {
             }
             ui.add(Label::new(look::quiet(ui, about)).wrap());
             ui.spacing_mut().item_spacing.y = look::FIELDS_APART;
-            match row.derived {
-                None => left = fields(ui, p, row),
-                Some(_) => {
-                    let remove = ui.button("Remove");
-                    named(ui, &remove, &remove_label(&row.source));
-                    removes = remove.clicked();
-                }
+            if row.derived.is_none() {
+                left = fields(ui, p, row);
+                return;
             }
+            ui.horizontal(|ui| {
+                if !row.analog {
+                    let change = ui.button("Change its levels\u{2026}");
+                    named(ui, &change, &format!("Change the levels of {}", row.source));
+                    changes = change.clicked();
+                }
+                let remove = ui.button("Remove");
+                named(ui, &remove, &remove_label(&row.source));
+                removes = remove.clicked();
+            });
         });
         // As typed until the field is left, which the sheet's end does too, but not by Escape.
         let typed = row.times != row.written;
@@ -130,7 +143,10 @@ impl Shaping {
             self.take_times(r);
         }
         if removes {
-            return self.take_away(r);
+            return self.take_away(r).map(AtSheet::Removed);
+        }
+        if changes {
+            return Some(AtSheet::Levels(opened.channel));
         }
         if open {
             self.opened = Some(opened);

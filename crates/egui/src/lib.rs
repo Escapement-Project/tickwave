@@ -63,6 +63,8 @@ mod sync;
 #[cfg(feature = "decode")]
 pub mod track;
 pub mod two_clocks;
+#[cfg(feature = "decode")]
+mod two_levels;
 mod viewer;
 
 #[cfg(test)]
@@ -109,6 +111,8 @@ pub use small_recording::SmallRecording;
 pub use state::Step;
 pub use state::{Clock, ShapeState, ViewState, Window, Y};
 pub use strip::Strip;
+#[cfg(feature = "decode")]
+pub use two_levels::{LevelsAsked, TwoLevels};
 pub use viewer::{Viewer, ViewerOptions};
 
 /// A probe's reading is `non_exhaustive`, so a field added later breaks no host: outside this
