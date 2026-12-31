@@ -26,9 +26,14 @@
 - **A note goes with its channels.** While you're shaping a capture, a note on several channels moves once
   you've moved them all by the same time.
 
+- **A recording you add brings its notes, decoders and persistence views along,** as `merge` does, with the
+  changes you haven't saved. You see them while you line the recordings up. Once you've saved, a line says
+  what came from which file.
+
 ### On the web
 
 - N and P pass over an error you've just said to expect.
+- The Open page doesn't hang on a recording with hundreds of thousands of notes.
 - Leaving the page while a change is still going into the sidecar asks first.
 
 ### The native viewer
@@ -42,6 +47,8 @@
   about to press stays where it is while they are read.
 - A note on a decoded item doesn't lose its place while the notes are read again.
 - A merge that is made again keeps the rows of channels worked out from others.
+- A channel worked out from others moves with the first of them, and so does a note on it.
+- Saving a merge or a stretch shows how far it is, and Cancel stops it.
 
 ### Decoders
 
@@ -78,15 +85,14 @@
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
-  other levels while a note or a decoder names it.
+  other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back, and
+  `Input` has the sidecar `beside` a recording. `Settings::preview` gives a merge's notes before there is
+  one, and `came_along` says what came. `Note` has other variants.
 - **`look`.** `Crossings` reads what a digital channel made from an analog one would show, without making
   it: its trace over some columns, its edges, and how many it has. `rests` gives the two values that the
   analog channel rests at, for the levels to lie between. `names` says what the channels of a recording
   show under.
 - **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
-  `derive::resolve` leaves those out, and `derive::levels` checks them.
-  `merge` takes an `Output`, which it can read back, and `Input` has the sidecar `beside` a recording.
-  `Note` has other variants.
 - **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved.
 
 ## v0.4.0
