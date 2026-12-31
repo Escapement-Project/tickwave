@@ -2,8 +2,9 @@
 // small, what it is in, its scale, and its row's place among the others.
 
 import type { Name } from "../render/names.ts";
-import type { Channel } from "../source.ts";
+import type { Channel, ChannelLevels } from "../source.ts";
 import { formatCount, formatValue } from "../readouts.ts";
+import { levelAlone, levelsAbout } from "../two-levels.ts";
 import { el } from "./dom.ts";
 import { Pictures, type Pictured } from "./pictures.ts";
 import { hides, placeEntries, type RowPlace } from "./row-place.ts";
@@ -25,6 +26,9 @@ export interface ChannelRow {
   readonly size: { readonly taller: (() => void) | null; readonly shorter: (() => void) | null } | null;
   /** What it can share a row with, and what can be taken out of its. */
   readonly shares: readonly Shares[];
+  /** What opens the form of two levels: on each analog channel of it, and on a digital one made so, as it
+   * was made. */
+  readonly levels: readonly { readonly label: string; readonly whole?: string; run(): void }[];
   /** What lays every rise of it over the others; null for a row of values. */
   readonly lay: { readonly label: string; readonly whole?: string; run(): void } | null;
   /** Null for the last row. */
@@ -37,7 +41,9 @@ export interface ChannelFormHost {
   /** The row that `channel`, by its place in the recording, is drawn in, as it is now. */
   row(channel: number): ChannelRow | null;
   /** What a channel is called, whole. */
-  wholeName(channel: Channel): string;
+  wholeName(channel: Pick<Channel, "name">): string;
+  /** What a channel shows under. */
+  shownName(channel: Pick<Channel, "name">): string;
   /** How many edges the digital `channel` has in all; null where its recording can't say. */
   edges(channel: Channel): Promise<number | null>;
   pictured(): Pictured | null;
@@ -148,6 +154,10 @@ export class ChannelForm {
         row.lengths!.show(!row.lengths!.on);
         again();
       } }],
+      row.levels.map(({ label, whole, run }, i) => ({ id: `row-levels-${i}`, icon: "levels", label, whole, run: () => {
+        this.#sheet.shut(true);
+        run();
+      } })),
       row.lay === null ? [] : [{ id: "row-lay", icon: "fold", label: row.lay.label.replace("\n", " "), whole: row.lay.whole?.replace("\n", " "), run: () => {
         this.#sheet.shut(true);
         row.lay!.run();
@@ -167,6 +177,13 @@ export class ChannelForm {
     if (active) this.#entries.querySelector<HTMLElement>(`#${active}`)?.focus({ preventScroll: true });
   }
 
+  /** What a digital channel with `levels` is made from. */
+  #made({ of, high, low }: ChannelLevels): string {
+    const from = this.#host.pictured()?.info.channels.find((c) => c.name === of);
+    const unit = from?.kind === "analog" ? from.unit : "";
+    return levelsAbout(this.#host.shownName({ name: of }), levelAlone(Number(high), unit), levelAlone(Number(low), unit));
+  }
+
   /** The whole of channel `c`, and how far it goes or how many edges it has. */
   #whole(c: Channel, row: ChannelRow): HTMLElement {
     const box = el("div", "whole");
@@ -177,6 +194,7 @@ export class ChannelForm {
     const whole = this.#host.wholeName(c);
     const said = [...(row.channels.length > 1 || whole !== row.name.shown ? [whole] : []), ...(whole === c.name ? [] : [`recorded as ${c.name}`])].join(", ");
     if (said) box.append(el("p", "quiet", said));
+    if (c.kind === "digital" && c.levels) box.append(el("p", "quiet", this.#made(c.levels)));
     box.append(canvas, reach);
     if (c.kind === "digital") {
       void this.#host.edges(c).then((n) => {

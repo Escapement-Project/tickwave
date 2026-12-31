@@ -93,12 +93,16 @@ export interface RowsHost {
   hidden(): ReadonlySet<string>;
   /** The rows of how long each pulse lasts. */
   lengths(): LengthRows;
+  /** Where the form that makes a digital channel stands, while there is one. */
+  levels(): Listing["levels"];
   /** Which analog channels share a row. */
   readonly sharing: Sharing;
   /** What stays in sight over the rows. */
   readonly head: KeptHead;
   /** The mouse or pen over the plot, in its coordinates. */
   pointer(): { readonly x: number; readonly y: number } | null;
+  /** The reader is about to move a row, or keep it at the top. */
+  changes(): void;
   layout(): void;
 }
 
@@ -171,6 +175,11 @@ export class RowsList {
     this.forget();
     for (const id of open) this.#open.add(id);
     [this.#first, this.#told] = [first, true];
+    this.arrange(order, kept);
+  }
+
+  /** The rows in `order`, null for their own, with those of the channels `kept` at the top. */
+  arrange(order: readonly string[] | null, kept: readonly string[]): void {
     [this.#order, this.#kept] = [order, new Set(kept)];
   }
 
@@ -221,6 +230,7 @@ export class RowsList {
       order: this.#moving?.order ?? this.#order,
       kept: this.#keeps ? this.#kept : new Set(),
       lengths: this.#host.lengths().channels,
+      levels: this.#host.levels(),
       shut: this.#host.capture()?.shut ?? new Set(),
       open: this.#open,
       opened: new Set(this.opened),
@@ -313,6 +323,13 @@ export class RowsList {
     this.bringAgain();
   }
 
+  /** Scrolls to the first row of analysis `id`. */
+  bringDecoder(id: string): void {
+    const analyses = this.#host.analyses()?.analyses ?? [];
+    const line = this.#host.plot.layout?.lines.find(({ row }) => "analysis" in row && analyses[row.analysis]?.id === id);
+    if (line) this.#scrollTo(line);
+  }
+
   /** Its row, or undefined where that isn't shown. */
   get brought(): ListLine | undefined {
     const b = this.#brought;
@@ -376,6 +393,7 @@ export class RowsList {
   }
 
   #keep(block: Block, on: boolean): void {
+    this.#host.changes();
     const names = block.channels.map((c) => this.#host.info()!.channels[c].name);
     this.#kept = new Set([...[...this.#kept].filter((name) => !names.includes(name)), ...(on ? names : [])]);
     this.#host.layout();
@@ -410,6 +428,7 @@ export class RowsList {
 
   #take(order: readonly string[], channel: number): void {
     if (!this.#host.shaping()) {
+      this.#host.changes();
       this.#order = order;
       this.#host.layout();
       return;
@@ -515,7 +534,7 @@ export class RowsList {
     if (own && given) box.dataset.given = this.#host.info()!.channels[row.channel].kind;
     else delete box.dataset.given;
     if (grip) {
-      grip.hidden = !first || (own && this.#host.shaping());
+      grip.hidden = !first || row.kind === "levels" || (own && this.#host.shaping());
       if (this.#movable(line.of)) grip.removeAttribute("aria-disabled");
       else grip.setAttribute("aria-disabled", "true");
       grip.setAttribute("aria-label", `Move ${called}`);
@@ -845,12 +864,14 @@ export class RowsList {
   #says({ row, place, height }: ListLine, rows: ReadonlyMap<number, Row>, tick: number, pixel: readonly [number, number], key: ItemKey | null): string | null {
     const { plot } = this.#host;
     if (row.kind === "channel" || row.kind === "wire") {
+      // The levels' flags have its place.
+      if (plot.list!.band === 0 && this.#host.levels()?.of === row.channel) return null;
       const r = rows.get(row.channel);
       const reads = r && !r.overlay ? readAt(r.track, tick, pixel) : null;
       if (!reads || reads.length === 1) return reads?.[0] ?? null;
       return plot.list!.band > 0 || plot.given.has(row.channel) ? reads.join(" to ") : height >= TWO_AT ? `${reads[1]}\n${reads[0]}` : null;
     }
-    if (row.kind === "more" || row.kind === "lengths") return null;
+    if (row.kind === "more" || row.kind === "lengths" || row.kind === "levels") return null;
     const items = plot.decoded.answers[row.analysis]?.lane.items ?? [];
     if (row.kind === "bits") {
       for (const item of items) for (const part of item.start <= tick && tick < item.end ? item.parts : []) if (part.start <= tick && tick < part.end) return part.texts[0] || null;

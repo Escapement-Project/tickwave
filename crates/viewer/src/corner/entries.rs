@@ -6,7 +6,7 @@ use escapement_tickwave_egui::icons::Mark;
 use escapement_tickwave_egui::sheet::{Entry, group};
 
 use crate::annotation_edit::Elsewhere;
-use crate::capture::{Capture, NO_SETUP, Offer, Saves, Stage, UNREAD};
+use crate::capture::{Capture, NO_SETUP, Offer, SAVING, Saves, Stage, UNREAD};
 use crate::command::{Command, Next};
 use crate::help::Page;
 use crate::keys;
@@ -40,6 +40,7 @@ pub fn show(
 ) {
     // What saves them elsewhere needs them read.
     capture.read_notes(ui.ctx());
+    capture.heed_presses(ui.ctx());
     ui.spacing_mut().item_spacing.y = 6.0;
     group(ui, p, |ui| {
         if let Some(count) = listed {
@@ -51,6 +52,7 @@ pub fn show(
         files(ui, p, (capture, off), pressed);
     });
     group(ui, p, |ui| {
+        turns(ui, p, capture);
         let words = capture.back_words();
         let back = Entry::new(Mark::Reset, words).says(Some(BACK));
         if back.off(capture.off(Offer::GoBack)).show(ui, p) {
@@ -117,6 +119,23 @@ fn files(ui: &mut Ui, p: &Palette, (capture, off): (&Capture, Off), pressed: &mu
     let alone = Entry::new(Mark::Save, "Save the notes and decoders on their own…");
     if alone.off(writes).waits(reading).show(ui, p) {
         pressed.push(Command::Save(Some(Elsewhere::Sidecar)));
+    }
+}
+
+/// Undo and Redo, which say what each would.
+fn turns(ui: &mut Ui, p: &Palette, capture: &mut Capture) {
+    let ways = [
+        (Mark::Undo, "Undo", keys::UNDO, false),
+        (Mark::Redo, "Redo", keys::REDO, true),
+    ];
+    for (mark, word, key, forth) in ways {
+        let does = capture.undoes(forth);
+        let words = does.map_or_else(|| word.to_owned(), |does| format!("{word}: {does}"));
+        let entry = Entry::new(mark, &words).key(Some(key));
+        let off = capture.saving().then_some(SAVING);
+        if entry.off(off).waits(does.is_none()).show(ui, p) {
+            capture.undo(ui.ctx(), forth);
+        }
     }
 }
 

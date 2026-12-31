@@ -17,6 +17,9 @@ pub const OPEN: Press = Press::Command(Key::O);
 /// The desktop's open-location key.
 pub const ADDRESS: Press = Press::Command(Key::L);
 pub const SAVE: Press = Press::Command(Key::S);
+/// Taken after the views have had their pick, as `WHOLE` is: a text field has them for its own words.
+pub const UNDO: Press = Press::Command(Key::Z);
+pub const REDO: Press = Press::CommandShift(Key::Z);
 pub const NEW: Press = Press::Command(Key::N);
 pub const NEW_TAB: Press = Press::Command(Key::T);
 /// Taken before a text field reads it, where it would drop a word.
@@ -67,6 +70,16 @@ pub static APP: Table = Table(&[
         place: ANYWHERE,
         presses: &[SAVE],
         does: "save",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[UNDO],
+        does: "take back the last change",
+    },
+    Keys {
+        place: ANYWHERE,
+        presses: &[REDO],
+        does: "make it again",
     },
     Keys {
         place: ANYWHERE,

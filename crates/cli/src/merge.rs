@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use escapement_tickwave_files::Staged;
+use escapement_tickwave_format::annotations;
 use escapement_tickwave_import::input::map;
 use escapement_tickwave_import::merge;
 use tracing::info;
@@ -19,8 +20,7 @@ use crate::input::{READS_RECORDINGS, needs_recording};
 use crate::output::write_atomically;
 use crate::progress::Bars;
 use crate::sidecar::{
-    bundled, found, read_sidecar, reported, resolve_bundled, resolve_sidecar, say_later_merged,
-    sidecar_beside,
+    bundled, found, read_sidecar, reported, resolve_bundled, resolve_sidecar, sidecar_beside,
 };
 use crate::words::{channels_of, say_details, seconds, size};
 use crate::{Given, MergeArgs, TARGET, check};
@@ -63,6 +63,7 @@ pub fn run(args: MergeArgs) -> Result<()> {
         block_kib,
         stem: stem_of(&output),
         overlay,
+        ..merge::Settings::default()
     };
     for (n, name, new) in channels {
         settings
@@ -101,17 +102,12 @@ fn stem_of(path: &Path) -> String {
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
 }
 
-/// The recording at `path` for a merge, with its bundled sidecar, or else the one beside it, as
-/// `tickwave open` finds one. The caller says which file a failure is about.
+/// The recording at `path` for a merge, with the sidecar beside it, as `tickwave open` finds one. The
+/// caller says which file a failure is about.
 fn merge_input(path: &Path) -> Result<merge::Input> {
     let mut input = merge::Input::read(map(path)?, stem_of(path))?;
-    let bundled = input.bundled.is_some();
-    if !bundled && let Some(beside) = found(path) {
-        input.bundled = Some(read_sidecar(&beside)?.into_iter().collect());
-    }
-    if let Some(files) = &input.bundled {
-        say_later_merged(path, bundled, files);
-    }
+    let beside = found(path).map(|p| read_sidecar(&p)).transpose()?;
+    input.beside = beside.map(|files| files.into_iter().collect());
     Ok(input)
 }
 
@@ -159,31 +155,31 @@ fn anchor_inputs(
     Ok(())
 }
 
-/// The annotation `id` as an anchor, in the sidecar a merge takes with the recording at `path`,
-/// the one it bundles or else the one beside it, resolved as `annotations check --decode`
-/// resolves it.
+/// The annotation `id` as an anchor, in the sidecar a merge takes with the recording at `path`, as
+/// `merge::Input::beside` has it, resolved as `annotations check --decode` resolves it.
 fn annotation_anchor(
     registry: &escapement_tickwave_decode::recipe::Registry,
     path: &Path,
     id: &str,
 ) -> Result<merge::Anchor> {
     let (mut file, _, footer) = read_footer(path)?;
-    let (sidecar, files, checked) = match bundled(path, &mut file, &footer)? {
-        Some((name, files)) => {
-            let checked = reported(&name, resolve_bundled(&footer.header, &files))?;
+    let header = &footer.header;
+    let beside = found(path).map(|p| Ok::<_, anyhow::Error>((read_sidecar(&p)?, p)));
+    let beside = beside.transpose()?;
+    let refused = |hand: &str| annotations::resolve_lenient(hand, &[], header, None).refused;
+    let (sidecar, files, checked) = match (beside, bundled(path, &mut file, &footer)?) {
+        (Some((files, name)), bundled) if bundled.is_none() || !refused(&files[0].1) => {
+            let checked = resolve_sidecar(header, path, &name, &files)?;
             (name, files, checked)
         }
-        None => {
-            let Some(beside) = found(path) else {
-                bail!(
-                    "it bundles no sidecar, and has none beside it, {}",
-                    sidecar_beside(path).display()
-                );
-            };
-            let files = read_sidecar(&beside)?;
-            let checked = resolve_sidecar(&footer.header, path, &beside, &files)?;
-            (beside, files, checked)
+        (_, Some((name, files))) => {
+            let checked = reported(&name, resolve_bundled(header, &files))?;
+            (name, files, checked)
         }
+        (_, None) => bail!(
+            "it bundles no sidecar, and has none beside it, {}",
+            sidecar_beside(path).display()
+        ),
     };
     let (annotations, broken) =
         check::resolved(registry, path, &footer, &sidecar, &files, &checked)?;

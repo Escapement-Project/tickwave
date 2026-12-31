@@ -345,9 +345,9 @@ were.
 
 `Lays::read` takes in the tables of the recording's file, and `written` gives back what a save is to
 write: the file's own, and those the reader changed. A view that was only opened isn't among them. Once
-you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. `take_said` gives
-what to tell the reader, such as a view that was taken away, which `undo` brings back. You draw those
-words yourself.
+you've saved, `saved` says so. `resume` and `open` go on from what an earlier run left. For an Undo of
+yours, `kept` gives every view as it stands, and `put_back` has those that a change left be as they were
+before it. `take_said` says when the file holds no more views, for you to tell the reader.
 
 ### How long each pulse lasts
 
@@ -356,6 +356,23 @@ beside the `Viewer` shows: a dot for each pulse, where it starts and how long it
 rest in orange with their length beside them. `Lengths::show` gives a channel its row or takes it away, as
 the reader asks with `RowWay::Lengths` in the channel's sheet or your menu. The recording is gone over once
 for each such channel, away from your frames. A click on a dot sets your `Cursors`, if the graph has them.
+
+### A digital channel from an analog one
+
+With the `decode` feature, `Graph::two_levels` shows a form for a digital channel that is high once an
+analog one reaches one level and low once it falls to another. Both levels lie on the analog channel's
+trace, where the reader drags them, and start at a third and two thirds of the way between the two values
+that the signal rests at. A row under that one has the channel's name, fields for the levels, how many
+edges they give in the whole recording, and the digital trace. The pointer near an edge shows the sample
+that made it.
+
+You keep a `TwoLevels` while the form is open and give it to the graph in every frame. Its trace and its
+count are read away from your frames. `TwoLevels::asked` says what the reader asked: to put it away, or to
+make the channel, with its name and both levels. Making it is yours, for example with the `levels` rule of
+`escapement-tickwave-import`. While you do, `TwoLevels::works` holds the levels still, and
+`TwoLevels::refused` says why there is no channel. For other levels of a channel made so,
+`TwoLevels::changes` puts the form in that one's place. The channel's sheet and your menu ask for either
+with `RowWay::Digital` and `RowWay::Levels`, once your `ChannelRow` says that they can.
 
 ## The viewer
 
@@ -945,7 +962,8 @@ the unit shown. Where both times have no room, the one of the end in use shows. 
 A frame whose moves differ from those the graph last gave its viewer gives them, and the viewer
 reads its recording moved (`Recording::moved`) from its next query on; while a drag holds a grip or
 a bar, once it lets go. Until that answer lands, each row draws the answer held, moved by its
-channel's move since, with a note or a paint on that one channel, so a drag never waits for a query.
+channel's move since, and each note and paint goes with its channels where they all move alike, so a
+drag never waits for a query.
 The probe reads none of those rows meanwhile, nor anything while a grip or a bar drags.
 
 A decode opens the recording through its own opener, apart from the graph's viewer. To decode the
@@ -1389,7 +1407,9 @@ settings" until pressed again, which puts the reader's back, and any other chang
 `Settings::can_switch` says whether the reader's analyses differ from the recording's tables, their order
 included.
 
-`Decode::recipe` gives the recipe as the reader has changed it, so you can save it.
+`Decode::recipe` gives the recipe as the reader has changed it, so you can save it. `Decode::take_recipe`
+has the decode go on with one you kept, for an Undo of yours. What's the same in both goes on as it is.
+`Decode::row_of` says where an analysis's first row lies, if you want to bring it into sight.
 
 ## The demo
 

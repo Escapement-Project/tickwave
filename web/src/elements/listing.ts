@@ -35,6 +35,9 @@ export interface Listing {
   readonly kept: ReadonlySet<string>;
   /** The digital channels with a row of how long each pulse lasts, under their own. */
   readonly lengths: ReadonlySet<number>;
+  /** The form that makes a digital channel from the analog one `of` (levels-form.ts), under the row `under`
+   * or in the place of `instead`. */
+  readonly levels: { readonly of: number; readonly under: number; readonly instead: number | null } | null;
   /** The groups whose rows are put away, by name: their heads stay. */
   readonly shut: ReadonlySet<string>;
   /** The analyses open, those open by themselves, and those without a row, by id. */
@@ -128,6 +131,7 @@ export function listOf(from: Listing): Listed {
   });
   const wide = from.width >= BESIDE_AT;
   const channel = wide || from.grips ? NAME_X : OVER_COLUMN;
+  if (from.levels) putLevels(rows, from.levels);
   const heads = tops.flatMap((top, of) => {
     const group = groupOf(top);
     const first = wiresOf(top, table)[0];
@@ -146,6 +150,18 @@ export function listOf(from: Listing): Listed {
     },
     blocks: tops.map((top, of) => ({ channels: wiresOf(top, table).map((w) => channels[w]), group: groupOf(top), kept: of < kept.length })),
   };
+}
+
+/** Has the form that makes a digital channel stand among `rows`: where the one it changes does, else under
+ * its trace. */
+function putLevels(rows: ListRow[], { of, under, instead }: NonNullable<Listing["levels"]>): void {
+  const at = (channel: number | null) => rows.findIndex(({ row }) => "channel" in row && row.channel === channel);
+  const [was, trace] = [at(instead), at(under)];
+  if (was < 0 && trace < 0) return;
+  const { whole: _, ...stood } = rows[was < 0 ? trace : was];
+  const line = { ...stood, row: { kind: "levels", of } as const, name: "", beside: "", depth: null, folds: false };
+  if (was < 0) rows.splice(trace + 1, 0, line);
+  else rows.splice(was, 1, line);
 }
 
 /** `row` with its channels by their place in the recording, and its analyses by theirs. */

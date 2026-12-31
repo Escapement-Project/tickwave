@@ -1,6 +1,7 @@
 //! The sheet beside `+ Row` for a channel worked out from others: a current from the voltage over a
 //! shunt, a power, or a difference. What it comes to over the whole of the recording is drawn before it
-//! is added.
+//! is added. For a digital channel it takes only the one that is made from, whose levels are set on its
+//! trace.
 
 mod drawings;
 mod trial;
@@ -52,6 +53,8 @@ const BY_OUTPUT: &str = "By what its output stands for";
 const BY_SHUNT: &str = "By a shunt and its gain";
 const FIRST: &str = "Work one out first";
 const ADD: &str = "Add the row";
+const DIGITAL: &str = "Digital";
+const SET_LEVELS: &str = "Set its levels";
 
 /// What the reader types in.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -95,13 +98,22 @@ struct Missing {
 /// What there is to work from.
 pub struct With<'a> {
     pub choices: &'a [Choice],
+    /// What a digital channel can be made from.
+    pub analogs: &'a [Choice],
     /// The names there are, which no other channel can have.
-    pub names: &'a [&'a str],
+    pub names: &'a [String],
     pub viewer: &'a Viewer,
     /// A choice's channel in `viewer`, by its key.
     pub channel: &'a dyn Fn(&str) -> Option<usize>,
     /// Whether one can be added now.
     pub idle: bool,
+}
+
+/// What the reader asks for, with each channel by its key.
+pub enum Asked {
+    Add(Derive),
+    /// The levels of a digital channel from this one.
+    Levels(String),
 }
 
 /// The sheet and what is typed in it, which stays as it shuts until a channel is added.
@@ -111,6 +123,8 @@ pub struct WorkedOut {
     /// What is typed is of a channel that is being added, for whose row the sheet waits.
     adding: bool,
     make: Make,
+    /// It is for a digital channel, not for what `make` says.
+    digital: bool,
     /// The sensor goes by what its output stands for, not by a shunt and its amplifier.
     by_output: bool,
     /// The channel at each input, by its key.
@@ -171,6 +185,7 @@ impl WorkedOut {
         Self {
             open: was.open,
             make: was.make,
+            digital: was.digital,
             by_output: was.by_output,
             from: was.from,
             typed: was.typed,
@@ -184,7 +199,7 @@ impl WorkedOut {
     }
 
     /// Shows it while it is open, beside `by`: `tries` gives the work that makes a small recording of a
-    /// channel, or why it can't be worked out. The channel to add, each it takes by its key.
+    /// channel, or why it can't be worked out.
     pub fn show(
         &mut self,
         ctx: &Context,
@@ -192,7 +207,7 @@ impl WorkedOut {
         by: &Response,
         with: &With<'_>,
         tries: impl FnOnce(&Derive) -> Result<Work, String>,
-    ) -> Option<Derive> {
+    ) -> Option<Asked> {
         let mut open = self.open;
         let sheet = Sheet::new(
             Id::unique("worked out from others"),
@@ -204,12 +219,13 @@ impl WorkedOut {
             ui.add_enabled_ui(with.idle, |ui| self.parts(ui, p, with, tries))
                 .inner
         });
-        self.open = open;
-        if !open {
+        let asked = asked.flatten();
+        self.open = open && !matches!(asked, Some(Asked::Levels(_)));
+        if !self.open {
             (self.trial, self.traces) = Default::default();
             (self.problem, self.next) = Default::default();
         }
-        asked.flatten()
+        asked
     }
 
     fn parts(
@@ -218,15 +234,27 @@ impl WorkedOut {
         p: &Palette,
         with: &With<'_>,
         tries: impl FnOnce(&Derive) -> Result<Work, String>,
-    ) -> Option<Derive> {
+    ) -> Option<Asked> {
+        // Which needs no unit.
+        self.digital |= with.choices.is_empty();
         let was = self.stands();
-        self.makes(ui, p);
+        if self.makes(ui, p) {
+            if let [only] = with.analogs {
+                return Some(Asked::Levels(only.key.clone()));
+            }
+            self.digital = true;
+        }
         self.inputs(ui, p, with);
+        if self.digital {
+            (self.trial, self.problem) = Default::default();
+            let set = set_levels(ui) && !self.from[0].is_empty();
+            return set.then(|| Asked::Levels(self.from[0].clone()));
+        }
         let mut add = false;
         if self.make == Make::Current {
             add |= self.circuit(ui, p);
         }
-        let free = self.make.name(with.names.iter().copied());
+        let free = self.make.name(with.names.iter().map(String::as_str));
         let why = self.problem.as_ref().or(self.trial.refused.as_ref());
         let room = result_room(ui, p, why.map(String::as_str));
         add |= self.end(ui, &free);
@@ -243,7 +271,7 @@ impl WorkedOut {
             return None;
         }
         match asked {
-            Ok(asked) => Some(asked),
+            Ok(asked) => Some(Asked::Add(asked)),
             Err(missing) => {
                 self.problem = Some(missing.why);
                 self.next = Some(missing.at);
@@ -260,6 +288,7 @@ impl WorkedOut {
     }
 
     fn to(&mut self, make: Make) {
+        self.digital = false;
         if make != self.make {
             (self.make, self.from) = (make, Default::default());
         }
@@ -284,22 +313,36 @@ impl WorkedOut {
         }
     }
 
-    /// What can be worked out, each under its drawing.
-    fn makes(&mut self, ui: &mut Ui, p: &Palette) {
-        let wide = (ui.available_width() - 2.0 * TILES_APART) / 3.0;
+    /// What can be worked out, each under its drawing. Whether the one for a digital channel was
+    /// pressed.
+    fn makes(&mut self, ui: &mut Ui, p: &Palette) -> bool {
+        let wide = (ui.available_width() - 3.0 * TILES_APART) / 4.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = TILES_APART;
             for make in Make::ALL {
-                if tile(ui, p, (make, make == self.make), wide).clicked() {
+                let words = match make {
+                    Make::Current => "Current",
+                    Make::Power => "Power",
+                    Make::Difference => "Difference",
+                };
+                let on = !self.digital && make == self.make;
+                let draw = |ui: &Ui, at| drawings::make(ui, p, make, at);
+                if tile(ui, p, (words, on), wide, draw).clicked() {
                     self.to(make);
                 }
             }
-        });
+            let draw = |ui: &Ui, at| drawings::digital(ui, p, at);
+            tile(ui, p, (DIGITAL, self.digital), wide, draw).clicked()
+        })
+        .inner
     }
 
     /// The channels it is worked out from, each beside its trace over the whole of the recording.
     fn inputs(&mut self, ui: &mut Ui, p: &Palette, with: &With<'_>) {
-        let wants = inputs(self.make, with.choices);
+        let wants = match self.digital {
+            true => vec![("From", with.analogs.iter().collect())],
+            false => inputs(self.make, with.choices),
+        };
         self.settle(&wants);
         let length = with.viewer.recording(|r| r.length());
         ui.scope(|ui| {
@@ -508,14 +551,30 @@ fn strong() -> FontFamily {
     desktop::Role::Instruction.font().family
 }
 
-/// The button for `make`, which is `on` where that is what is worked out.
-fn tile(ui: &mut Ui, p: &Palette, (make, on): (Make, bool), wide: f32) -> Response {
+/// The button that goes on from the channel chosen to its levels. Whether it was pressed.
+fn set_levels(ui: &mut Ui) -> bool {
+    let size = vec2(ui.available_width(), INPUT);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.add(
+            Button::new(SET_LEVELS)
+                .min_size(vec2(0.0, INPUT))
+                .with_class(PRIMARY),
+        )
+        .clicked()
+    })
+    .inner
+}
+
+/// The button for what `words` say, under what `draw` draws of it, which is `on` where that is what is
+/// worked out.
+fn tile(
+    ui: &mut Ui,
+    p: &Palette,
+    (words, on): (&str, bool),
+    wide: f32,
+    draw: impl FnOnce(&Ui, Rect),
+) -> Response {
     let (at, r) = ui.allocate_exact_size(vec2(wide, TILE), Sense::click());
-    let words = match make {
-        Make::Current => "Current",
-        Make::Power => "Power",
-        Make::Difference => "Difference",
-    };
     r.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), on, words));
     if on || r.hovered() {
         ui.painter().rect_filled(at, ROUND, p.wash);
@@ -528,7 +587,7 @@ fn tile(ui: &mut Ui, p: &Palette, (make, on): (Make, bool), wide: f32) -> Respon
     (ui.painter()).rect_stroke(at, round, edge, StrokeKind::Inside);
     let size = drawings::MAKE;
     let drawn = Rect::from_min_size(pos2(at.center().x - size.x / 2.0, at.top() + 7.0), size);
-    drawings::make(ui, p, make, drawn);
+    draw(ui, drawn);
     let family = if on {
         strong()
     } else {

@@ -300,6 +300,54 @@ fn a_rows_entries_are_what_it_can_do_in_one_order() {
     assert_eq!(place[1], ("Move down", None));
 }
 
+#[test]
+fn a_row_of_analog_channels_offers_a_digital_one_from_each() {
+    let mut h = sheeted(Some(&overlaid_sidecar(RAILS)));
+    let can: fn(&mut ChannelRow<'_>) = |row| row.digital = Some(Ok(()));
+    h.state_mut().sheeted.as_mut().unwrap().can = Some(can);
+    press(&mut h, "Rails");
+    let offered = [
+        "Digital from V5\u{2026}",
+        "Digital from V3\u{2026}",
+        "Digital from V1\u{2026}",
+    ];
+    assert!(words(&h, "Rails").ends_with(&offered.map(String::from)));
+    choose(&mut h, offered[1]);
+    assert_eq!(asked(&h), [RowWay::Digital(V3)]);
+    assert!(!is_open(&h, "Rails"));
+    let cannot: fn(&mut ChannelRow<'_>) = |row| row.digital = Some(Err("It is being written"));
+    h.state_mut().sheeted.as_mut().unwrap().can = Some(cannot);
+    press(&mut h, "Rails");
+    assert_eq!(words(&h, "Rails").last().unwrap(), "It is being written");
+    choose(&mut h, offered[0]);
+    assert_eq!(asked(&h).len(), 1);
+}
+
+#[test]
+fn a_digital_channel_made_from_an_analog_one_says_so_and_its_levels_can_change() {
+    let mut h = sheeted(None);
+    let can = |row: &mut ChannelRow<'_>| {
+        row.levels = Some(("from V5: high from 4 V, low from 3 V".into(), Ok(())));
+    };
+    h.state_mut().sheeted.as_mut().unwrap().can = Some(can);
+    press(&mut h, "EN");
+    let says = words(&h, "EN");
+    assert_eq!(says[0], "from V5: high from 4 V, low from 3 V");
+    choose(&mut h, "Change its levels\u{2026}");
+    assert_eq!(asked(&h), [RowWay::Levels]);
+    let cannot = |row: &mut ChannelRow<'_>| {
+        row.levels = Some((
+            "from V5: high from 4 V, low from 3 V".into(),
+            Err("It is being saved"),
+        ));
+    };
+    h.state_mut().sheeted.as_mut().unwrap().can = Some(cannot);
+    press(&mut h, "EN");
+    assert_eq!(words(&h, "EN").last().unwrap(), "It is being saved");
+    choose(&mut h, "Change its levels\u{2026}");
+    assert_eq!(asked(&h).len(), 1);
+}
+
 /// The sheet of an analog row offers the nearest analog row over it and under it to share one with,
 /// and each channel but the first of those it shares a row of its own; that of a digital row offers
 /// neither.

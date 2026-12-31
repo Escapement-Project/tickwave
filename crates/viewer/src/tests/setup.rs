@@ -21,7 +21,7 @@ pub(super) fn using(app: &mut App, ctx: &Context, path: PathBuf) {
 
 /// identify-swd's Saleae export set up and saved at `to`: SWDIO over SWCLK, SWCLK hidden, an SWD
 /// decoder reading both, hidden where it `hides` that.
-fn set_up(to: &Path, hides: bool) {
+pub(super) fn set_up(to: &Path, hides: bool) {
     let (ctx, mut app) = shaped(&data().join("saleae/identify-swd"), to);
     let list = capture(&mut app).stage.shaping_mut().unwrap();
     let names = [("digital_3_1", "SWDIO"), ("digital_3_0", "SWCLK")];

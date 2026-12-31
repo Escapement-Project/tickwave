@@ -6,8 +6,9 @@
 
 import type { Cycles, CyclesAsk } from "./readouts.ts";
 import type { TotalsAsk, TotalsReading } from "./pairs.ts";
+import type { Grid } from "./render/columns.ts";
 import type { Pulse, PulseAsk } from "./render/lengths.ts";
-import { cyclesIn, listedOnAxis, mapOf, placed, product, spansBy, type Channel, type Edges, type Overview, type RecordingInfo, type Samples, type Source, type SpanStatistics, type Swings } from "./source.ts";
+import { cyclesIn, listedOnAxis, mapOf, placed, placedTrace, product, spansBy, type Channel, type Crossing, type CrossingTrace, type Edges, type Level, type Overview, type RecordingInfo, type Rests, type Samples, type Source, type SpanStatistics, type Swings, type Thresholds } from "./source.ts";
 import { ALIKE, placeOf, tickAt, type Lie } from "./two-clocks.ts";
 
 export class ShapedSource implements Source {
@@ -143,8 +144,28 @@ export class ShapedSource implements Source {
     return placed(await this.#inner.swings!(channel, levels, s, e, atMost, signal), p.place);
   }
 
-  level(channel: number, text: string, shown: string): Promise<string | null> {
+  level(channel: number, text: string, shown: string): Promise<Level | null> {
     return this.#inner.level!(channel, text, shown);
+  }
+
+  rests(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null> {
+    return this.#inner.rests!(channel, apart, signal);
+  }
+
+  async crossingTrace(channel: number, at: Thresholds, grid: Grid, signal?: AbortSignal): Promise<CrossingTrace> {
+    const { place, times } = this.#placing(channel);
+    const own = { ...grid, x0: (grid.x0 - place(0)) / times, per: grid.per / times };
+    return placedTrace(await this.#inner.crossingTrace!(channel, at, own, signal), times, place);
+  }
+
+  async crossingNear(channel: number, at: Thresholds, tick: number, within: number, signal?: AbortSignal): Promise<Crossing | null> {
+    const p = this.#placing(channel);
+    const got = await this.#inner.crossingNear!(channel, at, p.tick(tick), within / p.times, signal);
+    return got && { ...got, tick: p.place(got.tick) };
+  }
+
+  crossingCount(channel: number, at: Thresholds, signal?: AbortSignal): Promise<number> {
+    return this.#inner.crossingCount!(channel, at, signal);
   }
 
   /** A stretched channel's buckets aren't a whole number of ticks. */

@@ -5,6 +5,7 @@
 import type { Analysis, DeclaredOverlay, DeclaredPersistence, StoredView } from "../web/src/annotations.ts";
 import type { Fields } from "../web/src/convert/protocol.ts";
 import { traceOf, type OverlayEdit } from "../web/src/one-row.ts";
+import { movedWith } from "../web/src/shape-rules.ts";
 import type { RecordingInfo } from "../web/src/source.ts";
 import { timeText } from "./editor-fields.ts";
 
@@ -161,8 +162,8 @@ export function keptIn(stored: StoredView | null, now: Standing, to: Saved["to"]
 }
 
 /**
- * `notes` and `tables` as the saved recording's sidecar holds them. A note on one channel moves
- * with it, and one on no channel or several keeps its time. Its channels take their new names, a
+ * `notes` and `tables` as the saved recording's sidecar holds them. A note moves with its channels
+ * where those kept all move alike, and else keeps its time. Its channels take their new names, a
  * measure on a channel left out goes, and a span reaching past either end of the recording ends
  * there. A decoder stays while every channel it reads is kept and every decoder it reads stays.
  */
@@ -172,6 +173,7 @@ export function carry(notes: readonly Note[], tables: readonly Analysis[], saved
   const tick = ticker(from, to);
   const fields: Fields[] = [];
   const decode = decoders(tables, (c) => saved.channels.get(c)?.name);
+  const moves = new Map([...saved.channels].map(([c, k]) => [c, k.moved]));
   let [outside, past, unkept, aliases] = [0, 0, 0, 0];
   /** Into `out`, what of note `n` has no time in it. */
   const rest = (n: Note, out: Fields) => {
@@ -194,8 +196,8 @@ export function carry(notes: readonly Note[], tables: readonly Analysis[], saved
       unkept++;
       continue;
     }
-    const own = on?.length === 1 ? kept![0] : null;
-    const at = (t: number) => tick(t) + (own ? ticks(own.moved) : 0);
+    const moved = ticks(movedWith(on ?? [], n.fields.measure?.channel, moves));
+    const at = (t: number) => tick(t) + moved;
     let start = at(n.start);
     let end = n.end === null ? null : at(n.end);
     if (end === null ? start < 0 || start >= to.length : end <= 0 || start >= to.length) {

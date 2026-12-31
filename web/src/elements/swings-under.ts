@@ -295,7 +295,7 @@ export class SwingsUnder {
     const source = this.#host.loaded()?.source;
     if (!level.typed || !source?.level) return true;
     const text = field.value;
-    const says = await source.level(this.#index, text.trim(), levels[k]);
+    const says = (await source.level(this.#index, text.trim(), levels[k]))?.says ?? null;
     // The reader typed on, or undid it.
     if (!level.typed || field.value !== text) return true;
     this.#refuse(level, says === null ? NO_LEVEL : null);

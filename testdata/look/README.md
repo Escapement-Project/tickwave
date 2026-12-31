@@ -15,6 +15,7 @@ empty list.
 | `unit.json` | the unit a line's lengths are whole multiples of | `ticks`, `pulses`, `odd`, `places`, `at` and `sure`: whether what doesn't belong surely begins there |
 | `extra.json` | an edge that was probably not on the wire | `[at, short, until]` for each |
 | `swings.json` | an analog channel's rises and falls between two values | `[count, least, most, first]`, or for those that turned back `[count, least, most, farthest, where]`, and how many are `open` or go `across` lost samples |
+| `rests.json` | the two values an analog channel rests at, and the levels a digital one worked out from it starts on | `rests` and `between` |
 | `levels.json` | the levels an analog channel keeps, and its bursts | `samples`, `kept` and `bursts`, whose `between` are `[count, level, from]` |
 | `follows.json` | which channel follows which | for the whole recording, a list of `channel`, `leader`, `after` and `picks_up` |
 | `beside.json` | whose edges the row's `places` lie beside, with those that are `unsure` | `near`, `of`, `within` and `median`, or `"chance"` |
@@ -39,7 +40,7 @@ order of their names, so a channel's name has to sort after its leader's. A chan
   a line that is never known.
 
 `mixed.json` has lengths in place of channels, and says how at its top. In `swings.json` a row also gives the
-two values, `between`.
+two values, `between`, and in `rests.json` how far apart its scale tells values, `apart`.
 
 `expect` names only what it checks. A number matches to a millionth, or `by` so much of `near` in
 `{"near": n, "by": m}`. Expected values are worked out from the wave.

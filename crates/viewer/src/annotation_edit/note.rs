@@ -12,6 +12,7 @@ use icu_normalizer::DecomposingNormalizerBorrowed;
 
 use super::Document;
 use crate::carry;
+use crate::moves::GoesBy;
 
 /// How long an id made from a note's words gets, and how long a role's name can be.
 const LONG: usize = 40;
@@ -93,10 +94,18 @@ where
     }
 }
 
+/// What a note goes by where the capture's channels are moved.
+pub fn goes_by(note: &Written) -> GoesBy<'_> {
+    (
+        &note.channels,
+        note.measure.as_ref().map(|(channel, _)| &**channel),
+    )
+}
+
 impl Document {
     /// Annotation `a` of a generator's for a note to name.
     pub fn naming(&self, a: &Annotation) -> Named {
-        let moved = self.moved(&a.channels);
+        let moved = self.moved((&a.channels, a.measure.as_ref().map(|m| &*m.channel)));
         let words = |of: &Option<String>| of.clone().unwrap_or_default();
         Named {
             names: a.id.clone(),
@@ -135,7 +144,8 @@ impl Document {
         });
         let own = || {
             let on = f.channels.as_deref().unwrap_or_default();
-            let tick = |t: &Option<Time>| self.tick(t.as_ref()?, on);
+            let measured = f.measure.as_ref().map(|m| &*m.channel);
+            let tick = |t: &Option<Time>| self.tick(t.as_ref()?, (on, measured));
             match tick(&f.start) {
                 Some(start) => (start, tick(&f.end)),
                 None => (over.start, Some(over.end)),
@@ -172,9 +182,9 @@ impl Document {
         let time = |tick: i64, was: &Option<Time>| {
             let kept = was
                 .clone()
-                .filter(|t| self.tick(t, &now.channels) == Some(tick));
+                .filter(|t| self.tick(t, goes_by(now)) == Some(tick));
             kept.unwrap_or_else(|| {
-                let tick = tick.saturating_sub(self.moved(&now.channels));
+                let tick = tick.saturating_sub(self.moved(goes_by(now)));
                 carry::time_value(tick, self.header.timebase)
             })
         };
@@ -210,8 +220,8 @@ impl Document {
         }
     }
 
-    /// Where a note on the channels `on` that says `time` is drawn.
-    fn tick(&self, time: &Time, on: &[String]) -> Option<i64> {
+    /// Where a note that goes by `on` and says `time` is drawn.
+    fn tick(&self, time: &Time, on: GoesBy<'_>) -> Option<i64> {
         let tick = match time {
             Time::Ticks(tick) => *tick,
             // As the format reads it, which takes forms that one typed can't have, ".5 ms" for one.

@@ -11,4 +11,5 @@ escapement-tickwave-view = { version = "0.4.0", path = "../view", default-featur
 
 [dev-dependencies]
 escapement-tickwave-format = { path = "../format" }
+fastrand = "2.5.0"
 serde_json = "1.0.157"

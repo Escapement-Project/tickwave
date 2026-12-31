@@ -301,7 +301,7 @@ fn plain<'a>(shows: &'a Shows<'_>) -> impl Iterator<Item = usize> + 'a {
     (ordered(&shows.traces, shows.lanes, shows.order).into_iter()).filter_map(|r| match r {
         Own::Trace(i) => Some(shows.traces[i]),
         Own::Lane(k) => Some(shows.lanes[k]),
-        Own::Held(_) | Own::Under(_) => None,
+        Own::Held(_) | Own::Under(_) | Own::Made(_) => None,
     })
 }
 
@@ -322,6 +322,13 @@ fn held(r: &Running, row: &Row) -> ListedRow {
     };
     let key = Id::unique(("decoded row", r.host.name(r.lanes[analysis].id), part));
     ListedRow::Held { height, key }
+}
+
+fn row_at((_, row): (&Row, &HeldRow)) -> RowAt {
+    RowAt {
+        at: row.rect.y_range(),
+        kept: row.kept,
+    }
 }
 
 /// The rows of a listing where the graph laid them, as a decode draws in them.
@@ -402,11 +409,12 @@ impl Laid<'_> {
         let draws =
             |r: &Row| matches!(r, Row::Decoder { row, .. } | Row::Track { row, .. } if *row == own);
         let mut rows = self.of(k).filter(|(row, _)| draws(row));
-        let (_, row) = rows.next().or_else(|| self.of(k).next())?;
-        Some(RowAt {
-            at: row.rect.y_range(),
-            kept: row.kept,
-        })
+        rows.next().map(row_at).or_else(|| self.first_of(k))
+    }
+
+    /// Where the first row of analysis `k` lies.
+    pub(super) fn first_of(&self, k: usize) -> Option<RowAt> {
+        self.of(k).next().map(row_at)
     }
 
     /// What the reader does on the plot over the rows of analysis `id`, its lane `k`.

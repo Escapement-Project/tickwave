@@ -96,7 +96,8 @@ fn the_foot_shows_the_sidecars_views_and_goes_back() {
 }
 
 /// A recording with no view opens one on its wire of the most edges. The bin takes it away for the
-/// rows and says so; Undo there brings it back as it was, and what is said goes by itself.
+/// rows and says so; Undo there brings it back as it was, over the same one opened anew since, and what
+/// is said goes by itself.
 #[test]
 fn a_view_taken_away_comes_back_by_undo() {
     let mut scene = Scene::open(
@@ -108,21 +109,25 @@ fn a_view_taken_away_comes_back_by_undo() {
     assert_eq!(scene.foot_entry().label, "persistence");
     let at = scene.foot_entry().rect.center();
     scene.click(at);
+    let opened = folded_whole(&mut scene).window;
+    scene.plot_key(egui::Key::ArrowUp);
     let was = folded_whole(&mut scene);
     assert_eq!(was.id, "EN-rises");
+    assert_ne!(was.window, opened);
     scene.press("Take this view away");
     assert_eq!(scene.folding.shown(), None);
     assert!(scene.says("EN rises: taken away"));
     assert_eq!(scene.foot_entry().label, "persistence");
     scene.press("Undo");
     let back = folded_whole(&mut scene);
-    assert_eq!((back.id, back.window), (was.id, was.window));
+    assert_eq!((&back.id, &back.window), (&was.id, &was.window));
     assert!(!scene.says("EN rises: taken away"));
 
-    // Undo would put it back over the view that shows now, so it goes as that opens.
     scene.press("Take this view away");
     scene.click(at);
-    assert!(!scene.says("EN rises: taken away"));
+    assert_eq!(folded_whole(&mut scene).window, opened);
+    scene.press("Undo");
+    assert_eq!(folded_whole(&mut scene).window, was.window);
 
     scene.press("Take this view away");
     assert!(scene.says("EN rises: taken away"));

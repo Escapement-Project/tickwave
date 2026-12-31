@@ -187,15 +187,19 @@ test("its height stays with a row as another is taken apart", async ({ page }) =
   await expect(height).toHaveAttribute("aria-valuenow", "44");
 });
 
-test("Undo leaves what was changed since as it is, and says so", async ({ page }) => {
+test("what was changed since goes back first, and then the row, with the line that said so gone", async ({ page }) => {
   const view = await open(page);
   await take(view, "V3", "Put it in one row with V5");
   await expect.poll(() => rowNames(view)).toContain("V5 / V3");
   await addNote(view, "The load comes on");
-  await view.getByRole("button", { name: "Undo" }).click();
-  await expect(page.locator("#problem")).toHaveText("That can't be undone: the sidecar has changed since.");
+  await expect(said(view)).toHaveCount(0);
+  const file = () => view.evaluate((v) => (v as unknown as Viewer).annotationsText);
+  expect(await file()).toContain("The load comes on");
+  await page.keyboard.press("Control+z");
+  await expect.poll(file).not.toContain("The load comes on");
   expect(await rowNames(view)).toContain("V5 / V3");
-  expect(await view.evaluate((v) => (v as unknown as Viewer).annotationsText)).toContain("The load comes on");
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => rowNames(view)).toEqual(ALL);
 });
 
 test("by its address, the link says that joined rows don't go along", async ({ page }) => {

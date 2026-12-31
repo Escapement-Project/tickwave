@@ -37,7 +37,7 @@ export interface LaysHost {
   said(): void;
   /** From A to B on the timeline, where both are set. */
   stretch(): Ticks | null;
-  say(text: string, ms: number, undo?: () => void): void;
+  say(text: string, ms: number): void;
   fail(e: unknown): void;
 }
 
@@ -468,8 +468,7 @@ export class Lays implements Laying {
   }
 
   takeAway(): void {
-    const name = this.stood?.name;
-    if (this.#ask("takeAway")?.did) this.#host.say(`${name}: taken away`, 8000, () => this.#ask("undo"));
+    this.#ask("takeAway");
   }
 
   takeAt(at: PersistenceAnchor): void {

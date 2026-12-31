@@ -146,6 +146,8 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
     recording.tab.capture.as_mut().unwrap().read_notes(&ctx);
     noted(&mut recording, &ctx);
     let after_files = [
+        "Undo",
+        "Redo",
         "Reset the view to how it was saved",
         "Save a picture of this window…",
         "Export as VCD or sigrok…",
@@ -202,6 +204,9 @@ fn every_entry_stands_in_its_place_and_says_why_it_is_off() {
             .filter(|n| n.off)
             .map(|n| (&*n.label, &*n.says))
             .collect();
+        // With nothing to take back or make again, their words stand alone.
+        let off = [("Undo", ""), ("Redo", "")].into_iter().chain(off);
+        let off: Vec<_> = off.collect();
         assert_eq!(grey.len(), off.len(), "of {what}: {grey:#?}");
         for (grey, off) in grey.iter().zip(off) {
             assert!(grey.0.starts_with(off.0) && grey.1 == off.1, "{grey:?}");

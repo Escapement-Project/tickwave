@@ -6,7 +6,7 @@ use escapement_tickwave_egui::{Palette, RowSays, Shown};
 
 use super::Capture;
 use super::decoding::shapes_now;
-use crate::capture_list::{Asked, Shaping};
+use crate::capture_list::{Asked, AtSheet, Shaping};
 
 /// The names' column of a capture that is shaped, where its channels' names are short.
 pub(super) const NAMES: f32 = 240.0;
@@ -33,9 +33,10 @@ impl Capture {
         let Some(shaping) = self.stage.shaping_mut() else {
             return;
         };
-        let gone = shaping.show_sheet(ctx, palette, (idle, trimmed));
-        if let Some(channel) = gone {
-            self.rows.set(channel, false);
+        match shaping.show_sheet(ctx, palette, (idle, trimmed)) {
+            Some(AtSheet::Removed(channel)) => self.rows.set(channel, false),
+            Some(AtSheet::Levels(channel)) => self.change_levels(ctx, channel),
+            None => {}
         }
     }
 

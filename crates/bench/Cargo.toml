@@ -94,3 +94,7 @@ harness = false
 [[bench]]
 name = "thresholds"
 harness = false
+
+[[bench]]
+name = "crossings"
+harness = false

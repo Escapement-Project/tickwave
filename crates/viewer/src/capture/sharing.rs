@@ -10,6 +10,7 @@ use escapement_tickwave_egui::{RowsMoved, Share};
 use super::Capture;
 use crate::annotation_edit::{Change, Document, Editing, Sharing};
 use crate::left::Changed;
+use crate::undo;
 
 impl Capture {
     /// Whether the reader can have channels share a row: in a recording, which has its sidecar.
@@ -19,32 +20,33 @@ impl Capture {
 
     pub(super) fn share(&mut self, ctx: &Context, share: Share) {
         let name = |c: usize| self.channels[c].name.clone();
-        let sharing = match share {
-            Share::Join { from, onto } => Sharing::Join {
-                from: name(from),
-                onto: name(onto),
-            },
-            Share::Split(channel) => Sharing::Split(name(channel)),
+        let (channel, onto, sharing) = match share {
+            Share::Join { from, onto } => {
+                let sharing = Sharing::Join {
+                    from: name(from),
+                    onto: name(onto),
+                };
+                (from, Some(self.shown_as(onto)), sharing)
+            }
+            Share::Split(channel) => (channel, None, Sharing::Split(name(channel))),
             _ => return,
         };
-        self.change_rows(ctx, sharing);
+        let said = undo::shared((channel, &self.shown_as(channel)), onto.as_deref());
+        self.change_document(ctx, Change::Rows(sharing, said));
     }
 
-    pub(super) fn change_rows(&mut self, ctx: &Context, sharing: Sharing) {
-        self.open_document(ctx);
-        (self.annotating.editing).take(ctx, Change::Rows(sharing));
+    /// The channels of the row that channel `c` is in, hidden ones too.
+    pub(super) fn row_of(&self, c: usize) -> Vec<usize> {
+        let overlays = self.viewer.recording(|r| r.overlays()).unwrap_or_default();
+        let mut rows = overlays.iter().map(|o| o.channels().collect::<Vec<_>>());
+        rows.find(|row| row.contains(&c)).unwrap_or(vec![c])
     }
 
     /// Moves rows as `moved` says, with all the channels that share one of them, hidden ones too: one
     /// taken out of it then stands beside it.
     pub(super) fn move_rows(&mut self, moved: &RowsMoved) {
-        let overlays = self.viewer.recording(|r| r.overlays()).unwrap_or_default();
-        let sharing = |c: usize| -> Vec<usize> {
-            let mut rows = overlays.iter().map(|o| o.channels().collect::<Vec<_>>());
-            rows.find(|row| row.contains(&c)).unwrap_or(vec![c])
-        };
         let mut channels = Vec::new();
-        for c in moved.channels.iter().flat_map(|&c| sharing(c)) {
+        for c in moved.channels.iter().flat_map(|&c| self.row_of(c)) {
             if !channels.contains(&c) {
                 channels.push(c);
             }

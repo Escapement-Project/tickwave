@@ -10,8 +10,11 @@ mod heads;
 mod met;
 mod rows;
 mod sheet;
+mod stand;
 mod storing;
 mod worked_out;
+
+pub use sheet::AtSheet;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -29,7 +32,6 @@ use escapement_tickwave_egui::view::shape::{ChannelShape, held_keep};
 use escapement_tickwave_egui::{Clock, Names, Palette, ShapeChange, ShapeState, Shown};
 use escapement_tickwave_format::annotations::Analysis;
 use escapement_tickwave_import::capture::Described;
-use escapement_tickwave_import::convert::Settings;
 use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
 
@@ -45,6 +47,7 @@ use crate::merge::{Merging, stem_of};
 use crate::merge_settings::{Landing, MergingInput, MergingRow, merge_settings};
 use crate::save::{CapturePlan, Carry, Chosen};
 use crate::setup::{self, Given, Setup};
+use crate::setup_stand::Rest;
 
 /// The most a block aims for, in KiB, as the command line's `--block-kib` takes, and the zstd
 /// levels it takes.
@@ -260,27 +263,6 @@ pub enum Storing {
     Meta,
 }
 
-/// The title, the encoding and the metadata, as typed.
-#[derive(Clone)]
-struct Rest {
-    title: String,
-    level: i32,
-    block_kib: u32,
-    meta: String,
-}
-
-impl Default for Rest {
-    fn default() -> Self {
-        let defaults = Settings::default();
-        Self {
-            title: String::new(),
-            level: defaults.level,
-            block_kib: defaults.block_kib,
-            meta: String::new(),
-        }
-    }
-}
-
 /// `typed` without the space around it, where that leaves any.
 fn given(typed: &str) -> Option<String> {
     Some(typed.trim().to_owned()).filter(|t| !t.is_empty())
@@ -404,20 +386,21 @@ impl Shaping {
                 continue;
             };
             let under = (rows.iter()).position(|r| Some(&r.source) == d.operands().first());
+            let info = &channels[channel];
             let row = Row {
                 derived: Some(d.clone()),
                 ..Row::new(
                     &d.name,
                     channel,
-                    true,
-                    &channels[channel].unit,
+                    info.kind != ChannelKind::Digital,
+                    &info.unit,
                     String::new(),
                 )
             };
             rows.insert(under.map_or(rows.len(), |i| i + 1), row);
         }
         let took = took(*size, *seconds, false);
-        Self {
+        let mut list = Self {
             name: first.name.clone(),
             facts,
             beside_facts: beside_facts(&skipped, &notes(described)),
@@ -439,7 +422,9 @@ impl Shaping {
                 spans,
                 timebase,
             )
-        }
+        };
+        list.lead();
+        list
     }
 
     /// The list of what `merging` merged into the recording `recording`, a head a recording with
@@ -671,12 +656,14 @@ impl Shaping {
         let (mut offsets, mut keeps) = (Vec::new(), Vec::new());
         let tb = self.timebase;
         for c in 0..self.spans.len() {
-            let Some(i) = taken.iter().position(|r| r.channel == c) else {
+            // A digital channel from an analog one goes where that does, but is cut by its own name.
+            let is = |r: &&&Row| r.channel == c && (r.derived.is_none() || !r.analog);
+            let Some(row) = taken.iter().chain(&added).find(is) else {
                 continue;
             };
-            let name = &channels[i].1;
+            let name = row.called().to_owned();
             let d = self.shape.offset(c);
-            if d != 0 {
+            if d != 0 && row.derived.is_none() {
                 offsets.push((name.clone(), setting_time(d, tb)));
             }
             if let Some(k) = self.shape.keep(c) {
@@ -709,22 +696,24 @@ impl Shaping {
     }
 
     /// The conversion that adds `asked`, a channel worked out from the rows it names by their
-    /// `source`, or why it can't be.
-    fn adding(&self, asked: Derive) -> Result<Adding, String> {
+    /// `source`, in place of the one whose row is `instead` where there is one; or why it can't be.
+    fn adding(&self, asked: Derive, instead: Option<&str>) -> Result<Adding, String> {
         let added = |r: &&Row| r.derived.is_some();
         let channels: Vec<(String, Option<&str>)> = (self.rows.iter().filter(|r| !added(r)))
             .map(|r| (self.named(&r.source), r.analog.then(|| r.unit.trim())))
             .collect();
         let offered: Vec<_> = channels.iter().map(|(n, u)| (n.as_str(), *u)).collect();
         let mut named: Vec<Derive> = (self.rows.iter().filter_map(|r| r.derived.as_ref()))
+            .filter(|d| Some(&*d.name) != instead)
             .map(|d| d.renamed(&self.named(&d.name), |c| self.named(c)))
             .collect();
         named.push(asked.renamed(&asked.name, |c| self.named(c)));
-        derive::resolve(&offered, &[], &named).map_err(|e| e.to_string())?;
+        let analog = derive::resolve(&offered, &[], &named).map_err(|e| e.to_string())?;
+        derive::levels(&offered, &analog, &named).map_err(|e| e.to_string())?;
         // Its name in the conversion, which no other channel has there.
-        let mut key = asked.name.clone();
+        let mut key = instead.unwrap_or(&asked.name).to_owned();
         let mut n = 2;
-        while self.rows.iter().any(|r| r.source == key) {
+        while instead.is_none() && self.rows.iter().any(|r| r.source == key) {
             key = format!("{} ({n})", asked.name);
             n += 1;
         }
@@ -733,8 +722,12 @@ impl Shaping {
         let from = asked.operands().first().cloned();
         let mut derived = Vec::with_capacity(named.len());
         for row in &self.rows {
+            if Some(&*row.source) == instead {
+                derived.push(asked.clone());
+                continue;
+            }
             derived.extend(row.derived.clone());
-            if Some(&row.source) == from.as_ref() {
+            if instead.is_none() && Some(&row.source) == from.as_ref() {
                 derived.push(asked.clone());
             }
         }
@@ -1036,7 +1029,6 @@ impl Shaping {
         }
     }
 
-    #[cfg(test)]
     pub fn reading_setup(&self) -> bool {
         self.setup.is_some()
     }

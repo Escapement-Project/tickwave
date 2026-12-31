@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use super::adding::showing;
 use super::converting::settled;
 use super::merging::merging;
-use super::shaping::nodes;
+use super::shaping::{nodes, right_click};
 use super::*;
 use crate::keys::{ANYWHERE, APP, FIELDS, HELP, TABS};
 
@@ -233,6 +233,21 @@ impl Scene {
         scene
     }
 
+    /// The form for a digital channel from V, its edges counted.
+    fn digital() -> Self {
+        let mut scene = Self::recording("energy.tickwave", None);
+        assert!(right_click(&mut scene.app, &scene.ctx, "V"));
+        press(&mut scene.app, &scene.ctx, "Digital from V\u{2026}");
+        let counted = |n: &crate::testing::Node| n.value.ends_with(" edges");
+        let started = std::time::Instant::now();
+        while !nodes(&mut scene.app, &scene.ctx).iter().any(counted) {
+            assert!(started.elapsed() < crate::testing::HANGS, "the edges");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        scene.still();
+        scene
+    }
+
     /// What the reader sees and hears after a frame of `events`.
     fn frame(&mut self, events: Vec<Event>) -> String {
         self.left.lock().unwrap().clear();
@@ -380,7 +395,7 @@ fn event(press: Press) -> Event {
         Press::Alt(key) => (key, Modifiers::ALT),
         Press::Command(key) => (key, ctrl),
         Press::Ctrl(key) => (key, ctrl),
-        Press::CtrlShift(key) => (key, ctrl | Modifiers::SHIFT),
+        Press::CommandShift(key) | Press::CtrlShift(key) => (key, ctrl | Modifiers::SHIFT),
         Press::Typed(c) => return Event::Text(c.into()),
     };
     held(key, modifiers)
@@ -407,6 +422,15 @@ fn scene(place: Place, press: Press) -> Scene {
             Scene::new(ctx, app, Some(dir))
         }
         ANYWHERE if press == crate::keys::FOLLOW => Scene::followed(),
+        ANYWHERE if [crate::keys::UNDO, crate::keys::REDO].contains(&press) => {
+            let mut scene = Scene::merging().at(any("Move SWDIO,"));
+            scene.press_key(Key::ArrowUp);
+            if press == crate::keys::REDO {
+                scene.send(event(crate::keys::UNDO));
+                scene.still();
+            }
+            scene
+        }
         ANYWHERE if matches!(press, Press::Ctrl(Key::Tab) | Press::CtrlShift(Key::Tab)) => {
             Scene::tabbed(3)
         }
@@ -625,6 +649,13 @@ fn scene(place: Place, press: Press) -> Scene {
             scene.send(Event::Text("80 %".into()));
             scene
         }
+        places::MADE if press == Press::Key(Key::Enter) => {
+            let mut scene = Scene::digital().at(a(Role::TextInput, "High from"));
+            scene.send(held(Key::A, Modifiers::COMMAND));
+            scene.send(Event::Text("3300 mV".into()));
+            scene
+        }
+        places::MADE => Scene::digital().at(a(Role::Slider, "high")),
         // Its page, not at its start nor its end.
         HELP => {
             let mut scene = swd();
@@ -741,7 +772,7 @@ fn given(place: Place, key: Key, held: Modifiers) -> bool {
             Press::Shift(k) => k == key && !ctrl && !alt && shift,
             Press::Alt(k) => k == key && alt && !ctrl && !shift,
             Press::Command(k) | Press::Ctrl(k) => k == key && ctrl && !alt && !shift,
-            Press::CtrlShift(k) => k == key && ctrl && !alt && shift,
+            Press::CommandShift(k) | Press::CtrlShift(k) => k == key && ctrl && !alt && shift,
             Press::Typed(_) => false,
         })
 }

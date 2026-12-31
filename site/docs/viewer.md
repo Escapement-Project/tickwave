@@ -585,6 +585,26 @@ decoding done.
 
 To have one file from a link too, press Send it and Download the file.
 
+## Undo and redo
+
+On the Open page and in the [native viewer](native-viewer.md), Ctrl+Z takes back the last change you made,
+and Ctrl+Shift+Z makes it again. On a Mac, it's Cmd. Both are under the recording's name too, where Undo
+says what it would take back. That's the way to them on a phone.
+
+When you take a note, a decoder or a row away, or trim a channel, a line says so for 8
+seconds, with Undo beside it. If what comes back lies outside the window, the view goes there.
+
+Undo covers what Save would write: your notes, the decoders and their settings, the errors you expect,
+the rows and the persistence views. On a capture, that's also the channels' names and units, which of them
+you keep, and how they're moved and trimmed. It leaves alone where you look, the cursors and the
+[settings](#settings).
+
+- **One drag is one step**, and so is a run of presses on an arrow key.
+- **You can go back past a Save**, to how the recording was when you opened it. When you save a capture
+  or a merge, you go on with the recording that Save made, and Undo starts over. It also does when you add
+  a recording, or a channel worked out from others.
+- **In a field, the keys take back what you typed there.** A note you're writing counts once you add it.
+
 ## Opening a recording
 
 [The Open page](https://escapement-project.github.io/tickwave/open.html) takes an address, or files
@@ -797,6 +817,32 @@ scale moves them all, and a double click fits each to what's in view.
 Save keeps your rows in the sidecar. [Overlays](../../ANNOTATIONS.md#overlays) says how to write one
 by hand, with a name for the row and a look for each line.
 
+### A digital channel from an analog one
+
+A decoder takes digital channels, and so does a list of edges. If you recorded a line as an analog
+channel only, you can make a digital one from it. You set two levels: the new channel goes high when the
+trace gets up to one, and low when it gets down to the other. Noise between the two changes nothing. On
+the Open page and in the [native viewer](native-viewer.md):
+
+1. Right-click the trace, and choose Digital from V…, where V is your channel. On a touch screen it's in
+   the sheet that the row's name opens. You can also press + Row, then A channel worked out from others…,
+   and choose Digital.
+2. The two levels are now on the trace, a third and two thirds of the way between its low voltage and its
+   high one. Drag them, or type them in the fields under the trace. The row there is what you get, and it
+   says how many edges that makes in the whole recording. If noise or a small pulse gives you edges you
+   don't want, move the levels further apart.
+3. Point at an edge for the sample that made it, with its time and its value.
+4. Type a name over the one that's there, and press Add the row. To leave it all as it was, press Escape.
+
+If you want one level alone, drag the two together. Drag up from there to take the high one away again,
+or down for the low one.
+
+The new channel is one like any other: put a decoder on it, measure it, list its pulses. Your analog
+channel stays as it was recorded. Press the new one's name to see the levels it was made at. There, Change
+its levels… brings them back on the trace, and Take it out removes the channel. In a capture that you
+haven't saved yet, that's Remove. The converter can [make one too](converter.md#a-digital-channel-from-an-analog-one),
+and its docs say how exact the edges are.
+
 ## Settings
 
 On the Open page, press Ctrl+, or choose Settings… under the recording's name. What you change there
@@ -817,7 +863,7 @@ the list stays decoded, and the line under it says how much of it.
 
 For the plot's keys, click in the plot first, or press Tab until you get to it. With Tab, it shows
 the main ones for a few seconds. The browser keeps any key you press with Alt, Ctrl or Cmd, except
-Ctrl+, on the Open page.
+Ctrl+, and the two for [undo and redo](#undo-and-redo) on the Open page.
 
 | In | Key | What it does |
 |---|---|---|
@@ -841,6 +887,8 @@ Ctrl+, on the Open page.
 | A row's lower edge | Home, End | the least height, the greatest |
 | A row's lower edge | Enter | the usual height |
 | A row's lower edge | . , > < | take a cursor along that row's edges |
+| A level of a new digital channel | ↑ ↓, Page Up, Page Down | move the level, ten times as far with Page Up and Page Down |
+| A level of a new digital channel | Escape | put the levels away, and add nothing |
 | An analog scale | ↑ ↓, + − | move the values, faster with Shift; zoom them |
 | An analog scale | Enter, Home | fit what's in view; show the whole range |
 | A decoder's name | Enter | open its settings |
@@ -848,6 +896,7 @@ Ctrl+, on the Open page.
 | Anywhere in the view | M | show what each channel does from A to B, or reads at A alone, or put the list away |
 | Anywhere in the view | E | show every pair of edges like A and B's, or put them away |
 | Anywhere in the view | / | open the find |
+| Anywhere on the Open page but a field | Ctrl+Z, Ctrl+Shift+Z | take back the last change, or make it again |
 | Anywhere on the Open page | Ctrl+, | open the [settings](#settings), or shut them |
 | Anywhere in the view | N, P | go to the next row of the open list, or the one before. Without a list, to the item, note or pair after the one selected |
 | A list | ↑ ↓, Page Up, Page Down, Home, End | go through the rows |

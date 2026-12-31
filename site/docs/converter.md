@@ -253,6 +253,9 @@ so it can have a gap at the start, and after a pause in the capture.
 It works on a channel from `--sensor`, `--power` or `--difference` too. For a differential line, that's
 `--difference D=VP,VN --digital RX=D:-0.2V..0.2V`.
 
+To find the levels by eye, set them [on the trace itself](viewer.md#a-digital-channel-from-an-analog-one)
+in the viewer, where you see the edges they give.
+
 ## Keeping only a part
 
 `--keep` keeps a stretch of the capture and drops the rest:
@@ -320,6 +323,9 @@ last row's name, and choose A channel worked out from others….
 
 It takes a row like any other. To change it, press Remove at its name and work it out again.
 
+The fourth one there, Digital, asks for its levels
+[on the trace itself](viewer.md#a-digital-channel-from-an-analog-one).
+
 A recording you've already saved can have one too, if there's a voltage or a current in it. It's the
 same form, under the same + Row. Your window, cursors, notes and decoders stay as they are, and Save
 gives you the recording with the new channel and all of that in it. The channels you captured aren't
@@ -340,7 +346,7 @@ file, or a page that names its id, won't fit the new one. Your notes are inside 
   whichever way it sets off.
 - **Trim the capture** by dragging the thick bar at either end of the strip. It catches on edges, and
   Alt stops that too. What goes is hatched on the strip, and nothing is gone until you save. Escape
-  takes back the last trim.
+  takes back the last trim, and [Ctrl+Z](viewer.md#undo-and-redo) the changes before it too.
 - **Trim to A and B** by putting [the two cursors](viewer.md#between-two-points) around what you want
   to keep, then pressing the scissors between their flags. Press them again to put back what was
   there.
@@ -360,10 +366,10 @@ the rows says how many. Tick any that you'd like to keep after all.
 ### Notes and decoders on a capture
 
 You can add decoders and [notes](viewer.md#editing-annotations) before you save, and they go into
-the file. If you move a channel, the decoders read it where you put it, and a note that's only on
-that channel moves too. Some can't come along: a note on a channel you left out, one outside the
-recording, and a name you gave to a decoded item. The page says how many it left out. Give decoded
-items their names once you've saved.
+the file. If you move a channel, the decoders read it where you put it, and a note on that channel
+moves too. A note on several channels moves once they've all moved by the same time. Some can't come
+along: a note on a channel you left out, one outside the recording, and a name you gave to a decoded
+item. The page says how many it left out. Give decoded items their names once you've saved.
 
 ### Adding another capture
 
@@ -475,15 +481,22 @@ tickwave merge run1.tickwave run2.tickwave run3.tickwave \
     --anchor @trigger --overlay -o runs.tickwave
 ```
 
-The overlays are in a sidecar beside the result, `runs.annotations.toml`. A sidecar is a text file
-that goes with a recording, with its notes and its decoders. If there's one by that name already,
-`merge` stops, so move it first.
+The overlays are in a sidecar beside the result, `runs.annotations.toml`, with whatever else comes
+along. A sidecar is a text file that goes with a recording, with its notes and its decoders. If
+there's one by that name already, `merge` stops, so move it first.
 
 ### What comes along
 
-The notes a program wrote come along, and stay on their edges. Notes written by hand don't, because
-their times are the old recording's, and `merge` says how many it left out. The decoders, overlays
-and persistence views in an old recording's sidecar stay behind too, so add those again.
+The notes on each recording come along and stay on their edges, whether you or a program wrote them.
+So do its decoders, overlays and persistence views. What was on a channel you leave out stays
+behind, and `merge` says how much that was and why.
+
+If two recordings have a note with the same id, the later one's gets its file's name in front, so
+`boot` from `run2.tickwave` becomes `run2-boot`. Decoders and persistence views do the same, and
+whatever refers to them follows. `merge` names each one it renamed.
+
+How a recording opens, such as its order of rows and the part it starts on, isn't carried, since the
+result is a new recording.
 
 A channel that's worked out from others, such as a power, comes along if the ones it's from do. One you
 made with `--digital` comes along without them, because its edges are in the recording.

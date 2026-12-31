@@ -51,7 +51,8 @@ pub struct Rooms {
     /// there.
     pub shows: Rect,
     /// Each channel's in the names' column, right of its grip and as tall as a field, in the rows'
-    /// order. An analog row's scale has its figures over and under it.
+    /// order. An analog row's scale has its figures over and under it; one with the levels of a digital
+    /// channel (`Graph::two_levels`) ends before their flags.
     pub rows: Vec<(usize, Rect)>,
     /// Each group's, from the top.
     pub heads: Vec<HeadRoom>,
@@ -154,6 +155,7 @@ impl<'a> Graph<'a> {
             },
             Row::Lane(k) | Row::Under(k) => takes(self.lanes[k]),
             Row::Held(_) => true,
+            Row::Made(_) => false,
         };
         let mut places: Vec<usize> = (0..plan.order.len()).collect();
         places.sort_by_key(|&k| !taken(plan.order[k]));
@@ -184,8 +186,14 @@ impl<'a> Graph<'a> {
         (rows, Some(from + tall))
     }
 
-    /// Where the host's own stands, as the frame drew the names.
-    pub(super) fn rooms(&self, id: egui::Id, layout: &Layout, named: &Named) -> Option<Rooms> {
+    /// Where the host's own stands, as the frame drew the names and `flags` (`draw::Frame::flags`).
+    pub(super) fn rooms(
+        &self,
+        id: egui::Id,
+        layout: &Layout,
+        named: &Named,
+        flags: Option<(usize, f32)>,
+    ) -> Option<Rooms> {
         self.table()?;
         let placed = layout.column.as_ref()?;
         let across = |inset: f32| {
@@ -197,14 +205,15 @@ impl<'a> Graph<'a> {
             let channel = match r {
                 Row::Trace(i) => self.trace_channels().nth(i)?,
                 Row::Lane(k) => self.lanes[k],
-                Row::Held(_) | Row::Under(_) => return None,
+                Row::Held(_) | Row::Under(_) | Row::Made(_) => return None,
             };
             let half = FIELD.min(layout.row(r).height()) / 2.0;
             let down = Rangef::new(y - half, y + half);
-            Some((
-                channel,
-                Rect::from_x_y_ranges(across(placed.insets[place]), down),
-            ))
+            let mut across = across(placed.insets[place]);
+            if let Some((_, left)) = flags.filter(|flags| r == Row::Trace(flags.0)) {
+                across.max = across.max.min(left - ROOM_END);
+            }
+            Some((channel, Rect::from_x_y_ranges(across, down)))
         });
         let heads = shaping::first_heads(layout).into_iter();
         let mut over = across(0.0);

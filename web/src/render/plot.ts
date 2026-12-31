@@ -326,6 +326,8 @@ export class Plot {
    * them. */
   lengths: ReadonlyMap<number, LengthRow> = new Map();
   readonly lengthHeights = new Map<number, number>();
+  /** The height of the form that makes a digital channel, which draws its row itself. */
+  levelsHeight = 0;
   /** The room each row's reading takes in the names column, by the row's id (`rowId`). */
   readings: ReadonlyMap<string, number> = new Map();
   /** The rows drawn with their key under their name, by id: what else stands by the name goes up
@@ -1024,6 +1026,7 @@ export class Plot {
     };
     const ownSize = (row: ListLine["row"]): Sized => {
       if (row.kind === "lengths") return { height: this.lengthHeights.get(row.of) ?? LENGTHS_PX, most: 0 };
+      if (row.kind === "levels") return { height: this.levelsHeight, most: 0 };
       if (row.kind === "decoder") return { height: overlapping.has(row.analysis) ? OVERLAPPING_PX : DECODER_PX, most: DECODER_MOST };
       const plan = "channel" in row ? plans.get(row.channel) : undefined;
       if (!plan) return { height: LANE_PX, most: 0 };
@@ -1369,6 +1372,12 @@ export class Plot {
   lineWidth(line: ListLine): number {
     const o = this.#lined ? undefined : this.layout?.rows.find((r) => r.line === line)?.overlay;
     return o?.overlay.label === null ? keyWidth(this.#keyOf(o), (name) => this.nameWidth(name), (says) => this.measure(says, this.#font(AXIS_PX))) : this.nameWidth(line.name);
+  }
+
+  /** The channel that stands for the row `channel` is drawn in: an overlaid row's first. */
+  rowHolding(channel: number): number {
+    const p = this.#planned().find((p) => p.overlay?.traces.some((t) => t.track.index === channel));
+    return p?.track.index ?? channel;
   }
 
   /** The channels that have a row, in the tracks' order, each with what the row is called: an overlaid

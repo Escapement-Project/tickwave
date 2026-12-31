@@ -2,7 +2,7 @@
 //! recording unmoved answers it over the span moved back with its ticks moved on, and every other
 //! channel reads as unmoved. Every committed view fixture, every channel, moved later, earlier
 //! past tick 0 and far later; then every channel at once, which moves the extent, a query's strip
-//! and fallbacks; and the markers, which move with the one channel they lie on.
+//! and fallbacks; and the markers, which move with their channels where those move alike.
 
 mod common;
 
@@ -859,7 +859,7 @@ fn ids(page: &escapement_tickwave_view::Page) -> Vec<(String, i64, Option<i64>)>
 }
 
 #[test]
-fn a_marker_on_one_moved_channel_moves_with_it_and_one_on_none_or_several_stays() {
+fn a_marker_moves_with_its_channel_and_one_on_channels_moved_apart_stays() {
     let file = marked();
     let rec = Recording::open(Arc::new(file), Cache::new(16 << 20)).unwrap();
     // A moved later: read by range, before every marker is read, and whole.
@@ -909,6 +909,54 @@ fn a_marker_on_one_moved_channel_moves_with_it_and_one_on_none_or_several_stays(
     assert_eq!(
         ids(&back.markers(i64::MIN..i64::MAX, None, 10)),
         ids(&rec.markers(i64::MIN..i64::MAX, None, 10))
+    );
+}
+
+/// The notes on A and B, on A alone, on none, and on both with a measure of B.
+const ON_TWO: &str = "\
+[[annotation]]\nid = \"both\"\nstart = 1000\nend = 2000\nchannels = [\"SWCLK\", \"SWDIO\"]\n\n\
+[[annotation]]\nid = \"one\"\nstart = 1500\nchannels = [\"SWCLK\"]\n\n\
+[[annotation]]\nid = \"every\"\nstart = 3000\n\n\
+[[annotation]]\nid = \"measured\"\nstart = 4000\nend = 5000\nchannels = [\"SWCLK\", \"SWDIO\"]\n\
+measure = { channel = \"SWDIO\", what = \"rate\" }\n";
+
+#[test]
+fn a_marker_on_several_channels_or_none_moves_where_they_all_move_alike() {
+    let rec = open(&fixture("identify-swd.tickwave"));
+    let id = rec.content_id().unwrap();
+    let head = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n\n");
+    let rec = (rec.moved(&[]).unwrap())
+        .with_sidecar(&(head + ON_TWO), &[])
+        .unwrap();
+    let [clk, dio] = ["SWCLK", "SWDIO"].map(|c| rec.channel(c).unwrap());
+    let all: Vec<usize> = (0..rec.channels().len()).collect();
+    let moves = |by: &[(usize, i64)]| {
+        let moved = rec.moved(by).unwrap();
+        let page = moved.markers(i64::MIN..i64::MAX, None, 10);
+        let start = |id: &str| {
+            let mut markers = page.entries.iter();
+            markers.find(|m| m.annotation.id == id).unwrap()
+        };
+        let both = start("both").annotation.clone();
+        assert_eq!(both.end, Some(both.start + 1_000));
+        ["both", "one", "every", "measured"].map(|id| start(id).annotation.start)
+    };
+    assert_eq!(moves(&[]), [1_000, 1_500, 3_000, 4_000]);
+    let together: Vec<_> = all.iter().map(|&c| (c, 700)).collect();
+    assert_eq!(
+        moves(&together),
+        [1_700, 2_200, 3_700, 4_700],
+        "every channel"
+    );
+    assert_eq!(
+        moves(&[(clk, 700)]),
+        [1_000, 2_200, 3_000, 4_000],
+        "one of the two"
+    );
+    assert_eq!(
+        moves(&[(clk, 700), (dio, -300)]),
+        [1_000, 2_200, 3_000, 3_700],
+        "the two apart, one of them measured"
     );
 }
 

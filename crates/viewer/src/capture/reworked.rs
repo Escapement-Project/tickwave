@@ -13,6 +13,7 @@ use crate::annotation_bundle::Filed;
 use crate::annotation_edit::{Document, Editing, Makes};
 use crate::explain::Failure;
 use crate::merge::stem_of;
+use crate::sidecar::Agents;
 use crate::source::{Hand, Source};
 use crate::{facts, left, recent};
 
@@ -82,8 +83,8 @@ pub struct Reopens {
 #[derive(PartialEq)]
 pub struct Standing {
     hand: String,
-    /// The notes of agents that the reader has taken out.
-    gone: Vec<String>,
+    /// The notes of agents that the reader has taken out or put back.
+    agents: Agents,
     laid: Vec<Persistence>,
 }
 
@@ -139,6 +140,13 @@ fn offered(source: &Source, change: &Change) -> PathBuf {
     source.path().with_file_name(format!("{name}.tickwave"))
 }
 
+/// The place among `listed` under the nearest of those that stood over `name` in `stood`.
+fn under_those_over(name: &str, stood: &[String], listed: &[String]) -> usize {
+    let over = stood.iter().take_while(|n| *n != name);
+    let at = |over: &String| listed.iter().position(|n| n == over);
+    over.filter_map(at).last().map_or(0, |at| at + 1)
+}
+
 impl Capture {
     /// The change of the channels that the reader asked for, once the notes have nothing under way:
     /// they go into what is made.
@@ -175,10 +183,10 @@ impl Capture {
 
     /// None while the notes aren't read, or change.
     pub fn standing(&self) -> Option<Standing> {
-        let (hand, gone) = self.annotating.editing.document()?.stands()?;
+        let (hand, agents) = self.annotating.editing.document()?.stands()?;
         Some(Standing {
             hand: hand.to_owned(),
-            gone: gone.to_vec(),
+            agents: agents.clone(),
             laid: self.folding.lays.written(),
         })
     }
@@ -226,12 +234,22 @@ impl Capture {
             makes: Makes { offers, over },
             noted,
         }));
-        // Each under the first it's worked out from, or last where that has no row.
+        // Each under the first it's worked out from, or last where that has no row. One in place of
+        // another has that one's.
+        let stood = shown.listed_names();
         let place = |name: &str, listed: &[String]| {
             let added = change.add.iter().find(|d| d.name == name);
+            if let (Some(_), [gone]) = (added, &change.remove[..]) {
+                return under_those_over(gone, &stood, listed);
+            }
             let from = added.and_then(|added| added.operands().first().cloned());
-            let from = from.filter(|from| shown.shows(from));
-            let over = from.and_then(|from| listed.iter().position(|n| *n == from));
+            let from = from.and_then(|from| shown.channels.iter().position(|c| c.name == from));
+            let from = from.filter(|&from| shown.rows.shows(from));
+            // Several in one row stand where the first of them does.
+            let mut row = from.map_or(Vec::new(), |from| shown.row_of(from));
+            row.retain(|&c| shown.rows.shows(c));
+            let over =
+                (listed.iter()).position(|n| row.iter().any(|&c| shown.channels[c].name == *n));
             over.map_or(listed.len(), |at| at + 1)
         };
         let listed = self.listed(&shown, place);
@@ -249,12 +267,7 @@ impl Capture {
                 self.stage = Stage::Saved(saved);
             }
         }
-        // Each under the nearest of those that stood over it.
-        let place = |name: &str, listed: &[String]| {
-            let over = stood.iter().take_while(|n| *n != name);
-            let at = |over: &String| listed.iter().position(|n| n == over);
-            over.filter_map(at).last().map_or(0, |at| at + 1)
-        };
+        let place = |name: &str, listed: &[String]| under_those_over(name, &stood, listed);
         let listed = self.listed(&shown, place);
         self.goes_on(ctx, &mut shown, &listed);
         // What went with the notes isn't of the view.
@@ -267,11 +280,6 @@ impl Capture {
         self.place = shown.place.take();
         self.works.sheet = shown.works.sheet.carried();
         self.stand_as(ctx, shown, listed);
-    }
-
-    fn shows(&self, name: &str) -> bool {
-        let channel = self.channels.iter().position(|c| c.name == name);
-        channel.is_some_and(|c| self.rows.shows(c))
     }
 
     /// The names of the channels in the order of the rows.

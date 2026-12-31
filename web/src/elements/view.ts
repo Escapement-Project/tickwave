@@ -35,7 +35,7 @@ import { CHANGING } from "./changing.ts";
 import type { NoteOf, NoteShown } from "./card.ts";
 import { Capture, CAPTURE, type CaptureOwn, type CaptureView } from "./capture.ts";
 import { CardShelf, type CardShelfHost, type Under } from "./card-shelf.ts";
-import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type ViewStands, type Ways } from "./corner.ts";
+import { Corner, CORNER, type CornerEntries, type CornerOwn, type CornerView, type RowsStand, type Sight, type ViewStands, type Ways } from "./corner.ts";
 import { Decoding } from "./decoding.ts";
 import { deepActiveElement, download, el, intoSight, scroller } from "./dom.ts";
 import { byFinger, FINGER_PX } from "./finger.ts";
@@ -58,6 +58,7 @@ import { OpenLink } from "./open-link.ts";
 import { Over, OVER_HTML } from "./over.ts";
 import { PlotMenus, type PlotMenusHost } from "./plot-menus.ts";
 import { LengthRows, type RowSpot } from "./length-rows.ts";
+import { LevelsForm } from "./levels-form.ts";
 import { Resting } from "./resting.ts";
 import { RowHandles } from "./row-handles.ts";
 import { RowSetup } from "./row-setup.ts";
@@ -229,6 +230,8 @@ interface Tools {
   /** How the reader had the view before a reset. */
   readonly stands: Stands;
   readonly handles: RowHandles;
+  /** What makes a digital channel from an analog one. */
+  readonly levels: LevelsForm;
   readonly capture: Capture;
   readonly ends: Ends;
   /** What sets up the persistence view that shows. */
@@ -389,12 +392,14 @@ export class TickwaveView extends TickwaveElement {
       return (this.#loaded?.info.channels ?? []).map((c) => c.name).filter((name) => given?.includes(name) !== false);
     },
     stored: () => this.#leftOut(),
+    changes: () => this.#tools?.corner.arranges(),
     changed: (shown) => this.#hiddenChanged(shown),
   });
   /** The decoders with no row, by id. */
   readonly #hiddenDecoders = new Hidden({
     all: () => this.#decoding.decode?.analyses?.analyses.map((a) => a.id) ?? [],
     stored: () => this.#loaded?.annotations.declared.view?.hidden_decoders ?? [],
+    changes: () => this.#tools?.corner.arranges(),
     changed: () => this.#layout(true),
   });
   /** The box the pointer is on. */
@@ -559,6 +564,7 @@ export class TickwaveView extends TickwaveElement {
         this.#tools?.ends.follow();
         this.#rows.follow();
         this.#lengths.follow();
+        this.#tools?.levels.follow();
         this.#under.follow();
         this.#decoding.placeSelected();
         this.#head.draw();
@@ -626,7 +632,6 @@ export class TickwaveView extends TickwaveElement {
       info: () => this.#loaded?.info ?? null,
       writer: () => this.#tools?.writer ?? null,
       can: () => this.#persistence.id === null,
-      say: (text, ms, undo) => this.#say(text, ms, undo),
       fail: (e) => this.fail(e),
     });
     this.#rows = new RowsList({
@@ -653,9 +658,11 @@ export class TickwaveView extends TickwaveElement {
       },
       hidden: () => new Set(this.#hiddenDecoders.names),
       lengths: () => this.#lengths,
+      levels: () => this.#tools?.levels.listed ?? null,
       sharing: this.#sharing,
       head: this.#head,
       pointer: () => this.#prober.pointer,
+      changes: () => this.#tools?.corner.arranges(),
       layout: () => this.#layout(true),
     });
     this.#over = new Over(this.root, {
@@ -716,7 +723,7 @@ export class TickwaveView extends TickwaveElement {
       this.#plot,
       () => this.#loaded,
       (r) => this.#label.shown(r),
-      () => !!this.#drag?.moved || !!this.#pinch,
+      () => !!this.#drag?.moved || !!this.#pinch || this.#tools?.levels.reads === true,
     );
     this.#editor = new ShapingEditor({
       plot: this.#plot,
@@ -727,7 +734,7 @@ export class TickwaveView extends TickwaveElement {
       setLoaded: (l) => {
         const moved = l.annotations !== this.#loaded?.annotations;
         this.#loaded = l;
-        // A note on one channel moves with it while the view shapes.
+        // A note moves with its channels while the view shapes.
         if (moved) {
           this.#decoding.aliased();
           this.#tools?.writer.shaped();
@@ -745,6 +752,8 @@ export class TickwaveView extends TickwaveElement {
         this.#persistence.shapeSettled();
         this.#flags.follow();
         this.#tools?.shelf.pairsChanged();
+        const note = this.#under.noted ? this.#noteAt(this.#plot.focus) : null;
+        if (note) this.#under.setNote(this.#noteShown(note));
         void this.#marks.render();
       },
       met: (group, met) => this.#tools?.capture.own?.met(group, met),
@@ -829,7 +838,7 @@ export class TickwaveView extends TickwaveElement {
       },
       said: () => this.#laysSaid(),
       stretch: () => (this.#persistence.id === null && this.selection ? [this.selection.start, this.selection.end] : null),
-      say: (text, ms, undo) => this.#say(text, ms, undo),
+      say: (text, ms) => this.#say(text, ms),
       fail: (e) => this.fail(e),
     });
     this.#resize = new ResizeObserver(() => this.#sized());
@@ -1198,7 +1207,9 @@ export class TickwaveView extends TickwaveElement {
   /** What a print has in place of the view: its plot alone, laid out for the width of a sheet. */
   #paper: HTMLElement | null = null;
 
-  #toPaper = (): void => {
+  #toPaper = (): void => (this.#tools ? this.#tools.levels.without(() => this.#print()) : this.#print());
+
+  #print(): void {
     if (!this.#loaded || !this.palette || this.#viewer.hidden) return;
     const width = Math.min(PAPER_PX, this.#size.width);
     const sheet = this.byDay((palette) => {
@@ -1214,7 +1225,7 @@ export class TickwaveView extends TickwaveElement {
     sheet.className = "paper";
     this.#paper?.remove();
     this.#viewer.append((this.#paper = sheet));
-  };
+  }
 
   #offPaper = (): void => {
     if (!this.#paper) return;
@@ -1798,7 +1809,7 @@ export class TickwaveView extends TickwaveElement {
     return this.#decoding.useRecording(id, on);
   }
 
-  [CHANGING](): Promise<void> {
+  [CHANGING](): Promise<unknown> | null {
     return this.#decoding.changing();
   }
 
@@ -1914,6 +1925,7 @@ export class TickwaveView extends TickwaveElement {
     this.#decoding.selectItem(null);
     this.#rows.forget();
     this.#lengths.forget();
+    this.#tools?.levels.forget();
     this.#tools?.stands.forget();
     this.#trail = new Trail();
     this.#setCursors(null, null);
@@ -2034,6 +2046,7 @@ export class TickwaveView extends TickwaveElement {
     this.#given = given;
     this.#plot.scant = narrow || aside;
     this.#plot.least = !this.#article && byFinger() ? FINGER_PX : 0;
+    if (tools) this.#plot.levelsHeight = tools.levels.height(this.#plot.list!.band, this.#size.width - this.#plot.list!.column);
     const l = this.#plot.resize(this.#size.width, given && given - this.#underRows);
     this.rowsDrawn(l);
     this.#over.place(l.plotLeft, l.plotRight, getComputedStyle(this.#viewer).backgroundColor, this.#flags);
@@ -2691,6 +2704,7 @@ export class TickwaveView extends TickwaveElement {
     await this.#decoding.whole;
     await this.#persistence.settled();
     if (await this.#lengths.settled()) await this.#plot.whenSettled();
+    await this.#tools?.levels.settled();
   }
 
   /** What the view can do, for its corner's menu, or the page's sheet. */
@@ -2772,6 +2786,36 @@ export class TickwaveView extends TickwaveElement {
     this.#layout(true);
     this.#go(to.window ?? { start: this.#start(), end: this.#extent() }, true);
     if (to.mine !== mine) void this.#decoding.readerChange((d) => d.useRecordingAll(!to.mine));
+  }
+
+  #arranged(): RowsStand {
+    const { order, kept } = this.#rows.stand;
+    return { hidden: this.#hidden.names, decoders: this.#hiddenDecoders.listed, kept, order, shown: this.#rows.shown };
+  }
+
+  #arrange({ hidden, decoders, kept, order, shown }: RowsStand): void {
+    this.#hidden.only(hidden);
+    this.#hiddenDecoders.only(decoders);
+    this.#rows.arrange(order, kept);
+    this.update();
+    // The stored view may be another than it was, with another order of its own. A capture's is the page's.
+    if (!this.shaping && this.#rows.shown.join("\n") !== shown.join("\n")) this.#rows.arrange(shown, kept);
+    this.#layout(true);
+  }
+
+  #see(what: Sight): void {
+    if (this.#persistence.id !== null) this.#lays.show(null);
+    if ("decoder" in what) return this.#rows.bringDecoder(what.decoder);
+    const note = "note" in what ? this.#noteAt(what.note) : null;
+    const [start, end] = note ? [note.start, note.end ?? note.start] : (("stretch" in what && what.stretch) || [null, null]);
+    if (start !== null) this.#bring(start, end!);
+    if ("channel" in what) this.#rows.bringChannel(this.#loaded!.info.channels.findIndex((c) => c.name === what.channel));
+  }
+
+  /** The window over `start` to `end`, where it shows nothing of that. */
+  #bring(start: number, end: number): void {
+    const w = this.#plot.target;
+    if (end < w.start || start > w.end) this.#decoding.bringIntoView(start, end);
   }
 
   /** The view as another page can show it, on the ticks of `start` to `end`, for the clipboard. */
@@ -2868,7 +2912,7 @@ export class TickwaveView extends TickwaveElement {
     const folded = this.#persistence.id !== null;
     if (!folded) await this.#plot.whenSettled();
     const under = [this.#plot.palette!.page, getComputedStyle(this.#viewer).backgroundColor];
-    const picture = folded ? this.#persistence.picture(under, this.#laidOver()) : this.#plot.picture(under);
+    const picture = folded ? this.#persistence.picture(under, this.#laidOver()) : this.#tools!.levels.without(() => this.#plot.picture(under));
     const name = `${this.#fileStem(src)}.png`;
     const png = await new Promise<Blob | null>((made) => picture.toBlob(made));
     if (!png) return this.fail(new Error(`the picture, ${picture.width} by ${picture.height} pixels, is larger than this browser saves`));
@@ -2925,6 +2969,7 @@ export class TickwaveView extends TickwaveElement {
       hiddenDecoders: this.#hiddenDecoders,
       lengths: this.#lengths,
       sharing: this.#sharing,
+      levels: () => this.#tools?.levels ?? null,
       decoding: this.#decoding,
       loaded: () => this.#loaded,
       rename: (c) => this.#tools!.capture.rename(c),
@@ -2963,8 +3008,26 @@ export class TickwaveView extends TickwaveElement {
     this.#scroll.append(setup.addRow, laidRows.add);
     const writer = this.#makeWriter(shelf);
     const strip = this.#makeStrip(shelf);
+    const levels = new LevelsForm({
+      plot: this.#plot,
+      plotBox: this.#plotBox,
+      head: this.#head,
+      loaded: () => this.#loaded,
+      palette: () => this.palette,
+      page: () => setup.page?.digital() ?? null,
+      shows: (name) => {
+        if (this.#persistence.id !== null) this.#lays.show(null);
+        this.#hidden.show(name);
+      },
+      layout: () => this.#layout(true),
+      see: (of) => this.#scrolling(() => intoSight(of, { block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })),
+      hideProbe: () => this.#prober.hide(),
+      found: () => this.#prober.probe(),
+      fail: (e) => this.fail(e),
+    });
     const [editor, info] = [this.#editor, () => this.#loaded?.info ?? null];
     const capture = new Capture({
+      levels: () => levels.listed,
       plot: this.#plot,
       plotBox: this.#plotBox,
       scroll: this.#scroll,
@@ -2990,6 +3053,10 @@ export class TickwaveView extends TickwaveElement {
           const files = this.#sidecarFiles(src) ?? { kind: "local", files: source instanceof WasmSource ? await source.bundledFiles() : [] };
           return (await includedBy({ name, text }, files, new AbortController().signal)).files;
         },
+        digital: (name) => {
+          const channel = this.#loaded?.info.channels.findIndex((c) => c.name === name) ?? -1;
+          if (channel >= 0) levels.open(channel);
+        },
         note: () => ({ may: writer.can, on: writer.on, can: this.#persistence.id === null }),
         pressNote: () => (writer.on ? writer.leave() : writer.write()),
         works: (ways) => this.#works(ways),
@@ -3000,16 +3067,23 @@ export class TickwaveView extends TickwaveElement {
         opens: () => (this.#loaded && this.#annotated ? { shown: this.#rows.shown, window: wholeTicks(this.#plot.target), stored: this.#loaded.annotations.declared.view } : null),
         hiddenDecoders: () => this.#hiddenDecoders.listed,
         hideDecoders: (ids) => {
-          this.#hiddenDecoders.stand = { shown: [], hid: ids };
+          this.#hiddenDecoders.only(ids);
           this.#layout(true);
         },
+        arranged: () => (this.#loaded ? this.#arranged() : null),
+        arrange: (to) => this.#arrange(to),
+        landed: () => this.#annotationsIn(),
+        see: (what) => this.#see(what),
+        took: (said) => (said ? this.#say(said.text, 8000, said.undo) : this.#unsayUndo()),
+        decoderName: (decoder, version) => this.#decoding.decode?.analyses?.decoders.find((d) => d.name === decoder && d.version === version)?.label ?? null,
       }),
       shelf,
       setup,
       writer,
       keys: new KeysList(this.root, () => ({ wheel: this.#wheel, settings: this.#ways !== null })),
-      stands: new Stands({ now: () => this.#standNow(), saved: () => this.#standSaved(), stand: (to) => this.#standAt(to) }),
+      stands: new Stands({ now: () => this.#standNow(), saved: () => this.#standSaved(), stand: (to) => (this.#tools!.corner.arranges(), this.#standAt(to)) }),
       handles: new RowHandles({ plot: this.#plot, plotBox: this.#plotBox, head: this.#head, layout: () => this.#layout(true), hideProbe: () => this.#prober.hide() }),
+      levels,
       capture,
       line,
       laidRows,
@@ -3068,6 +3142,7 @@ export class TickwaveView extends TickwaveElement {
     this.#rows.read();
     this.#hoverBox = null;
     this.#lengths.point(null);
+    this.#tools?.levels.point(null);
     this.#hoverColumn = this.#hoverStop = null;
     this.#decoding.placeWash();
     this.#decoding.hover(null);
@@ -3235,11 +3310,8 @@ export class TickwaveView extends TickwaveElement {
       marks: () => ({ ...this.#plot.cursors }),
       setMarks: (m) => this.#setMarks(m),
       takeMarksAway: () => this.#takeMarksAway(),
-      see: (start, end) => {
-        const w = this.#plot.target;
-        if (end < w.start || start > w.end) this.#decoding.bringIntoView(start, end);
-      },
-      movedBy: (channels) => this.#editor.movedBy(channels),
+      see: (start, end) => this.#bring(start, end),
+      movedBy: (channels, measure) => this.#editor.movedBy(channels, measure),
       figure: async ({ channel, what }, start, end) => {
         const l = this.#loaded!;
         const at = l.info.channels.findIndex((c) => c.name === channel);
@@ -3918,7 +3990,7 @@ export class TickwaveView extends TickwaveElement {
           } else if (this.#drag?.stretch) {
             this.#putStretchBack(this.#drag);
             this.#drag = null;
-          } else if (!this.#decoding.stopLook() && !this.#tools?.shelf.halt()) this.#clearMarks();
+          } else if (!this.#decoding.stopLook() && !this.#tools?.shelf.halt() && !this.#tools?.levels.shut(true)) this.#clearMarks();
           break;
         default:
           return;
@@ -3968,39 +4040,53 @@ export class TickwaveView extends TickwaveElement {
     this.#say(`Click the plot and scroll to zoom${what ? ` ${what}` : ""}, or ${zoomKey()} + scroll`, 1600);
   }
 
-  /** `text` over the plot, a line, for `ms`, with a button to `undo` what it says. */
+  /** `text` over the plot, a line, for `ms`, with a button to `undo` what it says: one that has it stays
+   * as long where another line hasn't. */
   #say(text: string, ms = 2000, undo?: () => void): void {
     const hint = this.root.querySelector(".hint") as HTMLElement;
+    if (!undo && this.#undoes) return;
     hint.textContent = text;
     hint.ariaHidden = String(!undo);
     hint.classList.add("shown");
-    const hide = () => {
-      if (this.root.activeElement && hint.contains(this.root.activeElement)) this.#plotBox.focus({ preventScroll: true });
-      hint.classList.remove("shown");
-    };
     clearTimeout(this.#hintTimer);
-    this.#hintTimer = window.setTimeout(hide, ms);
+    this.#hintTimer = window.setTimeout(() => this.#hideHint(), ms);
     if (!undo) return;
     const b = el("button", null, "Undo");
     b.type = "button";
     b.title = `${text}. Undo`;
     ownGestures(b);
     b.addEventListener("click", () => {
-      clearTimeout(this.#hintTimer);
-      hide();
+      this.#hideHint();
       undo();
     });
     hint.append(b);
-    // What was pressed for it is gone.
-    b.focus({ preventScroll: true });
+    // What was pressed for it may be gone. A field that is being left has the focus nowhere until this is done.
+    setTimeout(() => {
+      const at = deepActiveElement();
+      if (at === document.body || at?.checkVisibility() !== true) b.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  /** Whether the plot says something with an Undo beside it. */
+  get #undoes(): boolean {
+    return this.root.querySelector(".hint.shown > button") !== null;
+  }
+
+  #unsayUndo(): void {
+    if (this.#undoes) this.#hideHint();
+  }
+
+  #hideHint(): void {
+    const hint = this.root.querySelector(".hint") as HTMLElement;
+    clearTimeout(this.#hintTimer);
+    if (this.root.activeElement && hint.contains(this.root.activeElement)) this.#plotBox.focus({ preventScroll: true });
+    hint.classList.remove("shown");
   }
 
   /** Takes `text` off the plot where it shows. */
   #unsay(text: string): void {
     const hint = this.root.querySelector(".hint") as HTMLElement;
-    if (hint.textContent !== text || !hint.classList.contains("shown")) return;
-    clearTimeout(this.#hintTimer);
-    hint.classList.remove("shown");
+    if (hint.textContent === text && hint.classList.contains("shown")) this.#hideHint();
   }
 
   #hover(x: number, y: number): void {
@@ -4019,6 +4105,7 @@ export class TickwaveView extends TickwaveElement {
     this.#hoverStop = said !== null && hit.area === "track" ? { analysis: hit.analysis, said } : null;
     const onDots = hit.area === "lengths" && x >= this.#plot.layout!.plotLeft && !cursor;
     this.#lengths.point(onDots ? { channel: hit.channel, x, y } : null);
+    this.#tools?.levels.point(cursor ? null : { x, y });
     const taken = !this.#tools?.writer.waits;
     this.#plotBox.style.cursor = cursor ? "ew-resize" : (taken && (note || box)) || this.#lengths.found ? "pointer" : taken && column ? "zoom-in" : hit.area === "axis" ? "col-resize" : "";
     const was = this.#decoding.hoverItem;

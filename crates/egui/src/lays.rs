@@ -83,8 +83,6 @@ struct Counted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum LaySaid {
-    /// The view of this name was taken away: `Lays::undo` brings it back.
-    TakenAway(String),
     /// A recording's file holds no more views.
     Full,
 }
@@ -332,15 +330,31 @@ impl Lays {
 
     /// Takes the view that shows away, for the timeline.
     pub fn take_away(&mut self) {
-        if let Some(gone) = self.views.take_away() {
-            let name = self.holds.named(&gone.table, By::Shown);
-            self.said = Some(LaySaid::TakenAway(name));
-        }
+        self.views.take_away();
     }
 
-    /// Puts the view taken away last back in its place, and shows it.
-    pub fn undo(&mut self) {
-        self.views.undo();
+    /// Every view as the reader has it now, for `put_back`; None while the window of the one that shows
+    /// is to come.
+    pub fn kept(&self) -> Option<&[View]> {
+        let waits = self.views.shown().is_some_and(View::waits);
+        (!waits).then(|| self.views.list())
+    }
+
+    /// Has the views that a change left as `left` be as they were before it, `then`; any opened since
+    /// stay. One that comes back, or is as it was again, is shown.
+    pub fn put_back(&mut self, then: &[View], left: &[View]) {
+        let left: Vec<String> = left.iter().map(|v| v.table.id.clone()).collect();
+        self.views.put_back(then.to_vec(), &left);
+    }
+
+    /// What `view` is called, for a sentence that says what became of it.
+    pub fn called(&self, view: &View) -> String {
+        self.holds.named(&view.table, By::Shown)
+    }
+
+    /// Whether `view` isn't as the file has it, or as it opened where the file has none.
+    pub fn changed(&self, view: &View) -> bool {
+        self.views.changed(view)
     }
 
     /// What the host is to say of what the reader did last. Given once.

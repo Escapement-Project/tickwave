@@ -1,6 +1,6 @@
 // The notes and decoders on a capture converted on the Open page, carried into the saved
 // recording's sidecar, from testdata/view/carry.json, which the native viewer's tests read too: a
-// note on one channel moves with it, the rest keep their time, a decoder stays on the channels
+// note moves with its channels where they all move alike, the rest keep their time, a decoder stays on the channels
 // kept, what can't be carried is counted, and the recording opens as the view stood, a recording saved
 // again among them.
 

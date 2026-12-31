@@ -10,6 +10,7 @@
 
 import type { Insisting } from "./insist.ts";
 import type { PairsAsk, PairsReading, TotalsAsk, TotalsReading } from "./pairs.ts";
+import type { DigitalColumns, Grid as ColumnGrid } from "./render/columns.ts";
 import type { DotsAsk, LengthDots, Pulse, PulseAsk } from "./render/lengths.ts";
 import { cyclesOf, type Cycles, type CyclesAsk, type GapEnd, type SourceEdges } from "./readouts.ts";
 import { lowerBound } from "./search.ts";
@@ -86,6 +87,12 @@ export function tickOf(map: Mapping, axis: number, stated?: number): Tick {
   return { axis, source: stated ?? firstAt(map, axis) };
 }
 
+export interface ChannelLevels {
+  readonly of: string;
+  readonly low: string;
+  readonly high: string;
+}
+
 export interface DigitalChannel {
   readonly kind: "digital";
   readonly name: string;
@@ -107,6 +114,8 @@ export interface DigitalChannel {
   /** Where its source's ticks lie on the axis, which places its stated `kept` span and works its
    * other ticks, on the axis already, back to its source's; absent, at their own ticks. */
   readonly map?: Mapping;
+  /** The channel it was made from and at which levels, decimals in that one's unit (FORMAT.md, "Header"). */
+  readonly levels?: ChannelLevels;
   /** `start` and `end` in the source's ticks, where `map` can't work every tick back: two of the
    * source's can share one on the axis, or a merge's rounding moved it. Its gaps and edges then
    * state theirs too (`Gap.sourceTicks`, `Edges.sourceTicks`). */
@@ -218,7 +227,7 @@ export type Channel = (DigitalChannel | AnalogChannel | UnavailableChannel) & Sh
 
 /** The places in `channels` of those worked out from others: what can't be read has no source then. */
 export const workedOut = (channels: readonly Channel[]): number[] =>
-  channels.flatMap((c, i) => ((c.kind === "analog" && c.derived) || (c.kind === "unavailable" && c.source === undefined) ? [i] : []));
+  channels.flatMap((c, i) => ((c.kind === "analog" && c.derived) || (c.kind === "digital" && c.levels) || (c.kind === "unavailable" && c.source === undefined) ? [i] : []));
 
 /** A channel's mapping to the axis. */
 export function mapOf(c: { readonly map?: Mapping }): Mapping {
@@ -983,6 +992,47 @@ export function placed(s: Swings, on: (tick: number) => number): Swings {
   return { ...s, ways: [way(s.ways[0]), way(s.ways[1])] };
 }
 
+/** A level as it reads itself, and its value in the channel's unit: null for a share, such as "10 %". */
+export interface Level {
+  readonly says: string;
+  readonly value: number | null;
+}
+
+/** The levels of a digital channel made from an analog one: high from the first sample at `high` or over
+ * until one at `low` or under. */
+export interface Thresholds {
+  readonly low: number;
+  readonly high: number;
+}
+
+/** The levels to start on, between the two values that a channel rests at. */
+export interface Rests extends Thresholds {
+  readonly rests: Float64Array;
+}
+
+/** The digital trace that levels give. Drawn from an overview, a `BUSY` column has an edge for sure, and
+ * `edges` are the fewest there can be. */
+export interface CrossingTrace extends DigitalColumns {
+  /** The level it comes in with, or null where that isn't known. */
+  readonly before: boolean | null;
+  /** Where in the channel's data its level isn't known, in pairs of a start and an end. */
+  readonly unknown: Float64Array;
+}
+
+/** An edge that levels give, at the sample that makes it. */
+export interface Crossing {
+  readonly tick: number;
+  readonly value: number;
+  /** The level it goes to. */
+  readonly high: boolean;
+}
+
+/** `t` on an axis where its ticks are `times` as long and lie where `on` has them. */
+export function placedTrace(t: CrossingTrace, times: number, on: (tick: number) => number): CrossingTrace {
+  const longer = (ticks: Float64Array) => ticks.map((n) => n * times);
+  return { ...t, high: longer(t.high), known: longer(t.known), unknown: t.unknown.map(on) };
+}
+
 export interface Source {
   info(signal?: AbortSignal): Promise<RecordingInfo>;
 
@@ -1031,8 +1081,22 @@ export interface Source {
   swings?(channel: number, levels: readonly [string, string], start: number, end: number, atMost: number, signal?: AbortSignal): Promise<Swings>;
 
   /** A level typed for a channel in the place of the one that reads `shown`, such as "10 %" or
-   * "0.8 V", as it reads itself; null where it is none. */
-  level?(channel: number, text: string, shown: string): Promise<string | null>;
+   * "0.8 V"; null where it is none. */
+  level?(channel: number, text: string, shown: string): Promise<Level | null>;
+
+  /** The levels to start on for a digital channel made from analog `channel`, on a scale that tells values
+   * `apart`. Null where it has one value alone. */
+  rests?(channel: number, apart: number, signal?: AbortSignal): Promise<Rests | null>;
+
+  /** The trace levels `at` give over `grid`, read where the samples are: from an overview where it has a
+   * bucket as narrow as a column, so that it can be asked for in every frame of a drag. */
+  crossingTrace?(channel: number, at: Thresholds, grid: ColumnGrid, signal?: AbortSignal): Promise<CrossingTrace>;
+
+  /** The edge they give nearest `tick`, at most `within` ticks from it. */
+  crossingNear?(channel: number, at: Thresholds, tick: number, within: number, signal?: AbortSignal): Promise<Crossing | null>;
+
+  /** How many edges they give in the whole channel. It can read every sample, so it's for levels at rest. */
+  crossingCount?(channel: number, at: Thresholds, signal?: AbortSignal): Promise<number>;
 
   /**
    * The coarsest overview level whose bucket is no larger than `maxBucket` ticks, covering

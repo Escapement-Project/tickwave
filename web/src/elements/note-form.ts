@@ -233,6 +233,11 @@ export class NoteForm {
     return (this.#named ? this.#names : null)?.channels ?? [...this.#on].flatMap(([name, c]) => (c.checked ? [name] : []));
   }
 
+  /** The channel it measures. */
+  get measured(): string | undefined {
+    return this.#written.measure?.channel;
+  }
+
   /** Whether it names what it can, and takes its span and its channels. */
   get names(): boolean {
     return this.#named;

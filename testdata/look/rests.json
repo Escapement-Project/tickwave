@@ -1,0 +1,46 @@
+{
+  "about": "The two values an analog channel rests at, `rests`, and the two levels a digital channel worked out from it starts on, `between`, where its scale tells values `apart`.",
+  "tests": [
+    {
+      "name": "noise goes past the values it rests at, and moves neither",
+      "apart": 0.03,
+      "channels": {"V": {"samples": [
+        {"value": 0, "times": 9000, "noise": 0.4}, {"value": 3.3, "times": 9000, "noise": 0.4},
+        {"value": 0, "times": 9000, "noise": 0.4}, {"value": 3.3, "times": 9000, "noise": 0.4}
+      ]}},
+      "expect": {"rests": [{"near": 0, "by": 0.02}, {"near": 3.3, "by": 0.02}], "between": [1.1, 2.2]}
+    },
+    {
+      "name": "one short pulse in a long quiet line",
+      "apart": 0.1,
+      "channels": {"V": {"samples": [
+        {"value": 5, "times": 150000, "noise": 0.1}, {"value": 0, "times": 9}, {"value": 5, "times": 50000, "noise": 0.1}
+      ]}},
+      "expect": {"rests": [0, {"near": 5, "by": 0.01}], "between": [1.7, 3.3]}
+    },
+    {
+      "name": "a swing too small for the scale still has two levels",
+      "apart": 0.05,
+      "channels": {"I": {"samples": [{"value": 0.01, "times": 500}, {"value": 0.016, "times": 500}]}},
+      "expect": {"rests": [0.01, 0.016], "between": [0.012, 0.014]}
+    },
+    {
+      "name": "both sides of zero, with whole steps",
+      "apart": 0.3,
+      "channels": {"RS232": {"samples": [{"value": -11.6, "times": 100}, {"value": 12.2, "times": 100}, {"value": -11.6, "times": 100}]}},
+      "expect": {"rests": [-11.6, 12.2], "between": [-3.5, 4.5]}
+    },
+    {
+      "name": "hundreds of volts, in tens",
+      "apart": 7,
+      "channels": {"V": {"samples": [{"value": 0, "times": 100}, {"value": 400, "times": 100}]}},
+      "expect": {"rests": [0, 400], "between": [130, 270]}
+    },
+    {
+      "name": "a channel that keeps one value",
+      "apart": 0.1,
+      "channels": {"V": {"samples": [{"value": 3.3, "times": 1000}]}},
+      "expect": {"rests": null}
+    }
+  ]
+}

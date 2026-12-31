@@ -39,7 +39,7 @@ pub fn worked<F: Output>(
     progress: &dyn Progress,
     out: &mut F,
 ) -> Result<Header, Error> {
-    let out_of = taken_out(&mut input, &change.remove)?;
+    let out_of = taken_out(&mut input, change)?;
     let stop = progress.stop();
     // The recording once more, without what is taken out.
     let again = || {
@@ -142,9 +142,10 @@ fn operands(header: &Header, added: &[Derived], digital: &[Crossed]) -> Vec<usiz
     taken
 }
 
-/// Takes the channels `names` out of those worked out from `input`'s own. Gives those of them that it
-/// stores, which are left out as it's written.
-fn taken_out(input: &mut Input, names: &[String]) -> Result<Vec<usize>, Error> {
+/// Takes the channels that `change` removes out of those worked out from `input`'s own. Gives those of
+/// them that it stores, which are left out as it's written.
+fn taken_out(input: &mut Input, change: &Change) -> Result<Vec<usize>, Error> {
+    let names = &change.remove;
     let mut stored = Vec::new();
     if names.is_empty() {
         return Ok(stored);
@@ -155,7 +156,11 @@ fn taken_out(input: &mut Input, names: &[String]) -> Result<Vec<usize>, Error> {
         let worked = |c: &ChannelHeader| c.name == *name && c.shaping.levels.is_some();
         if let Some(c) = input.header.channels.iter().position(worked) {
             stored.push(c);
-            header.channels.retain(|c| c.name != *name);
+            // The sidecar may go on naming one that is made again.
+            let again = |d: &Derive| d.is_digital() && d.name == *name;
+            if !change.add.iter().any(again) {
+                header.channels.retain(|c| c.name != *name);
+            }
             continue;
         }
         let derived = &mut input.recording.derived;

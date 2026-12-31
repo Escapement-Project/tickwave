@@ -1,10 +1,12 @@
 //! The persistence views of a recording as the reader has them: those its file gives, those set up
 //! since, the one that shows, and what of them is something to save.
 
+use serde::{Deserialize, Serialize};
+
 use super::{Anchor, Holds, Persistence, SpanOf, Usual};
 
 /// A view, and how it opened.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct View {
     pub table: Persistence,
     /// None for one that had been changed by then.
@@ -55,8 +57,6 @@ pub struct Views {
     /// By its id, as is `last`, the one that showed before.
     shown: Option<String>,
     last: Option<String>,
-    /// The one taken away last, and the place it had.
-    gone: Option<(usize, View)>,
     filed: Vec<Persistence>,
 }
 
@@ -175,8 +175,7 @@ impl Views {
         let id = match there {
             Some(view) => view.table.id.clone(),
             None => {
-                let gone = self.gone.iter().map(|(_, v)| &v.table);
-                let all = self.list.iter().map(|v| &v.table).chain(gone);
+                let all = self.list.iter().map(|v| &v.table);
                 let taken: Vec<&str> = all.chain(&self.filed).map(|t| t.id.as_str()).collect();
                 let room = self.list.len() < super::PERSISTENCES_AT_MOST;
                 let Some(mut table) = holds.made(at, Usual::Between(1), &taken).filter(|_| room)
@@ -192,24 +191,28 @@ impl Views {
         self.show(Some(&id))
     }
 
-    /// Takes the view that shows away, for the timeline. It, until `undo` or the next one goes.
-    pub fn take_away(&mut self) -> Option<&View> {
-        let place = self.place(self.shown.as_deref()?)?;
-        let view = self.list.remove(place);
-        (self.shown, self.last) = (None, None);
-        Some(&self.gone.insert((place, view)).1)
+    /// Takes the view that shows away, for the timeline. Whether one did.
+    pub fn take_away(&mut self) -> bool {
+        let shown = self.shown.as_deref().and_then(|id| self.place(id));
+        if let Some(place) = shown {
+            self.list.remove(place);
+            (self.shown, self.last) = (None, None);
+        }
+        shown.is_some()
     }
 
-    /// Puts the view taken away last back in its place, and shows it.
-    pub fn undo(&mut self) {
-        let Some((place, view)) = self.gone.take() else {
-            return;
-        };
-        let id = view.table.id.clone();
-        if self.place(&id).is_none() {
-            self.list.insert(place.min(self.list.len()), view);
+    /// Has the views that a change left be as they were before it, `then`: `left` are the ids of those it
+    /// left, and any opened since stay. One that comes back, or is as it was again, is shown.
+    pub fn put_back(&mut self, then: Vec<View>, left: &[String]) {
+        let had = std::mem::replace(&mut self.list, then);
+        let back = (self.list.iter()).find(|v| !had.iter().any(|h| h.table == v.table));
+        let shown = back.map(|v| v.table.id.clone()).or(self.shown.clone());
+        for view in had {
+            if self.place(&view.table.id).is_none() && !left.contains(&view.table.id) {
+                self.list.push(view);
+            }
         }
-        self.show(Some(&id));
+        self.show(shown.as_deref());
     }
 
     /// Takes the view that shows at `at` instead: its window is to come, unless it's another edge
@@ -386,20 +389,32 @@ mod tests {
         }
     }
 
-    /// One taken away comes back whole, where it was; and is something to save where the file has it.
+    /// A change taken back, and made again: the view it was of is as it was, with the home it had, in its
+    /// place, and shows; one opened since stays; the timeline shows where the one that showed goes.
     #[test]
-    fn undo_puts_a_view_back() {
+    fn a_change_taken_back_leaves_what_was_opened_since() {
         let mut views = Views::default();
-        views.read(vec![table("C"), table("D"), table("E")]);
-        views.show(Some("D-rises"));
+        views.read(vec![table("C"), table("D")]);
+        views.show(Some("C-rises"));
+        let before = views.list().to_vec();
         views.look((-3, 9));
-        let was = views.shown().unwrap().clone();
-        assert_eq!(views.take_away(), Some(&was));
-        assert!(views.shown().is_none() && views.unsaved());
-        assert_eq!(views.written(), [table("C"), table("E")]);
-        views.undo();
-        assert_eq!(views.shown(), Some(&was));
+        let looked = views.list().to_vec();
+        views.take_away();
+        let after = views.list().to_vec();
+        let left = |of: &[View]| of.iter().map(|v| v.table.id.clone()).collect::<Vec<_>>();
+        views.lay(&holds(), &at("E", Edge::Rise), None);
+        views.measured(Usual::Between(10));
+
+        views.put_back(looked.clone(), &left(&after));
         assert_eq!(ids(&views), ["C-rises", "D-rises", "E-rises"]);
+        assert_eq!(views.shown(), Some(&looked[0]));
+        views.put_back(before.clone(), &left(&looked));
+        assert_eq!(views.shown(), Some(&before[0]));
+        assert!(!views.unsaved());
+
+        views.put_back(after, &left(&looked));
+        assert_eq!(ids(&views), ["D-rises", "E-rises"]);
+        assert!(views.shown().is_none() && views.unsaved());
     }
 
     /// A file has a view set up later after those it had, whatever the order they were set up in.

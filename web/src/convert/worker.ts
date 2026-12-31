@@ -119,7 +119,8 @@ async function answer(m: ToWorker): Promise<void> {
         along: i.along,
       }));
       const started = performance.now();
-      const out = merge(JSON.stringify({ inputs, ...m.settings }));
+      // `site/landing.ts` puts what the open recording's hand-written file holds in the merge.
+      const out = merge(JSON.stringify({ inputs, ...m.settings, byPage: true }));
       const file = out.file;
       const report = JSON.parse(out.report) as string[];
       out.free();

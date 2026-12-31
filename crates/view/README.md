@@ -138,7 +138,8 @@ columns, edges, gaps, lost spans and samples, `edges`, `edge_count`, `known`, `r
 statistics, and the probe's and the cursors' reads. A read of a span asks the channel's data over
 the span moved back, and nothing is resampled. A move leaves a channel's source's ticks as they are.
 A channel moved before tick 0 reaches below it, and `length` and `extent` reach the latest moved
-end. An annotation on one moved channel moves with it, and one on none or several stays. A move
+end. An annotation moves with its channels where they all move alike, as `moved_with` has it: one that
+measures a channel goes with that one, and one on no channel moves where every channel does. A move
 replaces the one the recording had, so `moved(&[])` reads it unmoved again.
 `testdata/view/shaped.json` holds its reads to the web's.
 

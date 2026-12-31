@@ -16,6 +16,15 @@
   mean over each row's own time, or its charge. For a power that's its energy, and for anything else its
   integral. A charge, an energy or an integral also has its sum over all the rows, and the time between two
   wires can be sorted by it. What you copy or save has the figure as a column.
+- **Undo and redo.** Ctrl+Z takes back your last change to what Save would write, and Ctrl+Shift+Z makes it
+  again (Cmd on a Mac). Both are under the recording's name.
+- Take a note, a decoder or a row away, or trim a channel, and a line says so for 8 seconds with Undo beside
+  it.
+- **A digital channel from an analog one.** Right-click the trace, or press + Row, and set two levels on it.
+  The row under it shows the edges they give as you drag. Point at an edge, and you see the sample that
+  made it. **Change its levels…** in the channel's menu opens the levels again.
+- **A note goes with its channels.** While you're shaping a capture, a note on several channels moves once
+  you've moved them all by the same time.
 
 ### On the web
 
@@ -23,6 +32,7 @@
 - A view in an article has Open in tickwave before it's opened, too, beside Open.
 - Dragging and zooming a recording with a hundred channels or more goes smoother, and the line over a view
   counts them where it named every one.
+- Leaving the page while a change is still going into the sidecar asks first.
 
 ### The native viewer
 
@@ -35,6 +45,7 @@
   about to press stays where it is while they are read.
 - A note on a decoded item doesn't lose its place while the notes are read again.
 - The strip over a recording that's still being written no longer jumps as it fills up.
+- A merge that is made again keeps the rows of channels worked out from others.
 
 ### Decoders
 
@@ -47,6 +58,10 @@
 - **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down
   to 0.8 V. So you can decode a line that you recorded with an analog channel, list its edges and time
   them. It takes a `--sensor`'s channel too, a `--power`'s or a `--difference`'s.
+- **`merge` takes your notes along,** and each recording's decoders, overlays and persistence views. Where
+  two recordings use one name, the later one's gets its file's name in front. What has no place in the
+  merged recording stays behind, and `merge` says how much that was and why.
+- `merge` takes the sidecar beside a recording before the one inside it, as opening the recording does.
 - `bundle` with very many notes is several times faster on a processor with several cores.
 
 ### Recordings and sidecars
@@ -64,13 +79,23 @@
   for words of your own, and `ChannelRow::of` takes them. `SmallRecording::of` draws the channels you name.
 - **`desktop`.** With the `buttons` feature, `raise_buttons` gives a window the buttons that tickwave's own
   viewer has.
+  for words of your own, and `ChannelRow::of` takes them.
+  For an Undo of your own, `Lays` has `kept` and `put_back`, and `Decode` has `take_recipe` and `row_of`.
+  `Graph::two_levels` shows the form for a digital channel, and `TwoLevels` holds it. `RowWay` has `Digital`
+  and `Levels`, and `ShapeState::set_follows` has one channel move with another.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
 - `format`'s `bundle::bundled_tail_on` takes the threads to compress on, and says after each part of the
   annotations how many are done.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
-  `derive::resolve` leaves those out, and `derive::levels` checks them.
-- **`look`.** `names` says what the channels of a recording show under.
+  `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
+  other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back, and
+  `Input` has the sidecar `beside` a recording. `Note` has other variants.
+- **`look`.** `Crossings` reads what a digital channel made from an analog one would show, without making
+  it: its trace over some columns, its edges, and how many it has. `rests` gives the two values that the
+  analog channel rests at, for the levels to lie between. `names` says what the channels of a recording
+  show under.
 - **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
+- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved.
 
 ## v0.4.0
 

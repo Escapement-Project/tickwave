@@ -304,14 +304,15 @@ fn the_page_scrolls_back_up_to_it() {
     }
 }
 
-/// How far the page has scrolled once it is where a press had it go.
+/// How far the page has scrolled once it is where a press or the wheel had it go.
 fn scrolled_there(h: &mut Harness<'_, Page>) -> f32 {
     let t = Instant::now();
-    let mut last = 0.0;
+    let (mut last, mut still) = (0.0, 0);
     loop {
         frames(h, 1);
         let now = h.state().scrolled;
-        if now > 0.0 && now == last {
+        still = if now == last { still + 1 } else { 0 };
+        if now > 0.0 && still == 4 {
             return now;
         }
         last = now;
@@ -328,7 +329,7 @@ fn one_that_grows_is_brought_in_again() {
         h.run_steps(2);
         let on = words(&h, 0).center();
         click(&mut h, on);
-        let was = scrolled_there(&mut h);
+        let mut was = scrolled_there(&mut h);
         if scrolls {
             h.event(Event::PointerMoved(pos2(990.0, 300.0)));
             h.event(Event::MouseWheel {
@@ -338,14 +339,15 @@ fn one_that_grows_is_brought_in_again() {
                 source: egui::MouseWheelSource::Wheel,
                 modifiers: Modifiers::NONE,
             });
+            frames(&mut h, 4);
+            was = scrolled_there(&mut h);
         }
-        frames(&mut h, 15);
         h.state_mut().articles[0].height(Some(680.0));
         frames(&mut h, 40);
         let (to, view) = (h.state().scrolled, h.state().at[0]);
         assert_eq!(view.height(), 680.0);
         match scrolls {
-            true => assert!((to - (was - 90.0)).abs() < 1.0, "{was} {to}"),
+            true => assert_eq!(to, was, "it stays where the wheel had it"),
             false => assert!(view.bottom() < 693.0, "{view:?}"),
         }
     }

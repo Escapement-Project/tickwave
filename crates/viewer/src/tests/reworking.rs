@@ -2,6 +2,7 @@
 //! all else as it stood, in no file until Save makes one; the file that was opened is never written
 //! to, and Discard shows that again.
 
+mod digital;
 mod linked;
 
 use std::path::{Path, PathBuf};
@@ -894,10 +895,10 @@ fn one_saved_from_a_capture_can_be_shaped_again_after_discard() {
     assert!(s.capture().stage.shaping().is_some());
 }
 
-/// `+ Row` offers one where the recording has a channel with a unit, wherever it is read from, and says
-/// why not of one that is being written.
+/// `+ Row` offers one where the recording has an analog channel, wherever it is read from, and says why
+/// not of one that is being written. Of channels without units only a digital one can be made.
 #[test]
-fn it_is_offered_of_a_finished_recording_with_units() {
+fn it_is_offered_of_a_finished_recording_with_analog_channels() {
     const ENTRY: &str = "A channel worked out from others…";
     let offered = |app: &mut App, ctx: &Context| {
         press(app, ctx, "+ Row");
@@ -915,7 +916,9 @@ fn it_is_offered_of_a_finished_recording_with_units() {
     let (ctx, mut made) = super::saving::shaped(&data().join("import/demo-analog.sr"), &to);
     press(&mut made, &ctx, "Save");
     saved(&mut made, &ctx);
-    assert_eq!(offered(&mut made, &ctx), None, "it states no units");
+    assert_eq!(offered(&mut made, &ctx), Some(None));
+    press(&mut made, &ctx, "A channel worked out from others…");
+    comes(&mut made, &ctx, "Set its levels");
 
     let mut growing = super::following::Window::new();
     let why = offered(&mut growing.app, &growing.ctx);

@@ -69,7 +69,7 @@ fn merged(dir: &tempfile::TempDir) -> PathBuf {
     });
     let open = || inputs.iter().map(|i| i.carrying(None)).collect();
     let to = dir.path().join("merged.tickwave");
-    let mut out = fs::File::create(&to).unwrap();
+    let mut out = fs::File::create_new(&to).unwrap();
     merge::merge(&open, &merge::Settings::default(), &Quiet, &mut out).unwrap();
     to
 }

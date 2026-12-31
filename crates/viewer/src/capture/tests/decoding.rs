@@ -289,7 +289,8 @@ fn decoders_that_cant_be_written_say_why() {
     let mut capture = Scene::open(recording, None, egui::vec2(1600.0, 900.0));
     assert!(matches!(capture.annotating.editing, Editing::Idle));
     let ctx = capture.ctx.clone();
-    capture.write_recipe(&ctx, Err("the recipe: a value TOML can't hold".into()));
+    let why = "the recipe: a value TOML can't hold";
+    capture.change_document(&ctx, Change::Decoders(Err(why.into())));
     let says = "The decoders' change can't go into the sidecar: the recipe: a value TOML \
                 can't hold";
     let t = Instant::now();
