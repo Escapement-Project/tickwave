@@ -15,12 +15,10 @@ use escapement_tickwave_view::readouts::{
     NiceStep, Unit, format_scaled, nice_step, prefixed_units, rational, round_at, unit_for,
 };
 
-use crate::viewer::{Alone, Viewer};
+use crate::viewer::{Alone, STOPPED, Viewer};
 
 /// For how long the levels hold still before their edges are counted, in seconds.
 const HOLDS: f64 = 0.25;
-/// What the row says whose reading ended without anything.
-const STOPPED: &str = "The reader stopped.";
 
 /// The form that makes a digital channel from an analog one, which the host keeps for as long as it's
 /// open (`Graph::two_levels`).

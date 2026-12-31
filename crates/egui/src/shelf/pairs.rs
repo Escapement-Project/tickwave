@@ -36,12 +36,7 @@ use super::rows::Key;
 use super::table::is_wire;
 use super::trace::Traces;
 use crate::graph::Shown;
-use crate::viewer::{Alone as Thread, Facts, Stage, Viewer};
-
-/// Of a recording still written, the pairs are read again after this many seconds, or this many
-/// times as long as the last reading took.
-const AGAIN: f64 = 1.0;
-const AGAIN_TIMES: f64 = 4.0;
+use crate::viewer::{Alone as Thread, Facts, STOPPED, Stage, Viewer, again};
 
 /// What the pairs are read of.
 pub(super) struct Source<'s> {
@@ -181,7 +176,7 @@ impl Reading {
                 self.stage = Stage::Ended;
                 if !self.done() {
                     // A thread that couldn't start isn't asked for in every frame.
-                    (self.failed, read) = (Some("The reader stopped.".into()), true);
+                    (self.failed, read) = (Some(STOPPED.into()), true);
                 }
             }
             None => {}
@@ -614,7 +609,7 @@ impl Pairs {
             let fails = coming.unread.is_some() && self.next.is_empty();
             if coming.done() || (coming.pairs.is_some() || fails) && !grown {
                 let time = ui.input(|i| i.time);
-                self.again = time + (AGAIN_TIMES * (time - coming.since)).max(AGAIN);
+                self.again = again(coming.since, time, false);
                 self.now = self.coming.take();
                 read = true;
             }

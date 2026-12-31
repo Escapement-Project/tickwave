@@ -16,14 +16,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
 
 use crate::palette::Palette;
-use crate::viewer::{Alone, RETRY, Viewer, insist, passes};
-
-/// Of a recording still written, the pulses are gone over again after this many seconds, or this many
-/// times as long as that took.
-const AGAIN: f64 = 1.0;
-const AGAIN_TIMES: f64 = 4.0;
-/// What a row says whose reading ended without anything.
-const STOPPED: &str = "The reader stopped.";
+use crate::viewer::{Alone, STOPPED, Viewer, again, insist, passes};
 
 /// The digital channels with a row of how long each of their pulses lasts, which the host keeps between
 /// frames (`Graph::lengths`).
@@ -287,8 +280,7 @@ impl Of {
                 return;
             };
             let (is, unread) = is.unwrap_or_else(|| (Err(STOPPED.to_owned()), false));
-            let least = if unread { RETRY } else { AGAIN };
-            self.again = now + (AGAIN_TIMES * (now - reading.since)).max(least);
+            self.again = again(reading.since, now, unread);
             self.whole = Some(Whole {
                 of: reading.of,
                 length: reading.length,

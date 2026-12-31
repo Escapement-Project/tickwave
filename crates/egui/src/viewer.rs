@@ -45,7 +45,7 @@ mod picture;
 mod small;
 
 #[cfg(feature = "decode")]
-pub(crate) use alone::{Alone, Stage, insist};
+pub(crate) use alone::{Alone, STOPPED, Stage, again, insist};
 #[cfg(feature = "decode")]
 pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead};
 #[cfg(feature = "decode")]
