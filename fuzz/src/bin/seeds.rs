@@ -318,13 +318,13 @@ fn stem(p: &Path) -> String {
     p.file_stem().unwrap().to_string_lossy().into_owned()
 }
 
-/// A recording of what FORMAT.md's revision added: a phase and runs at phases of their own, a
-/// subtraction beside a product, annotation parts of two generators, and a re-cut with parts
-/// that stand alone.
+/// A recording of what FORMAT.md's revisions added: a phase and runs at phases of their own, a
+/// subtraction beside a product, a channel with levels, annotation parts of two generators, and a
+/// re-cut with parts that stand alone.
 fn revision() -> Vec<u8> {
     use escapement_tickwave_format::header::{
         AnalogCoding, Declaration, DeclaredChannel, DeclaredKind, Derived, Exact, IntCoding,
-        SourceFormat, SourceHeader,
+        Levels, Shaping, SourceFormat, SourceHeader,
     };
     use escapement_tickwave_format::model::Ratio;
     use escapement_tickwave_format::recut::Recutter;
@@ -341,10 +341,17 @@ fn revision() -> Vec<u8> {
         )
         .with_source_name(name.to_lowercase())
     };
+    let levels = Levels {
+        of: "D".into(),
+        low: "-0.05".into(),
+        high: "-0.05".into(),
+    };
+    let rx = DeclaredChannel::new("RX".into(), DeclaredKind::digital(false))
+        .with_shaping(Shaping::default().with_levels(Some(levels)));
     let timebase = Ratio::integer(1000).unwrap();
     let d = Declaration::new(
         timebase,
-        vec![analog("V"), analog("I")],
+        vec![analog("V"), analog("I"), rx],
         vec![SourceHeader::new(
             SourceFormat::Other("seeds".into()),
             timebase,
@@ -367,6 +374,9 @@ fn revision() -> Vec<u8> {
         for i in 0..100u64 {
             w.sample(0, i % 4096).unwrap();
             w.sample(1, (3 * i) % 4096).unwrap();
+            if i == 25 {
+                w.edge(2, tick + 59).unwrap();
+            }
             if i % 10 == 0 {
                 let t = tick + i as i64 * 7 / 3;
                 for (g, id) in [("verge", "m"), ("swd", "p")] {
@@ -382,7 +392,7 @@ fn revision() -> Vec<u8> {
     }
     let mut file = w.take_output();
     let finish = Finish::default().with_bundle(Some(Bundle::generated("rev".into())));
-    file.extend(w.finish(1200, &[], finish).unwrap().tail);
+    file.extend(w.finish(1200, &[1200], finish).unwrap().tail);
     // Again through a re-cut, which takes a channel's items a block at a time: its annotations
     // as parts that stand alone.
     let mut r = Recutter::new(WriteOptions::default().with_level(1));

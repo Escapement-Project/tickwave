@@ -1168,6 +1168,16 @@ struct Common {
     /// `D=DP,DN`.
     #[arg(long = "difference", value_name = "NAME=CHANNEL,CHANNEL", value_parser = difference)]
     differences: Vec<Derive>,
+    /// Add a digital channel worked out from an analog one, as `<name>=<channel>:<low>..<high>`:
+    /// `RX=V:0.8V..2V` is high once V is at 2 V or over, until it is at 0.8 V or under. One level
+    /// alone, `RX=V:1.5V`, is both. A level takes a unit, or is in the channel's own. The channel
+    /// can be a --sensor's, a --power's or a --difference's, and it stays as it was recorded.
+    #[arg(
+        long = "digital",
+        value_name = "NAME=CHANNEL:LOW..HIGH",
+        value_parser = digital
+    )]
+    digitals: Vec<Derive>,
 }
 
 /// `<name>=<channel>:<output>=<reading>`, with `,0=<output>` after it or not. A channel's name can
@@ -1218,6 +1228,27 @@ fn difference(s: &str) -> Result<Derive, String> {
     let (name, from) = two(s)?;
     let rule = Rule::Difference { from };
     Ok(Derive { name, rule })
+}
+
+/// `<name>=<channel>:<low>..<high>`, or one level alone for both. A channel's name can hold a `:` or
+/// a `=`, as in `sensor`.
+fn digital(s: &str) -> Result<Derive, String> {
+    let read = || {
+        let (name, rest) = s.split_once('=')?;
+        let (from, levels) = rest.rsplit_once(':')?;
+        let (low, high) = levels.split_once("..").unwrap_or((levels, levels));
+        (![name, from, low, high].contains(&"")).then(|| Derive {
+            name: name.to_owned(),
+            rule: Rule::Levels {
+                from: from.to_owned(),
+                low: low.to_owned(),
+                high: high.to_owned(),
+            },
+        })
+    };
+    read().ok_or_else(|| {
+        format!("expected <name>=<channel>:<low>..<high>, such as RX=V:0.8V..2V, got {s:?}")
+    })
 }
 
 fn pair(s: &str) -> Result<(String, String), String> {

@@ -1,21 +1,27 @@
 //! A recording written again with channels worked out from its own added, or some of those taken
-//! out. What it stores, its axis and its sidecar stay as they are. Its content id covers the
-//! channels worked out, so it's a new one, which the sidecar then names.
+//! out. What it stores, its axis and its sidecar stay as they are, but for a digital channel worked
+//! out, which it stores after the others. Its content id covers the channels worked out, so it's a
+//! new one, which the sidecar then names.
+
+use std::collections::HashSet;
 
 use escapement_tickwave_format::annotations::{self, Included};
 use escapement_tickwave_format::encode::Options;
-use escapement_tickwave_format::header::{Derived, Header};
+use escapement_tickwave_format::header::{ChannelHeader, Derived, Header};
+use escapement_tickwave_format::model::Recording;
 
 use super::trim::{Output, Sidecar, bundle};
 use super::{Error, Input, InputMap, copying, encoded, halt};
-use crate::convert::Progress;
+use crate::convert::{Progress, stoppable};
 use crate::derive::{self, Derive};
+use crate::thresholds::Crossed;
 
 /// What to change of the channels worked out from a recording's own.
 #[derive(Clone, Debug, Default)]
 pub struct Change {
     pub add: Vec<Derive>,
-    /// Those to take out, by name.
+    /// Those to take out, by name: of those the recording stores, only a digital one that says what
+    /// it was worked out from.
     pub remove: Vec<String>,
     /// Only the channels that those added are worked out from come along, and no sidecar: a small
     /// recording, for a picture of what they come to.
@@ -33,17 +39,28 @@ pub fn worked<F: Output>(
     progress: &dyn Progress,
     out: &mut F,
 ) -> Result<Header, Error> {
-    taken_out(&mut input, &change.remove)?;
-    let added = derive::of_recording(&input.recording, &change.add)?;
+    let out_of = taken_out(&mut input, &change.remove)?;
+    let stop = progress.stop();
+    // The recording once more, without what is taken out.
+    let again = || {
+        let mut recording = input.check.recording()?;
+        let stays = |name: &String| !change.remove.contains(name);
+        recording.channels.retain(|c| stays(&c.name));
+        recording.derived.retain(|d| stays(&d.name));
+        Ok::<_, Error>(stoppable(recording, &stop))
+    };
+    let digital = Crossed::of(&again, &change.add)?;
+    let added = derive::of_recording(&again()?, &change.add)?;
     if change.alone {
         input.bundled = None;
         input.recording.derived.clear();
     }
     let taken: Vec<usize> = match change.alone {
-        true => operands(&input.header, &added),
-        false => (0..input.recording.channels.len()).collect(),
+        true => operands(&input.header, &added, &digital),
+        false => (0..input.recording.channels.len())
+            .filter(|c| !out_of.contains(c))
+            .collect(),
     };
-    let stop = progress.stop();
     let mut copied = Vec::new();
     for (to, &c) in taken.iter().enumerate() {
         // A damaged block is refused as itself, before anything is written.
@@ -73,6 +90,14 @@ pub fn worked<F: Output>(
     let mut at = 0..;
     (recording.channels).retain(|_| at.next().is_some_and(|c| taken.contains(&c)));
     recording.derived.extend(added);
+    for c in &mut recording.channels {
+        // One added under the same name isn't what it was worked out from.
+        (c.shaping.levels).take_if(|levels| change.remove.contains(&levels.of));
+    }
+    for d in &digital {
+        recording.channels.push(d.channel(again()?));
+    }
+    without_lost(&mut recording);
     let header = encoded(recording, copied, options, progress, out)?;
     if let Some(sidecar) = sidecar {
         let files = sidecar.files(name, stem, header.content_id);
@@ -81,10 +106,23 @@ pub fn worked<F: Output>(
     Ok(header)
 }
 
-/// The channels that `added` are worked out from, with the least of the others that a recording on
-/// the same axis holds: one of each source, and one that starts where it does.
-fn operands(header: &Header, added: &[Derived]) -> Vec<usize> {
-    let needed = |name: &String| added.iter().any(|d| d.operands.contains(name));
+/// Leaves out what a digital channel of `recording` says it was worked out from where that isn't in
+/// it.
+fn without_lost(recording: &mut Recording) {
+    let names = (recording.channels.iter().map(|c| &c.name))
+        .chain(recording.derived.iter().map(|d| &d.name));
+    let has: HashSet<String> = names.cloned().collect();
+    for c in &mut recording.channels {
+        c.shaping.levels.take_if(|levels| !has.contains(&levels.of));
+    }
+}
+
+/// The channels that `added` and `digital` are worked out from, with the least of the others that a
+/// recording on the same axis holds: one of each source, and one that starts where it does.
+fn operands(header: &Header, added: &[Derived], digital: &[Crossed]) -> Vec<usize> {
+    let needed = |name: &String| {
+        added.iter().any(|d| d.operands.contains(name)) || digital.iter().any(|d| d.reads(name))
+    };
     let all = 0..header.channels.len();
     let mut taken = Vec::from_iter(all.clone().filter(|&c| needed(&header.channels[c].name)));
     let mut with = |of: &dyn Fn(usize) -> bool| {
@@ -104,24 +142,34 @@ fn operands(header: &Header, added: &[Derived]) -> Vec<usize> {
     taken
 }
 
-/// Takes the channels `names` out of those worked out from `input`'s own.
-fn taken_out(input: &mut Input, names: &[String]) -> Result<(), Error> {
+/// Takes the channels `names` out of those worked out from `input`'s own. Gives those of them that it
+/// stores, which are left out as it's written.
+fn taken_out(input: &mut Input, names: &[String]) -> Result<Vec<usize>, Error> {
+    let mut stored = Vec::new();
     if names.is_empty() {
-        return Ok(());
+        return Ok(stored);
     }
-    let before = problems(input);
+    let before = problems(input, &input.header);
+    let mut header = input.header.clone();
     for name in names {
+        let worked = |c: &ChannelHeader| c.name == *name && c.shaping.levels.is_some();
+        if let Some(c) = input.header.channels.iter().position(worked) {
+            stored.push(c);
+            header.channels.retain(|c| c.name != *name);
+            continue;
+        }
         let derived = &mut input.recording.derived;
         let Some(at) = derived.iter().position(|d| d.name == *name) else {
             return Err(Error::NotWorkedOut(name.clone()));
         };
         derived.remove(at);
-        input.header.derived.retain(|d| d.name != *name);
+        header.derived.retain(|d| d.name != *name);
     }
-    let mut new = problems(input);
+    let mut new = problems(input, &header);
+    input.header.derived = header.derived;
     new.retain(|why| !before.contains(why));
     match new.is_empty() {
-        true => Ok(()),
+        true => Ok(stored),
         false => Err(Error::StillNamed {
             names: names.join(" and "),
             why: new.join("; "),
@@ -129,8 +177,8 @@ fn taken_out(input: &mut Input, names: &[String]) -> Result<(), Error> {
     }
 }
 
-/// What is wrong with `input`'s sidecar.
-fn problems(input: &Input) -> Vec<String> {
+/// What is wrong with `input`'s sidecar beside a recording of `header`.
+fn problems(input: &Input, header: &Header) -> Vec<String> {
     let Some(files) = &input.bundled else {
         return Vec::new();
     };
@@ -141,7 +189,7 @@ fn problems(input: &Input) -> Vec<String> {
         .filter(|(name, _)| *name != named)
         .map(|(name, text)| Included { name, text })
         .collect();
-    annotations::resolve(&files[named], &included, &input.header, None)
+    annotations::resolve(&files[named], &included, header, None)
         .err()
         .unwrap_or_default()
 }

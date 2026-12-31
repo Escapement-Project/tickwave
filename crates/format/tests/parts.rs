@@ -821,7 +821,7 @@ fn parts_without_a_bundle_or_a_generator_file_are_refused() {
         &mut swapped,
         0,
         &payload,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     let footer = Footer::parse_file(&swapped).unwrap();
     assert_eq!(
@@ -910,7 +910,7 @@ fn a_record_no_part_covers_is_refused_at_the_footer() {
         &mut uncovered,
         0,
         &payload,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     // At random the file reads, without the record.
     Footer::parse_file(&uncovered).unwrap();
@@ -1062,7 +1062,7 @@ fn a_bundled_generator_file_is_its_first_line_alone_naming_each_key_once() {
             &mut out,
             0,
             &payload,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
         out
     };

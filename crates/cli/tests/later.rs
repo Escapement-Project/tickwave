@@ -106,7 +106,7 @@ fn with_record(file: &[u8], kind: u8, auxiliary: bool) -> Vec<u8> {
         &mut out,
         0,
         &payload,
-        escapement_tickwave_format::header::Preamble::stating(&[]),
+        escapement_tickwave_format::header::Preamble::stating(&[], &[]),
     );
     out
 }
@@ -323,7 +323,7 @@ fn a_later_minor_version_is_read_and_refused_by_every_rewriting_tool() {
     );
     assert_eq!(
         refusal("bundling"),
-        "the file is format 1.2, newer than this tool's 1.1: bundling would drop what it adds"
+        "the file is format 1.3, newer than this tool's 1.2: bundling would drop what it adds"
     );
     // Its own minor version and earlier are written again.
     recut(&with_minor(&plain(), 0)).unwrap();

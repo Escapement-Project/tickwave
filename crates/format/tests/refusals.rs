@@ -960,7 +960,7 @@ fn bundling_a_record_that_is_not_the_footers_is_refused() {
             &mut wrong,
             0,
             &payload,
-            escapement_tickwave_format::header::Preamble::stating(&[]),
+            escapement_tickwave_format::header::Preamble::stating(&[], &[]),
         );
         let record = &wrong[..wrong.len() - 24];
         let err = bundled_tail(

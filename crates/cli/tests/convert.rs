@@ -188,6 +188,66 @@ fn channels_worked_out_at_conversion_verify_against_the_capture() {
     assert!(ok, "{err}");
 }
 
+/// Digital channels worked out from an analog one and from a sensor's: `info` says what each is of,
+/// and the recording verifies against its capture, alone and merged, but for them, which the capture
+/// doesn't hold. One takes the name that the capture gives the channel it's of.
+#[test]
+fn a_digital_channel_worked_out_at_conversion_is_not_asked_of_the_capture() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let [out, other, merged] = ["out", "other", "merged"].map(|f| file(&format!("{f}.tickwave")));
+    let capture = data("saleae/session50-cut");
+    let capture = capture.to_str().unwrap();
+    let (ok, _, err) = tickwave(
+        &[
+            &["convert", "saleae", capture, "-o", &out][..],
+            &["--channel", "analog_1=A:B", "--sensor", "I=A:B:100mV=1mA"],
+            &[
+                "--digital",
+                "analog_1=A:B:800 mV..2V",
+                "--digital",
+                "On=I:0.01",
+            ],
+            &["--keep", "10us.."],
+        ]
+        .concat(),
+    );
+    assert!(ok, "{err}");
+    let (_, says, _) = tickwave(&["info", &out]);
+    let digital: Vec<_> = (says.lines().map(str::trim))
+        .filter_map(|l| l.split_once(" edges, ")?.1.split_once(", starts"))
+        .map(|(of, _)| of)
+        .collect();
+    assert_eq!(
+        digital,
+        [
+            "from A:B: high from 2 V, low from 0.8 V",
+            "from I: high from 0.01 A, low below it",
+        ]
+    );
+    let dump = data("import/demo-logic.vcd");
+    for args in [
+        &["convert", "vcd", dump.to_str().unwrap(), "-o", &other][..],
+        &["merge", &out, &other, "-o", &merged, "--align", "2=0"],
+    ] {
+        let (ok, _, err) = tickwave(args);
+        assert!(ok, "{err}");
+    }
+    for (file, against) in [
+        (&out, &[capture][..]),
+        (&merged, &[capture, &other]),
+        (&merged, &[&out, &other]),
+    ] {
+        let mut args = vec!["verify", file];
+        args.extend(against.iter().flat_map(|a| ["--against", a]));
+        let (ok, _, err) = tickwave(&args);
+        assert!(ok, "{args:?}: {err}");
+        for of in ["analog_1 is worked out from A:B", "On is worked out from I"] {
+            assert_eq!(err.contains(of), against[0] == capture, "{of}: {err}");
+        }
+    }
+}
+
 #[test]
 fn a_channel_to_work_out_that_reads_as_none_is_refused_with_its_form() {
     for (flag, given, form) in [
@@ -213,6 +273,8 @@ fn a_channel_to_work_out_that_reads_as_none_is_refused_with_its_form() {
         ),
         ("--power", "P=VDD", "<name>=<channel>,<channel>"),
         ("--difference", "=DP,DN", "<name>=<channel>,<channel>"),
+        ("--digital", "RX=V", "<name>=<channel>:<low>..<high>"),
+        ("--digital", "RX=V:0.8V..", "<name>=<channel>:<low>..<high>"),
     ] {
         let (ok, _, err) = tickwave(&["convert", "vcd", "x.vcd", "-o", "y", flag, given]);
         assert!(!ok, "{flag} {given}");

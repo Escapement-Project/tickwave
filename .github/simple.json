@@ -146,7 +146,7 @@
   "crates/import/src/csv.rs Sheet::read": 107,
   "crates/import/src/merge.rs anchored": 84,
   "crates/import/src/merge.rs choose": 239,
-  "crates/import/src/merge.rs expected": 252,
+  "crates/import/src/merge.rs expected": 249,
   "crates/import/src/merge.rs input_placement": 103,
   "crates/import/src/merge.rs place": 223,
   "crates/import/src/merge.rs std::fmt::Display for Note::fmt": 123,
