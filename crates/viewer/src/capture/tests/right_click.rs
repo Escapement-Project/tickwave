@@ -178,13 +178,16 @@ pub(super) fn words(menu: &[(String, egui::Rect, bool)]) -> Vec<&str> {
     menu.iter().map(|(l, ..)| l.as_str()).collect()
 }
 
+/// What an item's menu has once the items of its kind are counted.
+const ONCE_COUNTED: &str = "Lay every SWD transfer over the others";
+
 /// A decoded item's menu, on its track and on its row in the list, copies what its box says and its
 /// citation, whatever the window shows of it.
 #[test]
 fn a_decoded_items_menu_copies_its_value_and_citation() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_track("SWD");
-    let menu = scene.right_clicked(on);
+    let menu = scene.right_clicked_with(on, ONCE_COUNTED);
     let value = "Read DP 0x00: OK, 0x6BA02477";
     let entries = [
         value,
@@ -193,7 +196,7 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
         "Copy as text",
         "Zoom to it",
         "Note this…",
-        "Lay every SWD transfer over the others",
+        ONCE_COUNTED,
         "Copy for a page",
     ];
     assert_eq!(words(&menu), entries);
@@ -218,7 +221,7 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
 fn a_card_has_its_items_menu_and_puts_the_cursors_on_its_ends() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_track("SWD");
-    let menu = scene.right_clicked(on);
+    let menu = scene.right_clicked_with(on, ONCE_COUNTED);
     let of_its_box = words(&menu).join("\n");
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.click(on);
@@ -512,7 +515,8 @@ fn a_page_is_given_what_is_saved() {
         "<tickwave-ref {files} annotation=\"wire/transfer/377095057\">\
          Read DP 0x00: OK, 0x6BA02477</tickwave-ref>"
     );
-    let menu = item(&mut scene);
+    let on = scene.on_track("SWD");
+    let menu = scene.right_clicked_with(on, ONCE_COUNTED);
     assert_eq!(scene.chosen(&menu, page), [read.as_str()]);
     let menu = scene.asked("ack");
     let note = format!(
