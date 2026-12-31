@@ -437,6 +437,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
   function renderList(): void {
     const handIds = hand.map((h) => h.id);
     const moves = sidecar.moves?.();
+    // The first that names it.
+    const naming = new Map(resolved.toReversed().map((a) => [a.ref, a.id]));
     const items = resolved.filter((a) => !gone.includes(a.id)).map((a) => {
       const li = document.createElement("li");
       const index = a.source === null ? handIds.indexOf(a.id) : -1;
@@ -448,8 +450,8 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
         Object.assign(document.createElement("span"), { className: "what", textContent: [a.id, a.kind, a.label].filter(Boolean).join(" · ") }),
         Object.assign(document.createElement("span"), { className: "when", textContent: when }),
       );
-      const named = a.source === null ? null : resolved.find((x) => x.ref === a.id);
-      const from = a.source === null ? (a.ref ? `names ${a.ref}` : null) : `from ${a.source}${named ? `, named ${named.id}` : ""}`;
+      const named = a.source === null ? undefined : naming.get(a.id);
+      const from = a.source === null ? (a.ref ? `names ${a.ref}` : null) : `from ${a.source}${named === undefined ? "" : `, named ${named}`}`;
       if (from) pick.append(Object.assign(document.createElement("span"), { className: "from", textContent: from }));
       pick.addEventListener("click", () => writing.read(a.id));
       li.append(pick);
@@ -474,7 +476,10 @@ export function attachEditor(view: TickwaveView, info: RecordingInfo, sidecar: S
       }
       return li;
     });
-    list.replaceChildren(...items);
+    // One by one: a call takes only so many.
+    const all = new DocumentFragment();
+    for (const li of items) all.append(li);
+    list.replaceChildren(all);
   }
 
   /** Takes agent's note `id` out, once the changes before are made: null, else why it stays. */
