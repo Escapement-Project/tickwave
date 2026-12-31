@@ -1,0 +1,114 @@
+// The page's texts, in the reader's language. A text stands in the code in English, in `tr`, and that
+// English is what a language's file has its words under (crates/words reads the same files for the app).
+// One that the language lacks shows in English, and so does everything on a page that has none.
+
+/** The forms a text that counts takes, by CLDR's names of them. */
+type Forms = Readonly<Partial<Record<Intl.LDMLPluralRule, string>>>;
+
+/** A language's file. */
+export interface Language {
+  /** Its tag, such as "ru". */
+  readonly language: string;
+  /** Its words for each text, by the text's English. */
+  readonly texts: Readonly<Record<string, string | Forms>>;
+}
+
+/** Where the page keeps it: tickwave's modules on one page each have a copy of this file. */
+const KEPT = Symbol.for("tickwave.language");
+const kept = globalThis as { [KEPT]?: Language };
+
+/** The language the page says its texts in; null for English. */
+export const spoken = (): Language | null => kept[KEPT] ?? null;
+
+/** What a page posts to each worker it starts, before anything else. */
+export interface Speak {
+  readonly op: "speak";
+  readonly language: Language;
+}
+
+/** In a worker, has the texts be said as the page says them. To be called before the worker listens for
+ * anything itself. */
+export function speakAsThePage(): void {
+  addEventListener("message", (e: MessageEvent<Speak | { op?: string } | null>) => {
+    if (e.data?.op !== "speak") return;
+    e.stopImmediatePropagation();
+    kept[KEPT] = (e.data as Speak).language;
+  });
+}
+
+const wordsFor = (english: string): string | Forms | undefined => {
+  const texts = spoken()?.texts;
+  return texts && Object.hasOwn(texts, english) ? texts[english] : undefined;
+};
+
+/** The words for a text whose English is only known as the page runs, such as one that `trMark` marked. */
+export function of(english: string): string {
+  const words = wordsFor(english);
+  return (typeof words === "object" ? words.other : words) ?? english;
+}
+
+/** The names in braces in a text. */
+type Names<S extends string> = S extends `${string}{${infer N}}${infer R}` ? N | Names<R> : never;
+type With<S extends string> = Readonly<Record<Names<S>, string | number>>;
+/** What the page puts into a text: something for each of its names, and nothing for one without any. */
+type Given<S extends string> = [Names<S>] extends [never] ? [] : [given: With<S>];
+/** English that stands in the code as it is, for the list of texts to be made from that. */
+type Literal<S extends string> = string extends S ? never : S;
+
+const filled = (text: string, given: Readonly<Record<string, string | number>> = {}): string =>
+  text.replace(/\{(\w+)\}/g, (_, name: string) => String(given[name] ?? ""));
+
+/** A text for the reader, by its English: `tr("Save")`, or with parts that the page puts in,
+ * `tr("Couldn't read {file}: {why}", { file, why })`. A whole sentence at a time: another language
+ * orders it otherwise. */
+export const tr = <S extends string>(english: Literal<S>, ...[given]: Given<S>): string => (given ? filled(of(english), given) : of(english));
+
+/** As `tr`, for a word or two used in more than one sense: `trIn("a level", "Low")`. A language has it
+ * under both, as `a level|Low`. */
+export function trIn<S extends string>(sense: Literal<S>, english: string): string {
+  const words = wordsFor(`${sense}|${english}`);
+  return typeof words === "string" ? words : english;
+}
+
+let rules: readonly [Language, Intl.PluralRules] | null = null;
+
+/** As `tr`, for a text that counts `n`, with its English for one and for any other number, which is what a
+ * language has it under: `trN(n, "{n} note", "{n} notes", { n: grouped(n) })`. */
+export function trN<S extends string>(n: number, one: string, other: Literal<S>, ...[given]: Given<S>): string {
+  const words = wordsFor(other);
+  if (words === undefined) return filled(n === 1 ? one : other, given);
+  if (typeof words === "string") return filled(words, given);
+  const language = spoken()!;
+  if (rules?.[0] !== language) rules = [language, new Intl.PluralRules(language.language)];
+  return filled(words[rules[1].select(n)] ?? words.other ?? other, given);
+}
+
+/** Marks English that is said later, by `of`, as a table's: it is as it stands. */
+export const trMark = <S extends string>(english: Literal<S>): S => english;
+
+const SAID = ["title", "aria-label", "placeholder"] as const;
+
+/** Has the markup under `root`, as it stands in a file, say its texts. An element with `data-tr` says all
+ * that is in it as one, each element among its words by the name that its own `data-tr` gives:
+ * `<p data-tr>With <kbd data-tr="shift">Shift</kbd> it zooms</p>` is "With {shift} it zooms". */
+export function trMarkup(root: ParentNode): void {
+  if (!spoken()) return;
+  for (const e of root.querySelectorAll<HTMLElement>('[data-tr=""]')) {
+    const inside = new Map([...e.children].map((c) => [`{${(c as HTMLElement).dataset.tr}}`, c]));
+    const english = [...e.childNodes].map((n) => (n instanceof HTMLElement ? `{${n.dataset.tr}}` : n.textContent)).join("");
+    const words = of(english.trim().replace(/\s+/g, " "));
+    e.replaceChildren(...words.split(/(\{\w+\})/).map((part) => inside.get(part) ?? part));
+  }
+  for (const e of root.querySelectorAll("*")) {
+    if (e instanceof HTMLStyleElement) continue;
+    for (const name of SAID) {
+      const says = e.getAttribute(name);
+      if (says) e.setAttribute(name, of(says));
+    }
+    if (e.getAttribute("data-tr") === "") continue;
+    for (const n of e.childNodes) {
+      const says = n instanceof Text ? n.data.trim() : "";
+      if (says) (n as Text).data = (n as Text).data.replace(says, () => of(says));
+    }
+  }
+}

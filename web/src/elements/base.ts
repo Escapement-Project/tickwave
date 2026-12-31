@@ -6,6 +6,7 @@ import { resolvePalette, type Palette } from "../palette.ts";
 import type { Colour } from "../roles.ts";
 import { absolute, annotationsFor, annotationsFromText, bundledIn, infoFor, keepOpen, LINGER_MS, sourceFor, type BundledRead } from "../registry.ts";
 import { formatCount } from "../readouts.ts";
+import { trMarkup } from "../tr.ts";
 import { named, type RecordingInfo, type Source } from "../source.ts";
 import { STALL_MS } from "../render/plot.ts";
 import { HOST_TEXT } from "./summary-style.ts";
@@ -186,6 +187,7 @@ export abstract class TickwaveElement extends HTMLElement {
     super();
     this.root = this.attachShadow({ mode: "open" });
     this.root.innerHTML = `<style>${SHARED_CSS}${css}</style><span class="probe" aria-hidden="true"></span>${html}`;
+    trMarkup(this.root);
     this.#probe = this.root.querySelector(".probe")!;
   }
 

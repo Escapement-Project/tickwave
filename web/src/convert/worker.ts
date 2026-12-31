@@ -6,6 +6,7 @@
 
 import init, { alongside, bundle, convert, derive, describe, editAnnotations, exportAs, merge, repair, trim, unzip, worked, type MergedFile } from "../../../crates/convert-wasm/pkg/escapement_tickwave_convert_wasm.js";
 import { moduleAt } from "../module.ts";
+import { speakAsThePage } from "../tr.ts";
 import { handJson } from "../wasm/hand.ts";
 import { DEFAULTS, request, type Exported, type FromWorker, type HandAnnotation, type MergeInput, type MergeSettings, type Pass, type ToWorker, type Trimmed, type ViewTable } from "./protocol.ts";
 
@@ -61,6 +62,7 @@ const reader = new FileReaderSync();
   },
 };
 
+speakAsThePage();
 scope.onmessage = (e) => void answer(e.data);
 
 const module = moduleAt(new URL("./tickwave-convert.wasm", import.meta.url));

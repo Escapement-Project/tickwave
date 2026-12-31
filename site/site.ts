@@ -12,6 +12,7 @@ import { fileNameOf } from "../web/src/names.ts";
 import { Names } from "../web/src/render/names.ts";
 import { channelStart, readingStep } from "../web/src/source.ts";
 import { toTicks } from "../web/src/time.ts";
+import { trMarkup } from "../web/src/tr.ts";
 import { githubAttachment } from "./attachment.ts";
 import { MERGE_NOT_READY, addedUnopened, badTime, besideFacts, captureFacts, captureName, channelAbout, failed, inputName, mergeReport, mergedName, mergingFacts, mergingHeading, metaOf, noChannels, notAdded, notMerged, notesIn, passCount, passLabel, recordingAbout, settingTime, skippedIn, stored, takenProblem, took, trimmed, unread, unreadToAdd } from "./capture.ts";
 import { ChannelSheet } from "./channel-sheet.ts";
@@ -65,6 +66,7 @@ interface Conversion {
 
 /** The Open page: a recording by its address or from files, or a capture converted here and opened. */
 function openPage(): void {
+  trMarkup(byId("main"));
   const storing = byId<HTMLFormElement>("storing");
   // Under a capture's rows in the view, so not always in the page.
   const [beneath, sourceFacts, rateMissing, mergeNote, skippedBox, setupSaid, tookLine] = ["beneath", "source-facts", "rate-missing", "merge-note", "skipped", "setup-said", "took"].map((id) => byId(id));

@@ -1855,6 +1855,7 @@ dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-present",
  "escapement-tickwave-view",
+ "escapement-tickwave-words",
  "js-sys",
  "serde",
  "serde_json",
