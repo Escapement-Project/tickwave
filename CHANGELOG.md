@@ -79,7 +79,8 @@
   text font for `labels`, so your rows' names take another width, and a line of notes is 18 px high.
   A graph shows a simulator's wires by short names where `Graph::names` gives none. `Viewer::names` has them
   for words of your own, and `ChannelRow::of` takes them.
-  For an Undo of your own, `Lays` has `kept` and `put_back`, and `Decode` has `take_recipe` and `row_of`.
+  For an Undo of your own, `Lays` has `kept` and `put_back` in place of `undo`, and `Decode` has
+  `take_recipe` and `row_of`.
   `Graph::two_levels` shows the form for a digital channel, and `TwoLevels` holds it. `RowWay` has `Digital`
   and `Levels`, and `ShapeState::set_follows` has one channel move with another.
 - **`format`.** `Shaping` has `levels`, and `Preamble::stating` takes the channels besides the derived ones.
