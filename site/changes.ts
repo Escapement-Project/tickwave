@@ -195,6 +195,8 @@ export function setupSaid(was: SetupStand, is: SetupStand, { channel, movedBy }:
   });
   const other = (of: (r: Take) => unknown) => pairs.filter(([a, b]) => !alike(of(a), of(b)));
   const at = (key: string): Sight => ({ channel: key });
+  const gone = was.rows.find((r) => !is.rows.some((now) => now.key === r.key));
+  if (gone) return said("channel removed", [channel(gone.key)], at(gone.key), null);
   const names = other((r) => r.name);
   if (names.length > 0) return said("channel renamed", [], at(names[0][1].key));
   const units = other((r) => r.unit);

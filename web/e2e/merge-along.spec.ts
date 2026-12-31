@@ -294,6 +294,28 @@ for (const [what, files] of [
     expect(asked).toEqual([]);
   });
 
+test("a note taken out of a recording that had no other stays out of the merge, and out once that is taken apart", async ({ page }) => {
+  const { view, asked } = await opened(page, ["leading-gap.tickwave"]);
+  await addNote(view, "The only one");
+  await save(page);
+  await expect(page.locator("#edit-state")).toHaveText("Saved");
+  await openList(view, "notes");
+  await rows(view).first().click();
+  await details(view).getByRole("button", { name: "Remove the note", exact: true }).click();
+  await details(view).getByRole("button", { name: "Remove it", exact: true }).click();
+  await expect(noted(view)).toHaveText("0");
+  await add(page, "middle-gap.tickwave");
+  await settled(view);
+  await expect(noted(view)).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove middle-gap.tickwave" }).click();
+  await expect(view).not.toHaveAttribute("shaping");
+  await settled(view);
+  await expect(page.locator("#save")).toBeVisible();
+  await expect(noted(view)).toHaveText("0");
+  expect((await save(page)).notes).toEqual([]);
+  expect(asked).toEqual([]);
+});
+
 test("a note being written can't come along: the page asks for that alone, and goes back to it", async ({ page }) => {
   const { view, asked } = await opened(page, SWD, false);
   await view.evaluate((v) => void ((v as View).selection = { start: 378_200_000, end: 378_201_000 }));

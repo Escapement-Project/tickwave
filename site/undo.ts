@@ -53,6 +53,7 @@ export class Undo {
   #timer = 0;
   /** How often the reader changed the rows. */
   #arranged = 0;
+  #goesOn = false;
 
   constructor(host: UndoHost) {
     this.#host = host;
@@ -67,9 +68,15 @@ export class Undo {
     return this.#steps.forth?.said.says ?? null;
   }
 
+  /** What opens next is what is open, made again: its steps stay. */
+  goesOn(): void {
+    this.#goesOn = true;
+  }
+
   /** Something else is open. */
   forget(): void {
-    this.#steps.forget();
+    if (!this.#goesOn) this.#steps.forget();
+    this.#goesOn = false;
     this.#last.clear();
     this.#due.clear();
     this.#whole = null;
