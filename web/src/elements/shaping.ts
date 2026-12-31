@@ -9,7 +9,7 @@ import { isMergePreview } from "../merge-preview.ts";
 import { formatInterval } from "../readouts.ts";
 import type { Plot } from "../render/plot.ts";
 import { lowerBound } from "../search.ts";
-import { alignedBy, endMoved, gripLabel, heldKeep, keyStep, landed, metSaid, movedBy, nearestEdge, onSourceTicks, sharedEdge, type EdgeOf, type Met, type Near, type Span } from "../shape-rules.ts";
+import { alignedBy, endMoved, gripLabel, heldKeep, keyStep, landed, metSaid, movedBy, movedWith, nearestEdge, onSourceTicks, sharedEdge, type EdgeOf, type Met, type Near, type Span } from "../shape-rules.ts";
 import { placing, ShapedSource } from "../shaped-source.ts";
 import { channelStart, mapOf, readingStep, rebased, type Channel, type Edges, type Ratio } from "../source.ts";
 import { ALIKE, alike, driftText, placeOf, stretched, tickAt, type Lie } from "../two-clocks.ts";
@@ -464,17 +464,24 @@ export class ShapingEditor {
     return this.#moved(annotations);
   }
 
-  /** The ticks an annotation on `channels` is drawn moved by. */
-  movedBy(channels: readonly string[]): number {
-    if (!this.#on || !this.#shaped || channels.length !== 1) return 0;
-    return this.#shaped.offsets[this.#asLoaded!.info.channels.findIndex((c) => c.name === channels[0])] ?? 0;
+  /** The ticks an annotation on `channels` that measures `measure` is drawn moved by. */
+  movedBy(channels: readonly string[], measure?: string): number {
+    return movedWith(channels, measure, this.#moves());
   }
 
-  /** `annotations` as the view draws them while it shapes: one on a single channel moved with it,
-   * by its offset and its group's alignment, the rest where they are. */
+  /** Each channel's move, by its offset and its group's alignment; none where none is moved. */
+  #moves(): ReadonlyMap<string, number> {
+    const offsets = this.#on ? (this.#shaped?.offsets ?? []) : [];
+    if (offsets.every((by) => by === 0)) return new Map();
+    return new Map(this.#asLoaded!.info.channels.map((c, i) => [c.name, offsets[i] ?? 0]));
+  }
+
+  /** `annotations` as the view draws them while it shapes: each moved with its channels where they all
+   * move alike, the rest where they are. */
   #moved(annotations: Resolved): Resolved {
-    if (!this.#on || !this.#shaped) return annotations;
-    const by = (a: Annotation) => this.movedBy(a.channels ?? []);
+    const moves = this.#moves();
+    if (moves.size === 0) return annotations;
+    const by = (a: Annotation) => movedWith(a.channels ?? [], a.measure?.channel, moves);
     if (annotations.list.every((a) => by(a) === 0)) return annotations;
     const list = annotations.list.map((a) => {
       const d = by(a);

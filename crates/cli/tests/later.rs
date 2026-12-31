@@ -522,21 +522,27 @@ fn a_later_sidecar_with_a_problem_names_what_it_leaves_out_too() {
     );
 }
 
-/// A merge leaves a hand-written file behind and says what of it this version doesn't know, of the
-/// one beside an input and the one an input bundles. A generator's it carries, and says that
-/// instead, whether or not an anchor reads the same sidecar.
+/// A merge says what this version doesn't know of an input's sidecar, beside its recording or
+/// bundled in it, and carries that but for a top-level key of the hand-written file. It says so
+/// once, whether or not an anchor reads the same sidecar.
 #[test]
-fn a_merge_names_what_it_leaves_out_of_a_hand_written_file_and_what_it_carries() {
+fn a_merge_carries_what_this_version_doesnt_know_and_names_it() {
     let dir = with_sidecar(true);
     let bundle = "bundle r.tickwave --sidecar r.annotations.toml -o b.tickwave";
     assert_eq!(run_in(dir.path(), bundle).0, Some(0));
     let merge = "merge r.tickwave b.tickwave --channel 2:SWCLK=C --channel 2:SWDIO=D -o m.tickwave";
+    let says = |input: &str| {
+        let [hand, _] = notes_of(input);
+        format!("{hand}. The merge carries it as it is, but for zap")
+    };
     for args in [merge.to_owned(), format!("{merge} --anchor @a")] {
         let (status, _, said) = run_in(dir.path(), &args);
         assert_eq!(status, Some(0), "{said}");
-        let [beside, _] = notes_of("r.annotations.toml");
-        let [bundled, _] = notes_of("b.tickwave (bundled r.annotations.toml)");
-        assert_eq!(left_out(&said), [beside, bundled], "{args}: {said}");
+        let newer = said
+            .lines()
+            .filter(|l| l.contains("newer than this reader"));
+        let newer: Vec<_> = newer.collect();
+        assert_eq!(newer, [says("input 1 (r)"), says("input 2 (b)")], "{args}");
         let carried = "'s annotations carried what this version doesn't know, annotation.zz";
         assert_eq!(said.matches(carried).count(), 2, "{args}: {said}");
     }

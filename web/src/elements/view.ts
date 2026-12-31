@@ -733,7 +733,7 @@ export class TickwaveView extends TickwaveElement {
       setLoaded: (l) => {
         const moved = l.annotations !== this.#loaded?.annotations;
         this.#loaded = l;
-        // A note on one channel moves with it while the view shapes.
+        // A note moves with its channels while the view shapes.
         if (moved) {
           this.#decoding.aliased();
           this.#tools?.writer.shaped();
@@ -751,6 +751,8 @@ export class TickwaveView extends TickwaveElement {
         this.#persistence.shapeSettled();
         this.#flags.follow();
         this.#tools?.shelf.pairsChanged();
+        const note = this.#under.noted ? this.#noteAt(this.#plot.focus) : null;
+        if (note) this.#under.setNote(this.#noteShown(note));
         void this.#marks.render();
       },
       met: (group, met) => this.#tools?.capture.own?.met(group, met),
@@ -3297,7 +3299,7 @@ export class TickwaveView extends TickwaveElement {
       setMarks: (m) => this.#setMarks(m),
       takeMarksAway: () => this.#takeMarksAway(),
       see: (start, end) => this.#bring(start, end),
-      movedBy: (channels) => this.#editor.movedBy(channels),
+      movedBy: (channels, measure) => this.#editor.movedBy(channels, measure),
       figure: async ({ channel, what }, start, end) => {
         const l = this.#loaded!;
         const at = l.info.channels.findIndex((c) => c.name === channel);

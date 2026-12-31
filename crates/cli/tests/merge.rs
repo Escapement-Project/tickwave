@@ -52,10 +52,11 @@ fn two_fixtures_merge_verify_and_describe_their_sources() {
         "3".as_ref(),
     ]);
     assert!(ok, "{err}");
-    // identify-swd's decoder's annotations come from its sidecar, the energy capture's markers
-    // from its bundle, and the merge says how many of each.
+    // identify-swd's come from the sidecar beside it, the energy capture's from the one it bundles.
     assert!(
-        err.contains("input 1 (identify-swd): 687 generated annotations carried"),
+        err.contains(
+            "input 1 (identify-swd): 687 generated annotations, 8 hand-written annotations carried"
+        ),
         "{err}"
     );
     assert!(

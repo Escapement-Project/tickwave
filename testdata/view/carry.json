@@ -3,7 +3,7 @@
   "source": "site/carry.ts",
   "cases": [
     {
-      "name": "a note on one channel moves with it, one on several or none keeps its time, and channels take their new names",
+      "name": "a note on one channel moves with it, one on channels that move apart keeps its time, and channels take their new names",
       "notes": [
         {"fields": {"id": "clk", "label": "a clock", "measure": {"channel": "CLK", "what": "rate"}}, "start": 2000, "end": 2500, "channels": ["CLK"]},
         {"fields": {"id": "data", "kind": "bit"}, "start": 2000, "end": null, "channels": ["DATA"]},
@@ -48,7 +48,7 @@
           {"id": "before-kept", "start": "1.000 ms", "end": "1.100 ms", "channels": ["CLK"]},
           {"id": "data-only", "start": "9.700 ms"},
           {"id": "reaching", "start": "10.200 ms", "end": "10.300 ms", "channels": ["CLK"]},
-          {"id": "part-noise", "start": "3.200 ms", "channels": ["SDA"]}
+          {"id": "part-noise", "start": "3.000 ms", "channels": ["SDA"]}
         ],
         "decode": [],
         "outside": 2,
@@ -58,7 +58,52 @@
         "decoders": 0,
         "said": "The recording holds 4 notes from the capture, 2 outside what was kept. Left out: 2 notes outside the recording, 1 note on channels not kept, 1 note naming a decoded item."
       },
-      "note": "before-kept: CLK's own 500..600 lies before its kept 1000, still in the recording at 1000..1100. data-only: every channel's, where only DATA's data is. past: moved past the recording's end at 10300; at-the-end: a point moved onto it, which lies past it too. reaching: a span past the end ends there, and its measure on NOISE goes."
+      "note": "before-kept: CLK's own 500..600 lies before its kept 1000, still in the recording at 1000..1100. data-only: every channel's, where only DATA's data is. past: moved past the recording's end at 10300; at-the-end: a point moved onto it, which lies past it too. reaching: a span past the end ends there, and its measure on NOISE goes. part-noise: DATA's alone once NOISE is left out, so it moves with that."
+    },
+    {
+      "name": "a note moves with its channels where those kept all move alike, and with the one it measures where they don't",
+      "notes": [
+        {"fields": {"id": "both"}, "start": 2000, "end": 2500, "channels": ["CLK", "DATA"]},
+        {"fields": {"id": "apart"}, "start": 2000, "end": null, "channels": ["CLK", "CS"]},
+        {"fields": {"id": "measures", "measure": {"channel": "CS", "what": "rate"}}, "start": 2000, "end": 2500, "channels": ["CLK", "CS"]},
+        {"fields": {"id": "left"}, "start": 2000, "end": null, "channels": ["DATA", "NOISE"]},
+        {"fields": {"id": "all"}, "start": 2000, "end": null, "channels": null}
+      ],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 0, "to": 10000}], ["DATA", {"name": "DATA", "moved": 300, "from": 0, "to": 10000}], ["CS", {"name": "CS", "moved": -100, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 100, "beginS": 0, "length": 10400}},
+      "expect": {
+        "fields": [
+          {"id": "both", "start": "2.400 ms", "end": "2.900 ms", "channels": ["CLK", "DATA"]},
+          {"id": "apart", "start": "2.100 ms", "channels": ["CLK", "CS"]},
+          {"id": "measures", "start": "2.000 ms", "end": "2.500 ms", "channels": ["CLK", "CS"], "measure": {"channel": "CS", "what": "rate"}},
+          {"id": "left", "start": "2.400 ms", "channels": ["DATA"]},
+          {"id": "all", "start": "2.100 ms"}
+        ],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 0,
+        "said": "The recording holds 5 notes from the capture."
+      },
+      "note": "The saved recording starts at the capture's tick -100. NOISE is left out, so it doesn't count. both and left: 2000 + 300 moved + 100; measures: 2000 - 100 moved + 100."
+    },
+    {
+      "name": "a note on every channel moves where they all move alike",
+      "notes": [{"fields": {"id": "all"}, "start": 2000, "end": 2500, "channels": null}],
+      "tables": [],
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 0, "to": 10000}], ["DATA", {"name": "DATA", "moved": 300, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0, "length": 10300}},
+      "expect": {
+        "fields": [{"id": "all", "start": "2.300 ms", "end": "2.800 ms"}],
+        "decode": [],
+        "outside": 0,
+        "past": 0,
+        "unkept": 0,
+        "aliases": 0,
+        "decoders": 0,
+        "said": "The recording holds 1 note from the capture."
+      }
     },
     {
       "name": "a saved recording at another rate: its ticks are the capture's at its rate, exactly, the nearest with halves away from zero",
@@ -67,7 +112,7 @@
         {"fields": {"id": "clk"}, "start": 1001, "end": 1003, "channels": ["CLK"]}
       ],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": -3, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "beginS": 0, "length": 25000}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": -3, "from": 0, "to": 10000}], ["DATA", {"name": "DATA", "moved": 0, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": 0}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "beginS": 0, "length": 25000}},
       "expect": {
         "fields": [
           {"id": "odd", "start": "3.2 µs"},
@@ -90,7 +135,7 @@
         {"fields": {"id": "clk"}, "start": 2000, "end": null, "channels": ["CLK"]}
       ],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 500, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 300, "beginS": 0, "length": 20000}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 0, "to": 10000}], ["DATA", {"name": "DATA", "moved": 0, "from": 0, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 500, "beginS": 0}, "to": {"timebase": {"num": 1000000, "den": 1}, "origin": 300, "beginS": 0, "length": 20000}},
       "expect": {
         "fields": [
           {"id": "all", "start": "1.800 ms"},
@@ -114,7 +159,7 @@
         {"fields": {"id": "early"}, "start": 0, "end": 200, "channels": null}
       ],
       "tables": [],
-      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 500, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": -0.0005}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "beginS": 0.0000003, "length": 24500}},
+      "saved": {"channels": [["CLK", {"name": "CLK", "moved": 300, "from": 500, "to": 10000}], ["DATA", {"name": "DATA", "moved": 0, "from": 500, "to": 10000}]], "from": {"timebase": {"num": 1000000, "den": 1}, "origin": 0, "beginS": -0.0005}, "to": {"timebase": {"num": 2500000, "den": 1}, "origin": 0, "beginS": 0.0000003, "length": 24500}},
       "expect": {
         "fields": [
           {"id": "clk", "start": "1.2996 ms", "end": "1.7996 ms", "channels": ["CLK"]},

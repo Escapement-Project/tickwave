@@ -1,7 +1,7 @@
 //! Shaping the rows (`Graph::shaping`): each row drawn at its channel's move, from the answer
 //! held while the moved recording's is on the way and from that answer once it lands, an overlaid
 //! row's traces each at its own, its lost time with them; a trace fitting what its row shows; the
-//! parts a trim leaves out faded; a paint or a note on one moved channel moved with it; the probe
+//! parts a trim leaves out faded; a paint or a note moved with its channels; the probe
 //! reading no row drawn moved from an answer read before the move, nor a pulse measured before
 //! it; the moves given to the viewer in the frame they change, or once a grip lets go of them;
 //! the sketch, a reopen and a recording being written read moved. And the names a host shows
@@ -448,7 +448,7 @@ const PAINTED: &str = "[[role]]\nname = \"alone\"\ncolour = \"#00c800\"\n\n\
      [[annotation]]\nid = \"n3\"\nstart = 300_000\nlabel = \"every channel\"\n\n";
 
 #[test]
-fn a_paint_or_a_note_on_one_moved_channel_moves_with_it_and_one_on_more_stays() {
+fn a_paint_or_a_note_moves_with_its_channel_and_one_on_channels_apart_stays() {
     let (mut h, gate) = shaped(bundled(&fixture(), "1", PAINTED), false);
     let _opens = Opens(Arc::clone(&gate));
     let lane = drawn(&h).layout.lanes[3];
@@ -494,6 +494,53 @@ fn a_paint_or_a_note_on_one_moved_channel_moves_with_it_and_one_on_more_stays() 
     gate.open();
     landed_moved(&mut h);
     check(&h, "drawn from the moved recording's");
+}
+
+/// The answer held was read with DIO3 moved alone: a paint on DIO3 and DIO2 goes with them once DIO2
+/// has come after, and the note on every channel once they all have.
+#[test]
+fn a_paint_or_a_note_on_several_channels_goes_with_them_once_they_lie_alike() {
+    let (mut h, gate) = shaped(bundled(&fixture(), "1", PAINTED), false);
+    let _opens = Opens(Arc::clone(&gate));
+    let lane = drawn(&h).layout.lanes[3];
+    let d = 100 * PER;
+    let every = left_of(&h, "every channel");
+    let dx = x_of(&h, d) - x_of(&h, 0);
+    shape(&mut h).set_offset(DIO3, d);
+    landed_moved(&mut h);
+    let check = |h: &Harness<'_, Host>, (paint, note): (i64, f32), when: &str| {
+        let blue = painted(h, lane, BLUE);
+        let (from, to) = (x_of(h, 400 * MS + paint), x_of(h, 600 * MS + paint));
+        assert!(
+            blue.len() == 1 && (blue[0].0 - from).abs() <= 1.0 && (blue[0].1 - to).abs() <= 1.0,
+            "{when}: {blue:?} against {from} to {to}"
+        );
+        let moved = left_of(h, "every channel") - every;
+        assert!(
+            (moved - note).abs() <= 1.0,
+            "{when}: {moved} against {note}"
+        );
+    };
+    check(&h, (0, 0.0), "the two apart");
+    let rest: Vec<usize> = (0..DIO3 - 1).chain([DIO3 + 1]).collect();
+    for (channels, note, when) in [
+        (vec![DIO3 - 1], 0.0, "the two"),
+        (rest, dx, "every channel"),
+    ] {
+        gate.close();
+        for c in channels {
+            shape(&mut h).set_offset(c, d);
+        }
+        held_back(&mut h, &gate);
+        check(&h, (d, note), &format!("{when}, from the answer held"));
+        gate.open();
+        landed_moved(&mut h);
+        check(
+            &h,
+            (d, note),
+            &format!("{when}, from the moved recording's"),
+        );
+    }
 }
 
 #[test]

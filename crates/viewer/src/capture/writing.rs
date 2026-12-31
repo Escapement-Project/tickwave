@@ -18,7 +18,7 @@ use super::Capture;
 use super::measures::{Ask, Measures};
 use super::reworked::Rework;
 use super::right_click::read_by;
-use crate::annotation_edit::{Document, Editing, GONE, id_from, role_name};
+use crate::annotation_edit::{Document, Editing, GONE, goes_by, id_from, role_name};
 use crate::navigation;
 use crate::question;
 
@@ -589,7 +589,7 @@ impl Capture {
             began,
             before,
             sent: [None; 2],
-            moved: document.map_or(0, |d| d.moved(&note.channels)),
+            moved: document.map_or(0, |d| d.moved(goes_by(&note))),
             put: Put::Not,
             press: 0,
             id: String::new(),
@@ -629,8 +629,8 @@ impl Capture {
         }
     }
 
-    /// The capture's shape moved its channels by these ticks: a note on one of them goes with it, as
-    /// those that are drawn do.
+    /// The capture's shape moved its channels by these ticks, none where it moves none: a note goes with
+    /// its channels, as those that are drawn do.
     pub(super) fn shape_notes(&mut self, moves: Vec<(String, i64)>) {
         self.navigating.navigation.shaped(&moves);
         let Some(document) = self.annotating.editing.document_mut() else {
@@ -640,7 +640,7 @@ impl Capture {
         let Some(writing) = &mut self.annotating.writing else {
             return;
         };
-        let moved = document.moved(&writing.form.note().channels);
+        let moved = document.moved(goes_by(&writing.form.note()));
         let by = moved.saturating_sub(std::mem::replace(&mut writing.moved, moved));
         if others && by != 0 {
             let to = |tick: i64| tick.saturating_add(by);

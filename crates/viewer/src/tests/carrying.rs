@@ -94,6 +94,25 @@ pub(super) fn bundled(app: &mut App) -> std::collections::BTreeMap<String, Strin
         .expect("a sidecar in the recording")
 }
 
+/// Frames until the list shows note `id` at tick `at`, and where that row is.
+fn listed(app: &mut App, ctx: &Context, id: &str, at: i64) -> egui::Pos2 {
+    let tb = capture(app).viewer().recording(|r| r.timebase());
+    let at = escapement_tickwave_egui::view::readouts::format_interval(at, tb, Ratio::ONE);
+    let words = format!("{at}  {id}").replace('\u{a0}', " ");
+    let t = std::time::Instant::now();
+    loop {
+        let nodes = nodes(app, ctx);
+        let rows = nodes.iter().filter(|n| n.role == Role::ListBoxOption);
+        let rows: Vec<_> = rows
+            .map(|n| (n.label.replace('\u{a0}', " "), n.rect))
+            .collect();
+        if let Some((_, rect)) = rows.iter().find(|(l, _)| l.starts_with(&words)) {
+            return rect.center();
+        }
+        assert!(t.elapsed() < crate::testing::HANGS, "{words} in {rows:?}");
+    }
+}
+
 /// The notes on a shaped capture are held for the recording Save writes: they have no other ways to be
 /// saved, and no discard. A note on the capture is a change to lose, and is changed where the
 /// plot draws it.
@@ -116,30 +135,11 @@ fn a_shaped_capture_holds_its_notes() {
     );
     assert!(capture(&mut app).unsaved(), "a note to lose");
     // The list shows the note where the plot draws it: with analog_0 moved, moved.
-    let row = |app: &mut App, at: &str| {
-        let (words, t) = (format!("{at}  a-note"), std::time::Instant::now());
-        loop {
-            let nodes = nodes(app, &ctx);
-            let rows = nodes.iter().filter(|n| n.role == Role::ListBoxOption);
-            let rows: Vec<_> = rows
-                .map(|n| (n.label.replace('\u{a0}', " "), n.rect))
-                .collect();
-            if let Some((_, rect)) = rows.iter().find(|(l, _)| l.starts_with(&words)) {
-                return rect.center();
-            }
-            assert!(t.elapsed() < crate::testing::HANGS, "{words} in {rows:?}");
-        }
-    };
-    let tb = capture(&mut app).viewer().recording(|r| r.timebase());
-    let at = |t| {
-        escapement_tickwave_egui::view::readouts::format_interval(t, tb, Ratio::ONE)
-            .replace('\u{a0}', " ")
-    };
-    row(&mut app, &at(2000));
+    listed(&mut app, &ctx, "a-note", 2000);
     let list = capture(&mut app).stage.shaping_mut().unwrap();
     let (a0, _) = list.channel_named("analog_0").unwrap();
     list.shape.set_offset(a0, 1000);
-    let on = row(&mut app, &at(3000));
+    let on = listed(&mut app, &ctx, "a-note", 3000);
     click(&mut app, &ctx, on);
     press(&mut app, &ctx, "Change the note");
     until(&mut app, &ctx, "the form", |app| {
@@ -182,10 +182,10 @@ fn a_new_note_covers_the_span_between_the_cursors() {
 }
 
 /// Save puts the capture's notes and decoders in the recording it writes: a note on one moved
-/// channel lies over the same data it lay over in the capture, one on every channel keeps its time,
-/// one on a channel left out goes, and a decoder reads its channel's new name. The bar says what
-/// was carried. After another note on the saved recording Shape again asks first; Keep editing
-/// stays, and Shape again without saving goes back to the capture with its notes.
+/// channel lies over the same data it lay over in the capture, one on every channel keeps its time as
+/// the others stay, one on a channel left out goes, and a decoder reads its channel's new name. The
+/// bar says what was carried. After another note on the saved recording Shape again asks first; Keep
+/// editing stays, and Shape again without saving goes back to the capture with its notes.
 #[test]
 fn save_carries_the_notes_into_the_recording() {
     let dir = tempfile::tempdir().unwrap();
@@ -277,6 +277,49 @@ fn save_carries_the_notes_into_the_recording() {
         Some(3),
         "with its notes"
     );
+}
+
+/// A note on two channels stays while one of them alone is moved, and goes with both, in the list, on
+/// the plot and in the recording Save writes.
+#[test]
+fn a_note_on_two_channels_moves_once_both_have() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("both.tickwave");
+    let (ctx, mut app) = shaped(&data().join("saleae/swd50-cut"), &to);
+    annotations(&mut app, &ctx);
+    let on = ["analog_0", "digital_4_0"];
+    edit(&mut app, &ctx, note(0, "both", (2000, 3000), &on));
+    listed(&mut app, &ctx, "both", 2000);
+    let drawn = |app: &App| {
+        let of = |r: &escapement_tickwave_egui::view::Recording| {
+            let page = r.markers(i64::MIN..i64::MAX, None, 9);
+            (page.entries.iter())
+                .find_map(|m| (m.annotation.id == "both").then_some(m.annotation.start))
+        };
+        (app.tab.capture.as_ref().unwrap().viewer()).recording(of)
+    };
+    let shift = |app: &mut App, channel: &str| {
+        let list = capture(app).stage.shaping_mut().unwrap();
+        let (c, span) = list.channel_named(channel).unwrap();
+        list.shape.set_offset(c, 1000);
+        span.start
+    };
+    shift(&mut app, "analog_0");
+    // Another note goes with the channel moved, so the list has taken the move.
+    edit(&mut app, &ctx, note(1, "one", (2000, 3000), &on[..1]));
+    listed(&mut app, &ctx, "one", 3000);
+    listed(&mut app, &ctx, "both", 2000);
+    let clk = shift(&mut app, "digital_4_0");
+    listed(&mut app, &ctx, "both", 3000);
+    run_until(&mut app, &ctx, SIZE, "the marker", |app| {
+        drawn(app) == Some(3000)
+    });
+
+    press(&mut app, &ctx, "Save");
+    saved(&mut app, &ctx);
+    let now = (capture(&mut app).viewer())
+        .recording(|r| r.known(r.channel("digital_4_0").unwrap()).unwrap().start());
+    assert_eq!(drawn(&app).map(|at| at - now), Some(2000 - clk));
 }
 
 /// Writes a Logic MSO export into `dir`: `digital_0`, ten edges 1 us apart from 100 us on, and

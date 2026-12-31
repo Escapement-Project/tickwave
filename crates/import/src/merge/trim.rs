@@ -1,8 +1,7 @@
 //! A stretch of one recording, written as a recording of its own: a merge of that one alone, cut.
-//! The merge's rules place its channels and generated annotations. What a merge leaves behind, since
-//! it is one input's, comes along here: the hand-written file is edited in place, each of its notes
-//! moved with the edges it marks and those outside the stretch left out, and its decoders, roles,
-//! overlays and persistence views stay.
+//! The merge's rules place its channels and annotations. As its sidecar goes on being of one
+//! recording, the hand-written file is edited in place: its notes move with the edges they mark, those
+//! outside the stretch go, and all else that it says stays as it stands.
 //!
 //! A decoded item is cited by its source's tick, which a cut doesn't move, so a citation of one in
 //! the stretch still names it. Start reading at `trim`.
@@ -18,12 +17,11 @@ use escapement_tickwave_format::decode::Footer;
 use escapement_tickwave_format::header::{ContentId, Header};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::writer::{bundled_head, generator_file_name};
-use toml_edit::{Array, DocumentMut, Item, Table, Value};
+use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
-use super::{
-    Annotations, Error, Input, Layout, Map, Note, Place, Places, Plan, Settings, carried, options,
-    plan, written,
-};
+use super::along::own::{Own, Program};
+use super::along::{Left, Map, UNNAMED};
+use super::{Error, Input, Layout, Note, Place, Plan, Settings, options, plan, written};
 use crate::convert::Progress;
 
 /// Where `trim` writes: a file, or bytes in memory. Bundling the sidecar replaces the end of what
@@ -89,26 +87,14 @@ pub fn trim<F: Output>(
         Error::Outside { name, .. } => Error::NothingThere { name },
         e => e,
     })?;
-    let (annotations, ..) = carried(&inputs, &layout, &derived, &mut notes)?;
-    let (mut kept, mut outside) = (0, 0);
-    notes.retain(|n| {
-        match n {
-            // These come along after all.
-            Note::HandWrittenLeftOut { .. } | Note::TablesLeftOut { .. } => {}
-            Note::AnnotationsCarried { count, .. } => kept += count,
-            Note::AnnotationsLeftOut { count, .. } => outside += count,
-            _ => return true,
-        }
-        false
-    });
-    let places = Places::of((0, &inputs[0]), &layout, &derived)?;
-    let sidecar = Sidecar::of(&inputs[0], &layout, &places, annotations);
+    let own = Own::of((0, &inputs[0]), &layout, &derived, &mut notes)?;
+    let sidecar = own.map(|own| Sidecar::of(own, &layout, &mut notes));
     let open = || Ok(vec![open()?]);
     let made = options(&settings, "trim");
     let header = written(&open, inputs, &mut layout, made, progress, out)?;
+    let (mut kept, mut outside) = (0, 0);
     if let Some(sidecar) = sidecar {
-        kept += sidecar.kept;
-        outside += sidecar.outside;
+        (kept, outside) = (sidecar.kept, sidecar.outside);
         let files = sidecar.files(name, &settings.stem, header.content_id);
         bundle(out, files, settings.level)?;
     }
@@ -120,54 +106,36 @@ pub fn trim<F: Output>(
     })
 }
 
-/// A recording's sidecar as the recording of a stretch of it has it, but for that one's id.
+/// A sidecar as a recording made from others has it, but for that one's id.
 pub(super) struct Sidecar {
-    hand: DocumentMut,
+    pub hand: DocumentMut,
     /// The hand-written file's lines all end in CRLF, which a parsed document writes as LF.
-    crlf: bool,
+    pub crlf: bool,
     /// Each generator's name, its file's first line's keys, and the lines of its annotations.
-    generators: Vec<(String, Map, String)>,
-    kept: usize,
-    outside: usize,
+    pub generators: Vec<(String, Map, String)>,
+    /// How many of a trimmed one's annotations came along, and how many are outside the stretch.
+    pub kept: usize,
+    pub outside: usize,
 }
 
 impl Sidecar {
-    /// None where `input` has no sidecar, or one that was made for another recording.
-    fn of(
-        input: &Input,
-        layout: &Layout,
-        places: &Places,
-        annotations: Annotations,
-    ) -> Option<Self> {
-        let Parts { text, generated } = Parts::of(input)?;
-        // A file with no line left still declares its roles, which a note may paint with.
-        let mut generators = generators(input, text, &generated, false);
-        let mut ids = BTreeSet::new();
-        for (source, line) in annotations {
-            if let Some(id) = line.get("id").and_then(|id| id.as_str()) {
-                ids.insert(format!("{source}/{id}"));
-            }
-            if let Some((.., lines)) = generators.iter_mut().find(|(name, ..)| *name == source) {
-                *lines += &serde_json::to_string(&line).expect("a map serialises");
-                lines.push('\n');
-            }
-        }
-        let mut hand = Hand {
-            analyses: annotations::analyses(text, &generated, &input.header).0,
-            places,
-            generated: ids,
-            timebase: (input.header.timebase, layout.timebase),
-        };
-        // One that doesn't read is left out, as `carried` has noted.
-        let mut doc: DocumentMut = text.parse().unwrap_or_default();
-        let (kept, outside) = hand.moved(&mut doc);
-        Some(Self {
+    /// `own`'s. A program's file with no line left still declares its roles, which a note may paint
+    /// with.
+    fn of(mut own: Own<'_>, layout: &Layout, notes: &mut Vec<Note>) -> Self {
+        let mut left = Left::default();
+        let programs = own.generated(&mut left, notes);
+        notes.extend((programs.iter()).filter_map(|p| p.says(1, &own.input.stem)));
+        let lines: usize = programs.iter().map(|p| p.lines.len()).sum();
+        // One that doesn't read is left out, as `Own` has noted.
+        let mut doc: DocumentMut = own.hand.parse().unwrap_or_default();
+        let (kept, outside) = Hand::of(&own, &own.hand, layout.timebase).moved(&mut doc);
+        Self {
             hand: doc,
-            crlf: all_crlf(text),
-            generators,
-            kept,
-            outside,
-        })
+            crlf: all_crlf(&own.hand),
+            generators: programs.into_iter().map(Program::written).collect(),
+            kept: lines + kept,
+            outside: left.count() + outside,
+        }
     }
 
     /// The sidecar of `input` as it is, but for the recording it names.
@@ -179,7 +147,7 @@ impl Sidecar {
             hand: (text.parse())
                 .map_err(|e: toml_edit::TomlError| Error::Sidecar(e.to_string()))?,
             crlf: all_crlf(text),
-            generators: generators(input, text, &generated, true),
+            generators: generators(input, text, &generated),
             kept: 0,
             outside: 0,
         }))
@@ -258,31 +226,22 @@ fn names(input: &Input, keys: &Map) -> bool {
 }
 
 /// The generators' files that the hand-written file `text` includes of `generated`, in that order, as
-/// `Sidecar` has them: `whole`, or with no line but the first.
-fn generators(
-    input: &Input,
-    text: &str,
-    generated: &[Included<'_>],
-    whole: bool,
-) -> Vec<(String, Map, String)> {
+/// `Sidecar` has them.
+fn generators(input: &Input, text: &str, generated: &[Included<'_>]) -> Vec<(String, Map, String)> {
     let include = annotations::include_order(text).unwrap_or_default();
     (annotations::in_include_order(&include, generated).iter())
         .filter_map(|f| {
             let head = annotations::generator_head_keys(f.text).filter(|h| names(input, h))?;
             let source = annotations::generator_source(f.text)?;
-            let lines = f.text.split_once('\n').filter(|_| whole);
-            Some((
-                source,
-                head,
-                lines.map_or("", |(_, lines)| lines).to_owned(),
-            ))
+            let lines = f.text.split_once('\n').map_or("", |(_, lines)| lines);
+            Some((source, head, lines.to_owned()))
         })
         .collect()
 }
 
 /// `value` as `key` of `table`, in the place of what it holds, with the space and comment around
 /// that.
-fn put(table: &mut Table, key: &str, mut value: Value) {
+pub(super) fn put(table: &mut dyn TableLike, key: &str, mut value: Value) {
     if let Some(old) = table.get(key).and_then(Item::as_value) {
         *value.decor_mut() = old.decor().clone();
     }
@@ -291,19 +250,28 @@ fn put(table: &mut Table, key: &str, mut value: Value) {
 }
 
 /// What a recording's hand-written file is moved by.
-struct Hand<'a> {
-    places: &'a Places,
-    analyses: Vec<Analysis>,
-    /// The generated annotations that came along, by their full ids.
-    generated: BTreeSet<String>,
+pub(super) struct Hand<'a> {
+    own: &'a Own<'a>,
+    /// The analyses whose items its annotations may name.
+    pub analyses: Vec<Analysis>,
     /// The recording's own and the new one's.
     timebase: (Ratio, Ratio),
 }
 
-impl Hand<'_> {
+impl<'a> Hand<'a> {
+    /// `own`'s, whose hand-written file is `text`, onto an axis that ticks at `timebase`.
+    pub fn of(own: &'a Own<'a>, text: &str, timebase: Ratio) -> Self {
+        let header = &own.input.header;
+        Self {
+            own,
+            analyses: annotations::analyses(text, &own.heads(), header).0,
+            timebase: (header.timebase, timebase),
+        }
+    }
+
     /// Moves what `file` holds of the recording's axis, and takes out what isn't in the stretch: how
     /// many of its annotations stay, and how many went.
-    fn moved(&mut self, file: &mut Table) -> (usize, usize) {
+    fn moved(&self, file: &mut Table) -> (usize, usize) {
         // The file opened on a stretch of the whole recording. The new one is a stretch already.
         if let Some(view) = file.get_mut("view").and_then(Item::as_table_like_mut) {
             view.remove("start");
@@ -315,7 +283,7 @@ impl Hand<'_> {
         let (mut kept, mut outside) = (0, 0);
         let mut gone = BTreeSet::new();
         tables(file, "annotation", |table| {
-            let stays = self.annotation(table);
+            let stays = self.annotation(table).is_ok();
             if stays {
                 kept += 1;
             } else {
@@ -325,47 +293,45 @@ impl Hand<'_> {
             stays
         });
         tables(file, "persistence", |table| {
-            let Some(span) = text(table, "span").map(str::to_owned) else {
-                return true;
-            };
-            if let Some(id) = span.strip_prefix('@') {
-                return !gone.contains(id);
-            }
-            let Some((from, to)) = span.split_once("..") else {
-                return true;
-            };
-            let tick = |text| exact_ticks(text, self.timebase.0).ok()?.rounded();
-            let (Some(from), Some(to)) = (tick(from), tick(to)) else {
-                return true;
-            };
-            let time = |tick| time_text(tick, self.timebase.1);
-            match self.places.at([].into_iter(), None, (from, Some(to))) {
-                Place::At(from, Some(to)) => {
-                    // Without a span, it's taken from all there is.
-                    match (time(from), time(to)) {
-                        (Some(from), Some(to)) => {
-                            put(table, "span", format!("{from}..{to}").into())
-                        }
-                        _ => _ = table.remove("span"),
-                    }
-                    true
-                }
-                _ => false,
+            match text(table, "span").and_then(|span| span.strip_prefix('@')) {
+                Some(id) => !gone.contains(id) && self.own.named.get(id).is_none_or(|n| n.1),
+                None => self.span(table),
             }
         });
         (kept, outside)
     }
 
-    /// Moves the annotation `table`. Whether any of it is in the stretch.
-    fn annotation(&self, table: &mut Table) -> bool {
+    /// Moves the stretch that a persistence view's `table` gives by its times, if it does. Whether any
+    /// of it is there.
+    pub fn span(&self, table: &mut Table) -> bool {
+        let span = text(table, "span").and_then(|span| span.split_once(".."));
+        let tick = |text| exact_ticks(text, self.timebase.0).ok()?.rounded();
+        let Some((Some(from), Some(to))) = span.map(|(from, to)| (tick(from), tick(to))) else {
+            return true;
+        };
+        let time = |tick| time_text(tick, self.timebase.1);
+        let place = (self.own.places).at([].into_iter(), None, (from, Some(to)));
+        let Place::At(from, Some(to)) = place else {
+            return false;
+        };
+        // Without a span, it's taken from all there is.
+        match (time(from), time(to)) {
+            (Some(from), Some(to)) => put(table, "span", format!("{from}..{to}").into()),
+            _ => _ = table.remove("span"),
+        }
+        true
+    }
+
+    /// Moves the annotation `table`, or says why it isn't there.
+    pub fn annotation(&self, table: &mut Table) -> Result<(), &'static str> {
         if let Some(named) = text(table, "ref") {
-            return self.named(named);
+            return self.named(named).then_some(()).ok_or(UNNAMED);
         }
         let (own, new) = self.timebase;
         let time = |key| tick(table.get(key)?, own);
         // Without a start it can read, the file's own problem stays as it is.
         let Some(start) = time("start") else {
-            return true;
+            return Ok(());
         };
         let end = time("end");
         let channels = (table.get("channels").and_then(Item::as_array).into_iter())
@@ -373,25 +339,26 @@ impl Hand<'_> {
             .filter_map(Value::as_str);
         let measure = (table.get("measure").and_then(Item::as_table_like))
             .and_then(|m| m.get("channel")?.as_str());
-        let Place::At(start, end) = self.places.at(channels, measure, (start, end)) else {
-            return false;
-        };
+        let place = self.own.places.at(channels, measure, (start, end));
+        let (start, end) = place.there()?;
         set_time(table, "start", start, new);
         if let Some(end) = end {
             set_time(table, "end", end, new);
         }
-        true
+        Ok(())
     }
 
     /// Whether what a `ref` names came along: a decoded item, by the tick it's anchored at, or a
     /// generated annotation.
-    fn named(&self, named: &str) -> bool {
-        (self.places.cites(&self.analyses, named)).unwrap_or_else(|| self.generated.contains(named))
+    pub fn named(&self, named: &str) -> bool {
+        let generated = || self.own.named.get(named).is_some_and(|(_, comes)| *comes);
+        let cited = self.own.places.cites(&self.analyses, named);
+        cited.unwrap_or_else(generated)
     }
 }
 
 /// `f` of each table of the list `key`, and out of `file` with those it's false for.
-fn tables(file: &mut Table, key: &str, mut f: impl FnMut(&mut Table) -> bool) {
+pub(super) fn tables(file: &mut Table, key: &str, mut f: impl FnMut(&mut Table) -> bool) {
     let Some(item) = file.get_mut(key) else {
         return;
     };
@@ -414,7 +381,7 @@ fn tables(file: &mut Table, key: &str, mut f: impl FnMut(&mut Table) -> bool) {
     }
 }
 
-fn text<'a>(table: &'a Table, key: &str) -> Option<&'a str> {
+pub(super) fn text<'a>(table: &'a Table, key: &str) -> Option<&'a str> {
     table.get(key)?.as_str()
 }
 

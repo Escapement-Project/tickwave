@@ -37,7 +37,9 @@ pub use bytes::Bytes;
 pub use cache::Cache;
 pub use escapement_tickwave_format as format;
 pub use held::{Fetch, Held};
-pub use markers::{AnnotationsRead, Marker, MarkerCursor, Page, Paint, PartsRead};
+pub use markers::{
+    AnnotationsRead, Marker, MarkerCursor, Page, Paint, PartsRead, alike, moved_with,
+};
 pub use periods::Periods;
 pub use query::{
     AnalogColumns, Answer, Crowded, Cut, Drawn, MarkerAnswer, MarkerQuery, NoteLane, Point, Query,

@@ -4,7 +4,9 @@
 use std::ops::Range;
 
 use egui::{Pos2, Rect};
+use escapement_tickwave_view::format::annotations::Annotation;
 use escapement_tickwave_view::overlay::Overlay;
+use escapement_tickwave_view::{alike, moved_with};
 
 use crate::column::Placed;
 use crate::rows::Row;
@@ -470,43 +472,64 @@ impl Shift {
     }
 }
 
-/// Each channel whose row draws the answer held moved, and how since that answer was read.
+/// How each channel's row draws the answer held moved since that answer was read, by index; empty
+/// where none does.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Shifts(Vec<(usize, Shift)>);
+pub(crate) struct Shifts(Vec<Shift>);
 
 impl Shifts {
     /// Each of `channels` as `shape` has it, against `held`'s moves of those moved then.
     pub(crate) fn since(shape: &ShapeState, channels: usize, held: &[(usize, i64)]) -> Self {
         let moved = |c: usize| held.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
-        let shifts = (0..channels).map(|c| {
-            let shift = Shift {
-                from: moved(c),
-                to: shape.moved(c),
-                longer: shape.longer(c),
-            };
-            (c, shift)
+        let shifts = (0..channels).map(|c| Shift {
+            from: moved(c),
+            to: shape.moved(c),
+            longer: shape.longer(c),
         });
-        Self(shifts.filter(|(_, shift)| !shift.is_none()).collect())
+        let mut shifts: Vec<Shift> = shifts.collect();
+        if shifts.iter().all(|shift| shift.is_none()) {
+            shifts.clear();
+        }
+        Self(shifts)
     }
 
     /// Channel `c`'s.
     pub(crate) fn of(&self, c: usize) -> Shift {
-        let shift = self.0.iter().find(|x| x.0 == c);
-        shift.map_or_else(Shift::default, |x| x.1)
+        self.0.get(c).copied().unwrap_or_default()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// An annotation's on `channels`, by name: its one channel's, as `Recording::moved` moves an
-    /// annotation on one channel and leaves one on none or several.
-    pub(crate) fn of_named(&self, channels: &[String], facts: &Facts) -> Shift {
-        match channels {
-            [one] if !self.is_empty() => (facts.channels.iter())
-                .position(|c| c.name == *one)
-                .map_or_else(Shift::default, |c| self.of(c)),
-            _ => Shift::default(),
+    /// The ticks note `a` is drawn from where the answer held has it.
+    pub(crate) fn of_note(&self, a: &Annotation, facts: &Facts) -> i64 {
+        let measured = a.measure.as_ref().map(|m| m.channel.as_str());
+        let shift = self.of_named(&a.channels, measured, facts);
+        shift.on(a.start).saturating_sub(a.start)
+    }
+
+    /// An annotation's on `channels` that measures `measure`, by name, as `Recording::moved` moves it:
+    /// where its channels moved alike as the answer was read, and where they do now.
+    pub(crate) fn of_named(
+        &self,
+        channels: &[String],
+        measure: Option<&str>,
+        facts: &Facts,
+    ) -> Shift {
+        if self.is_empty() {
+            return Shift::default();
         }
+        let by = |of: fn(Shift) -> (i64, f64)| {
+            let named = |name: &str| {
+                let c = facts.channels.iter().position(|c| c.name == name)?;
+                Some(of(self.of(c)))
+            };
+            let every = alike(self.0.iter().map(|&shift| of(shift)));
+            moved_with(channels, measure, named, every).unwrap_or_default()
+        };
+        let (from, _) = by(|shift| (shift.from, 0.0));
+        let (to, longer) = by(|shift| (shift.to, shift.longer));
+        Shift { from, to, longer }
     }
 }

@@ -953,8 +953,8 @@ fn change(document: &mut Document, id: &str, change: impl FnOnce(&mut Written)) 
 }
 
 /// On a capture shaped, the document holds the notes for the recording Save writes, and says no
-/// save state. A note on one moved channel is written where it is drawn, and one on every channel
-/// where it was. Its times go back to the file unmoved.
+/// save state. A note is written where it is drawn, moved with its channels where they all move alike.
+/// Its times go back to the file unmoved.
 #[test]
 fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
     let dir = tempfile::tempdir().unwrap();
@@ -985,23 +985,21 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
     let mut document = Document::open(capture, viewer, Some(sidecar), mode).unwrap();
     assert_eq!(document.last_saved(true), None);
     assert_eq!(document.notes(), 2);
-    let shape = |document: &mut Document, by| {
-        assert!(document.shaped(vec![("SWCLK".into(), by)]));
-        assert!(!document.shaped(vec![("SWCLK".into(), by)]), "as it was");
+    let shape = |document: &mut Document, (clk, dio)| {
+        let moves = || vec![("SWCLK".into(), clk), ("SWDIO".into(), dio)];
+        assert!(document.shaped(moves()));
+        assert!(!document.shaped(moves()), "as it was");
     };
     let ends = |document: &Document, id: &str| {
         let (note, _) = document.written(document.entry(id).unwrap(), None, 0..0);
         (note.start, note.end)
     };
-    shape(&mut document, 500);
+    shape(&mut document, (500, 500));
     assert_eq!(ends(&document, "clk"), (Some(2500), Some(3500)));
-    shape(&mut document, 900);
+    assert_eq!(ends(&document, "all"), (Some(2500), Some(3500)), "together");
+    shape(&mut document, (900, 0));
     assert_eq!(ends(&document, "clk"), (Some(2900), Some(3900)));
-    assert_eq!(
-        ends(&document, "all"),
-        (Some(2000), Some(3000)),
-        "every channel's"
-    );
+    assert_eq!(ends(&document, "all"), (Some(2000), Some(3000)), "apart");
     let text = change(&mut document, "clk", |note| note.label = "Clock".into());
     assert!(
         text.contains("start = 2000\nend = 3000\nchannels = [\"SWCLK\"]\nlabel = \"Clock\"\n"),
@@ -1015,7 +1013,7 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
     let text = change(&mut document, "clk", |note| note.end = Some(4900));
     let its = format!("start = 2000\nend = {}\n", says(4000));
     assert!(text.contains(&its), "an end moved, back unmoved: {text}");
-    // On both channels it has no move: it stays where it was drawn.
+    // On both channels, which move apart, it has no move: it stays where it was drawn.
     let text = change(&mut document, "clk", |note| {
         note.channels = vec!["SWCLK".into(), "SWDIO".into()];
     });
@@ -1024,6 +1022,12 @@ fn a_held_document_shows_its_notes_moved_and_keeps_them_unmoved() {
         says(2900),
         says(4900)
     );
+    assert!(text.contains(&its), "{text}");
+    // Measuring one of them, it goes by that one.
+    let text = change(&mut document, "clk", |note| {
+        note.measure = Some(("SWCLK".into(), "rate".into()));
+    });
+    let its = format!("start = {}\nend = {}\n", says(2000), says(4000));
     assert!(text.contains(&its), "{text}");
 }
 

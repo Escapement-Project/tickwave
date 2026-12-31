@@ -163,7 +163,7 @@ fn identify_swd_and_energy_copied_are_the_merge_that_encodes() {
         // block also comes before the run record that the encoder writes first.
         assert_eq!(
             first_difference(&copy, &all).as_deref(),
-            Some("record 6: kind 2 of 1755 bytes against kind 4 of 32 bytes")
+            Some("record 1: kind 2 of 1755 bytes against kind 4 of 32 bytes")
         );
         let (range, under_range) = (4, 5);
         assert_eq!(

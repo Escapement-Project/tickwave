@@ -579,9 +579,15 @@ impl Capture {
         }
         // After the poll: a document read in this frame doesn't know the shape yet.
         if let Some(shaping) = self.stage.shaping() {
-            let moves: Vec<_> = (shaping.shape.moves().into_iter())
-                .filter_map(|(c, d)| Some((self.channels.get(c)?.name.clone(), d)))
-                .collect();
+            let moves = shaping.shape.moves();
+            let by = |c: usize| moves.iter().find(|m| m.0 == c).map_or(0, |m| m.1);
+            let channels = self.channels.iter().enumerate();
+            let moves = match moves.is_empty() {
+                true => Vec::new(),
+                false => channels
+                    .map(|(c, info)| (info.name.clone(), by(c)))
+                    .collect(),
+            };
             self.shape_notes(moves);
         }
         match landed {

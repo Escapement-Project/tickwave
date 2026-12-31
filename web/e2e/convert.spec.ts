@@ -443,7 +443,7 @@ test("a channel renamed at its row has its new name in the view as it is typed, 
   await expect(all).toHaveText("3 of 3 kept");
 });
 
-test("a converted capture takes notes and decoders, and Save puts them in the recording it writes: a note on one channel moves with it, the rest keep their time, a decoder stays on the channels kept", async ({ page }) => {
+test("a converted capture takes notes and decoders, and Save puts them in the recording it writes: a note moves with its channel, the rest keep their time, a decoder stays on the channels kept", async ({ page }) => {
   await page.goto(PAGE);
   await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
   await converted(page);
@@ -507,7 +507,7 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   await label(view).fill("On D1 alone");
   await put(view);
   await expect.poll(file).toContain(`id = "on-d1"\nstart = "${t(5000)}"\nend = "${t(6000)}"\nchannels = ["libsigrok.D1"]\nlabel = "On D1 alone"\n`);
-  // On D3 as well it has no move, so it stays where it was drawn, and on D1 alone again it's back.
+  // On D3 as well, which lies apart from D1, it stays where it was drawn, and on D1 alone again it's back.
   await editNote(page, view, "on-d1");
   await channel(view, "libsigrok.D3").check();
   await put(view);
@@ -553,6 +553,59 @@ test("a converted capture takes notes and decoders, and Save puts them in the re
   await notesBeside(page);
   await expect(page.locator("#notes li")).toHaveCount(3);
   await expect(pick("on-d1").locator(".when")).toHaveText(`${t(4990)} to ${t(5990)}`);
+});
+
+test("a note on several channels moves once they have all moved alike, in the list, on the plot and in the recording Save writes", async ({ page }) => {
+  await page.goto(PAGE);
+  await page.locator("#files").setInputFiles(join(DATA, "import/demo-logic.vcd"));
+  await converted(page);
+  const view = page.locator("#stage tickwave-view");
+  const t = (ticks: number) => String(timeText(ticks, { num: 10_000_000, den: 1 }));
+  const note = async (says: string, on: string[]) => {
+    await view.locator(".plot").focus();
+    await page.keyboard.press("Enter");
+    await noteButton(page.locator("tickwave-view")).click();
+    await label(view).fill(says);
+    await typeEnd(view, "A", t(5000));
+    for (const c of on) await channel(view, `libsigrok.${c}`).check();
+    await put(view);
+  };
+  await note("Both", ["D1", "D2"]);
+  await note("All", []);
+  await notesBeside(page);
+  const when = (id: string) => page.locator("#notes .pick").filter({ hasText: id }).locator(".when");
+  /** Where the view goes to show the note, in ticks. */
+  const shown = (id: string) =>
+    view.evaluate(async (v, id) => {
+      const it = v as unknown as { show(id: string): Promise<void>; window: { start: number; end: number } };
+      await it.show(id);
+      return (it.window.start + it.window.end) / 2;
+    }, id);
+  const move = async (c: string, ticks: string) => {
+    await openTimes(page, `libsigrok.${c}`);
+    const field = page.getByLabel(`Move libsigrok.${c} by`, { exact: true });
+    await field.fill(ticks);
+    await field.press("Tab");
+  };
+  await move("D1", "30");
+  await expect(page.getByLabel("Move libsigrok.D1 by", { exact: true })).toHaveValue(/\S/);
+  await expect(when("both")).toHaveText(t(5000));
+  expect(await shown("both")).toBe(5000);
+  const card = details(view).locator('[data-key="start"]');
+  await expect(card).toHaveText("500.0 µs");
+  await move("D2", "30");
+  await expect(when("both")).toHaveText(t(5030));
+  await expect(card).toHaveText("503.0 µs");
+  expect(await shown("both")).toBe(5030);
+  // The channels that stay hold the note on them all.
+  await expect(when("all")).toHaveText(t(5000));
+
+  await save(page);
+  await expect(page.locator("#found")).toContainText("The recording holds 2 notes from the capture.");
+  const [d] = await Promise.all([page.waitForEvent("download"), saveAlone(page)]);
+  const text = readFileSync((await d.path())!, "utf8");
+  expect(text).toContain(`id = "both"\nstart = "${t(5030)}"\nchannels = ["libsigrok.D1", "libsigrok.D2"]\n`);
+  expect(text).toContain(`id = "all"\nstart = "${t(5000)}"\n`);
 });
 
 /** The CLI's bundle of `recording`, a file named `name`, with the sidecar `text` beside it, named

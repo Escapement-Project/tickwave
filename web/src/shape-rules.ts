@@ -143,6 +143,16 @@ export const metSaid = ({ moved, onto }: Met, name: (channel: string) => string)
 /** What a drag has come to, and after a comma the edges that `met` there. */
 export const landed = (to: string, met: string | null) => (met === null ? to : `${to}, ${met}`);
 
+/** What moves an annotation on `channels` that measures `measure`, as a merge has it go
+ * (ANNOTATIONS.md, "Merging"): the move of the channel it measures, else its channels' where they all
+ * move alike, those of `moves` where it names none. A channel `moves` doesn't have doesn't count. */
+export function movedWith(channels: readonly string[], measure: string | undefined, moves: ReadonlyMap<string, number>): number {
+  const measured = measure === undefined ? undefined : moves.get(measure);
+  if (measured !== undefined) return measured;
+  const on = channels.length === 0 ? [...moves.values()] : channels.flatMap((c) => moves.get(c) ?? []);
+  return on.length > 0 && on.every((by) => by === on[0]) ? on[0] : 0;
+}
+
 /** What a recording's grip says beside the pointer as it drags: its alignment, in the words of its
  * field, and the edges that `met`. */
 export const alignedBy = (aligned: number, timebase: Ratio, step: Ratio, met: string | null) => landed(`Aligned by ${formatInterval(aligned, timebase, step)}`, met);

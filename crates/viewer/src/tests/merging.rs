@@ -347,7 +347,7 @@ fn the_facts_give_a_merged_recordings_finest_tick() {
             })
             .collect()
     };
-    let mut out = std::fs::File::create(&merged_file).unwrap();
+    let mut out = std::fs::File::create_new(&merged_file).unwrap();
     merge::merge(&open, &merge::Settings::default(), &Quiet, &mut out).unwrap();
     let mut app = showing(&ctx, &merged_file);
     app.tab.add(

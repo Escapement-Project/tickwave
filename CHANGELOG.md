@@ -23,6 +23,8 @@
 - **A digital channel from an analog one.** Right-click the trace, or press + Row, and set two levels on it.
   The row under it shows the edges they give as you drag. Point at an edge, and you see the sample that
   made it. **Change its levels…** in the channel's menu opens the levels again.
+- **A note goes with its channels.** While you're shaping a capture, a note on several channels moves once
+  you've moved them all by the same time.
 
 ### On the web
 
@@ -54,6 +56,10 @@
 - **`--digital RX=V:0.8V..2V` makes a digital channel from an analog one,** high from 2 V until it's down
   to 0.8 V. So you can decode a line that you recorded with an analog channel, list its edges and time
   them. It takes a `--sensor`'s channel too, a `--power`'s or a `--difference`'s.
+- **`merge` takes your notes along,** and each recording's decoders, overlays and persistence views. Where
+  two recordings use one name, the later one's gets its file's name in front. What has no place in the
+  merged recording stays behind, and `merge` says how much that was and why.
+- `merge` takes the sidecar beside a recording before the one inside it, as opening the recording does.
 - `bundle` with very many notes is several times faster on a processor with several cores.
 
 ### Recordings and sidecars
@@ -80,12 +86,14 @@
   annotations how many are done.
 - **`import`.** `derive::Rule` has `Levels`, which `convert` and `merge::worked` add as a digital channel.
   `derive::resolve` leaves those out, and `derive::levels` checks them. `merge::worked` can make one again at
-  other levels while a note or a decoder names it.
+  other levels while a note or a decoder names it. `merge` takes an `Output`, which it can read back, and
+  `Input` has the sidecar `beside` a recording. `Note` has other variants.
 - **`look`.** `Crossings` reads what a digital channel made from an analog one would show, without making
   it: its trace over some columns, its edges, and how many it has. `rests` gives the two values that the
   analog channel rests at, for the levels to lie between. `names` says what the channels of a recording
   show under.
 - **`present`.** What a persistence view is called takes a `By`, for the name shown or the whole one.
+- **`view`.** `moved_with` and `alike` say how far a note goes where its channels are moved.
 
 ## v0.4.0
 

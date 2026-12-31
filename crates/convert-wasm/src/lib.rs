@@ -433,6 +433,10 @@ struct MergeRequest {
     /// The merged file's name without its extension, which names the generator files it bundles.
     #[serde(default)]
     stem: Option<String>,
+    /// Whether the page puts what a hand-written file holds in the merge itself, and the module none.
+    // Goes once the page leaves that to the merge.
+    #[serde(default)]
+    by_page: bool,
 }
 
 /// A merged, trimmed or repaired recording, and what was done that wasn't asked, in words.
@@ -461,7 +465,7 @@ impl MergedFile {
 /// Merges .tickwave recordings as `tickwave merge` does, with the same defaults and checks. It
 /// decodes only the channels the merge takes.
 /// `request` is `{inputs: [{file, stem, align, stretch, channels, derived, annotations, along}], offsets, keeps,
-/// units, title, meta, level, blockKib, stem}`, as JSON.
+/// units, title, meta, level, blockKib, stem, byPage}`, as JSON.
 #[wasm_bindgen]
 pub fn merge(request: &str) -> Result<MergedFile, JsError> {
     use escapement_tickwave_import::merge::{self, Input, InputSettings, Note, Settings};
@@ -489,6 +493,7 @@ pub fn merge(request: &str) -> Result<MergedFile, JsError> {
         block_kib: r.block_kib,
         stem: r.stem.unwrap_or_else(|| "merged".into()),
         overlay: false,
+        hand_written: !r.by_page,
     };
     let open = || -> Result<Vec<Input>, merge::Error> {
         r.inputs

@@ -295,7 +295,7 @@ function openPage(): void {
     at: string | null = null,
     span: string | null = null,
     hand: File | null = null,
-    extra: Pick<Sidecar, "moved" | "held" | "written" | "again"> = {},
+    extra: Pick<Sidecar, "moves" | "held" | "written" | "again"> = {},
     persistence: string | null = null,
     marks: string | null = null,
   ): Promise<void> {
@@ -1149,8 +1149,9 @@ function openPage(): void {
     merging(false);
     onStage = { name: kind === "saleae" ? stem : files[0].name, file: c.file, sidecar: [], from: { kind, files, described: lastDescribed!, converted: c, added: [] } };
     const notes = captureNotes;
-    // Notes on the capture go into the recording saved, each on one channel moved with it.
-    const held = { held: true, written: notes !== null, moved: (cs: readonly string[]) => (cs.length === 1 ? moveOf(cs[0]) : 0) };
+    // Notes on the capture go into the recording saved, each moved with its channels.
+    const moves = () => new Map((captureInfo?.channels ?? []).map((c) => [c.name, moveOf(c.name)]));
+    const held = { held: true, written: notes !== null, moves };
     void open(registerFile(c.file, notes ? [notes] : []), null, c.file.name, false, (view) => {
       shapedView = view;
       view.shaping = true;

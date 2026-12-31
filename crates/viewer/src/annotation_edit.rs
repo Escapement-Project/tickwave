@@ -22,6 +22,7 @@ use escapement_tickwave_import::sidecar;
 use crate::annotation_bundle;
 use crate::carry::{self, Opens};
 use crate::folders::filename;
+use crate::moves::{GoesBy, moved_by};
 use crate::question;
 use crate::sidecar::{Agents, Sidecar, declares};
 use crate::source::Source;
@@ -38,7 +39,7 @@ mod undoing;
 pub use decoded::Too;
 use decoded::{Decoded, Held, Waits};
 use list::List;
-pub use note::{id_from, role_name};
+pub use note::{goes_by, id_from, role_name};
 pub use saving::{Elsewhere, Makes};
 use saving::{Has, Home, Output};
 use sharing::Shared;
@@ -509,16 +510,13 @@ impl Document {
         (self.hand.clone(), Arc::clone(&self.header))
     }
 
-    /// The ticks a note on `channels` is drawn moved by: its channel's move where it is on one.
-    pub fn moved(&self, channels: &[String]) -> i64 {
-        match channels {
-            [one] => (self.moves.iter()).find_map(|(c, d)| (c == one).then_some(*d)),
-            _ => None,
-        }
-        .unwrap_or(0)
+    /// The ticks a note that goes by `on` is drawn moved by.
+    pub fn moved(&self, on: GoesBy<'_>) -> i64 {
+        moved_by(&self.moves, on)
     }
 
-    /// The capture's shape changed: each moved channel's move, by its name. Whether they are others.
+    /// The capture's shape changed: every channel's move, by its name, or none where none is moved.
+    /// Whether they are others.
     pub fn shaped(&mut self, moves: Vec<(String, i64)>) -> bool {
         let others = self.moves != moves;
         self.moves = moves;
