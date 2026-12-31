@@ -285,7 +285,7 @@ impl Tab {
             self.kept(shared, |recent| recent.add(&place));
         }
         if let Some(serve) = self.capture.as_mut().and_then(Capture::take_serve) {
-            match serve.start(ctx) {
+            match serve.loading(shared.module_files()).start(ctx) {
                 Ok(served) => shared.served.push(served),
                 Err(why) => self.error = Some(unserved(&why)),
             }

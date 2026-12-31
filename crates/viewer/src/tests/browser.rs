@@ -3,7 +3,7 @@
 
 use super::shaping::decoded;
 use super::*;
-use crate::testing::{COMMAND, fixture_bytes, nodes_of};
+use crate::testing::{COMMAND, fixture_bytes, modules::module, nodes_of};
 
 const SIDECAR: &str = "identify-swd.annotations.toml";
 
@@ -138,8 +138,8 @@ fn stand_in(dir: &Path, then: &str) -> PathBuf {
     command
 }
 
-/// A file is served by the command, which gets the reader's window and is stopped as the window
-/// closes.
+/// A file is served by the command, which gets the reader's window and the modules loaded there, and
+/// is stopped as the window closes.
 #[cfg(unix)]
 #[test]
 fn a_file_is_served_until_the_window_closes() {
@@ -153,6 +153,15 @@ fn a_file_is_served_until_the_window_closes() {
     std::fs::write(&recording, fixture_bytes("identify-swd.tickwave")).unwrap();
     std::fs::write(&hand, sidecar()).unwrap();
     let mut app = reading(&ctx, recording.clone(), None);
+    let modules = ["one_wire.wasm", "gone.wasm"].map(|name| dir.path().join(name));
+    for file in &modules {
+        std::fs::write(file, module("one-wire", "one_wire.wasm")).unwrap();
+    }
+    app.load_given(&ctx, modules.to_vec());
+    run_until(&mut app, &ctx, SIZE, "the modules", |app| {
+        !app.shared.loading()
+    });
+    std::fs::remove_file(&modules[1]).unwrap();
     assert_eq!(choose(&mut app, &ctx, "SWDIO"), []);
     let given = dir.path().join("given");
     until(&mut app, &ctx, "the command", |_| given.exists());
@@ -161,8 +170,10 @@ fn a_file_is_served_until_the_window_closes() {
     let id = lines.next().unwrap().to_owned();
     let given: Vec<_> = lines.collect();
     let sidecar = format!("--sidecar={}", hand.display());
+    let loads = format!("--module={}", modules[0].display());
     let expect = [
         "open",
+        &loads,
         "--browser",
         &sidecar,
         "--at=wire/transfer/377095057",

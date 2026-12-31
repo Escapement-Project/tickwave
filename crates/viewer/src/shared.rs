@@ -1,7 +1,7 @@
 //! What the recordings of one window share.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::Context;
@@ -211,6 +211,10 @@ impl Shared {
         (self.modules.iter()).map(|(file, decoders)| (filename(file), names(decoders)))
     }
 
+    pub fn module_files(&self) -> impl Iterator<Item = &Path> {
+        self.modules.iter().map(|(file, _)| &**file)
+    }
+
     /// Lets go of what stopped being served; why, where the command failed.
     pub fn poll_served(&mut self) -> Option<String> {
         let mut problem = None;
@@ -236,8 +240,6 @@ pub fn unserved(why: &dyn std::fmt::Display) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use escapement_tickwave_decode::Definition;
 
     use super::*;
