@@ -2,12 +2,13 @@
 //! each column where they would crowd.
 
 use super::{Columns, Key, joined, parts_of, tick};
-use escapement_tickwave_decode::{Id, Item, Tick};
+use escapement_tickwave_decode::{Id, Item, KindDecl, Tick};
 use escapement_tickwave_present::decoding::Lane;
 use escapement_tickwave_present::decoding::Running;
 use escapement_tickwave_present::wrong::Wrong;
 use escapement_tickwave_present::{
-    Kept, Lanes, candidates, condition, driver_paint, heading, hover, label, summary_rows,
+    Kept, Lanes, SAID_APART, Said, candidates, condition, driver_paint, heading, hover, label,
+    said_in_row, summary_rows,
 };
 use escapement_tickwave_view::format::model::Ratio;
 use serde_json::{Value as Json, json};
@@ -69,6 +70,10 @@ impl Over<'_> {
             .filter(|i| !self.lead || drawing.leads(i))
             .collect();
         out["items"] = drawing.laid(&meeting, src.items, kept);
+        let said = drawing.said(&meeting);
+        if !said.is_empty() {
+            out["said"] = Json::Array(said);
+        }
         let paint = driver_paint(
             &lane.schema,
             src.items,
@@ -196,6 +201,39 @@ impl Drawing<'_> {
         (items.iter().zip(at))
             .map(|(i, &at)| self.item(i, store, at, laid.row(i.id.kind)))
             .collect()
+    }
+
+    /// What each row says whose items say their text (`KindDecl::text_in_row`), of `items`: the
+    /// widest of those, by which the page tells whether they are too narrow for their own words, and
+    /// its stretches. Each is by its first and last item, and has where the item of each character
+    /// ends, as the page can draw it over less than the window.
+    fn said(&self, items: &[&Item]) -> Vec<Json> {
+        let schema = &self.lane.schema;
+        let axis = |t: Tick| self.lane.map.axis_saturating(t) as f64;
+        let (_, lanes) = schema.layout();
+        let of_text = (schema.kinds.iter().zip(&lanes)).filter(|(k, _)| k.text_in_row);
+        let said = |(kind, lanes): (&KindDecl, &Range<usize>)| {
+            let row: Vec<(&Item, Range<f64>)> = (items.iter())
+                .filter(|i| schema.kind(i.id.kind).is_some_and(|k| k.row == kind.row))
+                .map(|&i| (i, axis(i.start)..axis(i.end.unwrap_or(self.settled))))
+                .collect();
+            let widths = (row.iter())
+                .filter(|(i, _)| schema.kind(i.id.kind).is_some_and(|k| k.text_in_row))
+                .map(|(_, at)| at.end - at.start);
+            let stretch = |s: Said| {
+                let ends: Vec<f64> = s.from.iter().map(|&k| row[k].1.end).collect();
+                let key = |k: usize| Key::from(row[k].0.id);
+                let (first, last) = (key(s.items.start), key(s.items.end - 1));
+                json!({"first": first, "last": last, "text": s.text, "ends": ends})
+            };
+            let said = said_in_row(schema, &row, SAID_APART * self.per);
+            json!({
+                "row": lanes.start,
+                "widest": widths.fold(0.0, f64::max),
+                "stretches": said.into_iter().map(stretch).collect::<Vec<_>>(),
+            })
+        };
+        of_text.map(said).collect()
     }
 
     /// `item` on its lane `at` of `row`, as the track draws it: its labels, linked fields read from

@@ -697,6 +697,129 @@ test("a tip says why past where a decoder stopped, and nowhere else", () => {
   assert.equal(stoppedAt(null, 45, (t) => t), null);
 });
 
+/** A UART's rows in a view: its bytes in one 28 px high. */
+const UART: TrackSpec = { id: "tx", label: "UART", lanes: 3, bits: [], rows: [[0, "rate"], [1, "bytes"], [2, "errors"]], spans: [], roles: [], lead: 1 };
+/** The bytes of `lines` from tick 0, `long` ticks each and one after the other, but for `silences`,
+ * ticks before the byte of that place, with the lines as the decode answers them; `more` of a byte. */
+function said(lines: string[], long: number, silences: Record<number, number> = {}, more: Record<number, Partial<ItemAnswer>> = {}): LaneAnswer {
+  let [at, n] = [0, 0];
+  const items: ItemAnswer[] = [];
+  const stretches = lines.map((text) => {
+    const of = [...text].map((c) => {
+      const start = at + (silences[n] ?? 0);
+      at = start + long;
+      const byte = { ...item(1, 1, start, at), labels: [`0x${c.charCodeAt(0).toString(16)} '${c}'`, c], ...more[n++] };
+      items.push(byte);
+      return byte;
+    });
+    return { first: of[0].key, last: of.at(-1)!.key, text, ends: of.map((b) => b.end) };
+  });
+  return { ...answer(items), said: [{ row: 1, widest: long, stretches }] };
+}
+/** What a draw of `lane` over `view` says, where it draws a box and which bytes the pointer finds, a
+ * tick a pixel; a W takes 12 px, any other character 5. */
+function saidIn(lane: LaneAnswer, view = { start: 0, end: 400 }, selected: number | null = null, kept: DrawTracks["kept"] = null) {
+  const { ctx, texts, strips } = recorder();
+  const wide = (text: string) => [...text].reduce((w, c) => w + (c === "W" ? 12 : 5), 0);
+  const boxes = drawTracks({
+    ctx, palette, rows: [{ analysis: 0, spec: UART, places: [{ lane: 1, lanes: 1, bits: null, top: 0, height: 28 }], listed: true }],
+    answers: [{ lane, columns: { x0: view.start, per: 1, count: view.end - view.start } }], kept,
+    plotLeft: 0, plotRight: view.end - view.start, dpr: 1, view, timebase: { num: 1_000_000_000, den: 1 },
+    xAt: (t) => t - view.start, measure: wide, font: () => "", labelPx: 12, openMark: true, roleColour: () => null,
+    selected: selected === null ? null : { analysis: 0, key: lane.items![selected].key, start: 0 },
+  });
+  /** The runs of one colour along row `y` of the picture. */
+  const along = (y: number) => painted(strips, 28)[y].split(", ").map((run) => run.replace(/^(\d+) (\d+): .*$/, (_, from, to) => `${from} ${to}`) + run.slice(run.indexOf(":")));
+  return { texts: texts.map((t) => [t.text, t.x] as const), boxes, along };
+}
+const [INK2, FAULT] = ["85 85 85", "238 0 34"];
+
+test("a row of bytes says its lines where a W has no room in a byte, whatever the bytes in sight hold", () => {
+  // Between 3 px of padding at each side: 12 px in 18.
+  const wide = said(["hi", "yo"], 18);
+  assert.deepEqual(saidIn(wide).texts, [["h", 3], ["i", 21], ["y", 39], ["o", 57]]);
+  const lines = saidIn(said(["hi", "yo"], 17));
+  assert.deepEqual(lines.texts, [["hi", 3], ["yo", 37]]);
+  // A box each, their sides 1 px of ink, with nothing between the bytes of one.
+  assert.deepEqual(lines.along(14), [`0 1: ${INK2}`, `33 35: ${INK2}`, `67 68: ${INK2}`]);
+  // Panned past a W, and back over letters that would fit.
+  const mixed = said(["WiWilliam"], 17);
+  for (const start of [0, 20, 40, 60]) assert.equal(saidIn(mixed, { start, end: start + 60 }).texts.length, 1, `from ${start}`);
+});
+
+test("a line begins with the first byte in sight and ends with the last, whatever window it was answered for", () => {
+  const lane = said(["hello", "you"], 10);
+  assert.deepEqual(saidIn(lane, { start: 10, end: 90 }).texts, [["ello", 3], ["you", 43]]);
+  assert.deepEqual(saidIn(lane, { start: 19.5, end: 90 }).texts[0], ["ello", 3], "a byte that shows in part");
+  assert.deepEqual(saidIn(lane, { start: 20, end: 70 }).texts, [["llo", 3], ["yo", 33]]);
+});
+
+test("a line longer than its box stands beside it where that has room for all of it, and is cut in it where not", () => {
+  // Eleven characters take 55 px; the box is 33 px long, with 27 for words.
+  assert.deepEqual(saidIn(said(["hello world"], 3)).texts, [["hello world", 36]]);
+  assert.deepEqual(saidIn(said(["hello world", "x"], 3, { 11: 60 })).texts[0], ["hell\u2026", 3], "60 px are 1 too few");
+  assert.deepEqual(saidIn(said(["hello world", "x"], 3, { 11: 61 })).texts[0], ["hello world", 36]);
+  // At the plot's end there is nothing beside it, and in 15 px, 9 for words, no letter and an ellipsis.
+  assert.deepEqual(saidIn(said(["hello"], 3), { start: 0, end: 15 }).texts, []);
+});
+
+test("in a line, each byte is found at its own place, and only what is said of it alone marks it", () => {
+  const parity = { both: "0x6C 'l': Parity wrong", error: ["Parity wrong", "Parity"], apart: false };
+  const cut = { condition: true, cut: "gap" } as const;
+  const lane = said(["hello"], 10, {}, { 1: { condition: true }, 2: { wrong: parity }, 3: { condition: true }, 4: cut });
+  const { texts, boxes, along } = saidIn(lane);
+  assert.deepEqual(texts, [["hello", 3]]);
+  for (const [i, byte] of lane.items!.entries()) assert.equal(boxAt(boxes, 10 * i + 5, 14)?.key, byte.key);
+  assert.equal(boxes[4].outline, "open", "as a cut one is outlined by itself");
+  // The red foot over the third. In the attention ink the box's own top and foot over the second and
+  // over the last two, as one, and no side of theirs through the words.
+  assert.deepEqual(along(14), [`0 1: ${INK2}`, `49 50: ${INK2}`]);
+  assert.deepEqual(along(22), [`0 1: ${INK2}`, `20 30: ${FAULT}`, `49 50: ${INK2}`]);
+  const [top, foot] = [along(3), along(24)];
+  assert.deepEqual([top, foot], Array(2).fill([`0 10: ${INK2}`, "10 20: 170 0 0", `20 30: ${INK2}`, "30 50: 170 0 0"]));
+  // The selected one 2 px wide in ink.
+  assert.deepEqual(saidIn(lane, undefined, 1).along(14).slice(0, 3), [`0 1: ${INK2}`, "10 12: 17 17 17", "18 20: 17 17 17"]);
+});
+
+test("a line decoded ahead of the pass is one box, pale and dashed", () => {
+  const { ctx, texts, strips } = recorder();
+  const dashed: number[][] = [];
+  const provisional = { ...said(["hello"], 10), provisional: true };
+  ctx.rect = (...box) => void (ctx.globalAlpha === PALE && dashed.push(box));
+  drawTracks({
+    ctx, palette, rows: [tracked({ ...UART, lead: 1 })], answers: [{ lane: provisional, columns: { x0: 0, per: 1, count: 100 } }],
+    plotLeft: 0, plotRight: 100, dpr: 1, view: { start: 0, end: 100 }, timebase: { num: 1_000_000_000, den: 1 }, xAt: (t) => t,
+    measure: (text) => 5 * text.length, font: () => "", labelPx: 12, openMark: true, roleColour: () => null, selected: null,
+  });
+  assert.deepEqual(dashed, [[0.5, LANE_PX + 3.5, 49, LANE_PX - 7]]);
+  assert.deepEqual([texts.filter((t) => t.text === "hello").length, strips.length], [1, 0]);
+});
+
+test("a line that runs on from one answer's window into another's is one, as a fresh answer's is", () => {
+  const whole = said(["hi", "hello world", "yo"], 10, {}, { 4: { condition: true }, 8: { condition: true } });
+  /** `whole` as it is answered for a window. */
+  const over = (start: number, end: number): LaneAnswer => {
+    const items = whole.items!.filter((i) => i.end > start && i.start < end);
+    const stretches = whole.said![0].stretches.flatMap((s) => {
+      const of = items.filter((i) => s.ends.includes(i.end));
+      const text = [...s.text].filter((_, i) => of.some((b) => b.end === s.ends[i])).join("");
+      return of.length > 0 ? [{ first: of[0].key, last: of.at(-1)!.key, text, ends: of.map((i) => i.end) }] : [];
+    });
+    return { ...whole, items, said: [{ ...whole.said![0], stretches }] };
+  };
+  const view = { start: 0, end: 160 };
+  const fresh = saidIn(over(0, 160), view);
+  const layers = [{ window: { start: 0, end: 75 }, answers: [{ lane: over(0, 75), columns: { x0: 0, per: 1, count: 75 } }] }];
+  const both = saidIn(over(55, 200), view, null, { layers, under: { start: 55, end: 200 } });
+  assert.deepEqual(both.texts, [["hi", 3], ["hello world", 23], ["yo", 133]]);
+  for (const y of [3, 14]) assert.deepEqual(both.along(y), fresh.along(y));
+});
+
+test("an inset's track draws the lines on the row it keeps for them", () => {
+  const lane = said(["hello"], 10);
+  assert.deepEqual(laidOut(lane, windowLayout(UART, lane)).said, [{ ...lane.said![0], row: 0 }]);
+});
+
 /** Items of 8 ticks, one every 10, each with a part, that meet `[start, end)`, as the decode answers
  * a window. */
 const meeting = (start: number, end: number): ItemAnswer[] =>

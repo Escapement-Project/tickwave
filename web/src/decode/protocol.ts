@@ -757,6 +757,26 @@ export interface DensityRow {
   readonly marked: readonly number[];
 }
 
+/** What a row says whose items say their text, as a UART's bytes do: where they are too narrow for
+ * their own words, its stretches are drawn in place of theirs. */
+export interface SaidRow {
+  /** Its first lane. */
+  readonly row: number;
+  /** How long the longest of those items is, in ticks. */
+  readonly widest: number;
+  /** In time order: a line of text each, or as much of one as comes before a wide gap. */
+  readonly stretches: readonly SaidAnswer[];
+}
+
+export interface SaidAnswer {
+  /** Its first item and its last. */
+  readonly first: ItemKey;
+  readonly last: ItemKey;
+  readonly text: string;
+  /** Where the item each of its characters came from ends. */
+  readonly ends: readonly number[];
+}
+
 /** What one analysis draws over the window: how many of each row's items start in each column,
  * where they would crowd, a row with none there left out; else its items and who drives the wire. */
 export interface LaneAnswer {
@@ -778,6 +798,8 @@ export interface LaneAnswer {
   readonly waits: number | null;
   readonly density?: { readonly rows: readonly DensityRow[] };
   readonly items?: readonly ItemAnswer[];
+  /** The rows of those items that say their text; left out where its schema has none. */
+  readonly said?: readonly SaidRow[];
   /** Who drives the wire, flat: a role, where it starts and where it ends, and so on. */
   readonly paint?: Float64Array;
 }

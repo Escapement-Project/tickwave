@@ -695,6 +695,64 @@ fn an_item_says_what_went_wrong_with_it_and_an_error_whether_its_row_has_to_show
     assert!(messages.contains(&held), "{messages:?}");
 }
 
+/// A row of bytes comes with its text too, a stretch for each line of it and for each side of a silence
+/// a reader can see, with where the byte of each character ends. A bus's items say none.
+#[test]
+fn a_row_of_bytes_comes_with_its_lines_of_text() {
+    let rx = r#"
+        [[decode]]
+        id = "rx"
+        decoder = "uart"
+        version = 1
+        inputs = { line = "RX" }
+        settings = { baud = 57600, data = 7, parity = "odd", stop = "2", inverted = true }
+    "#;
+    let answered = |name: &str, tables_of: &str, w: Window| {
+        let (_, held) = served(file(&format!("testdata/decoders/{name}.tickwave")));
+        let mut s = Session::bind(held, &tables(tables_of), vec![]).unwrap();
+        s.window(&w).unwrap();
+        settle(&mut s, |_| false);
+        settled_answer(&mut s).swap_remove(0)
+    };
+    // "ack", four bits of silence, 69,445 ticks, and "?" with a wrong parity bit: over 1000 points,
+    // 24.1 of them and 23.9.
+    let texts = |end: i64| -> Vec<Value> {
+        let said = &answered("uart", rx, window(0, end, 1000.0))["said"][0];
+        let of = |s: &Value| s["text"].clone();
+        said["stretches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(of)
+            .collect()
+    };
+    assert_eq!(texts(2_880_000)[..2], ["ack", "?!doubtful"]);
+    assert_eq!(texts(2_905_000)[..1], ["ack?!doubtful"]);
+    // Bytes as long as each other, the last line's end in sight.
+    let lane = answered("uart", rx, window(6_000_000, 8_800_000, 1000.0));
+    let bytes = lane["items"].as_array().unwrap();
+    let bytes: Vec<&Value> = (bytes.iter()).filter(|i| i["row"] == 1).collect();
+    let said = &lane["said"][0];
+    assert_eq!(
+        (&said["row"], &said["widest"]),
+        (&json!(1), &json!(190_972.0))
+    );
+    let line = &said["stretches"][0];
+    assert_eq!(line["text"], " temp 23.5 ok\\n");
+    assert_eq!(line["first"], bytes[0]["key"]);
+    // The line's end has two characters, and the carriage return before it none.
+    let ends: Vec<&Value> = (bytes[..13].iter().chain([&bytes[14]; 2]))
+        .map(|b| &b["end"])
+        .collect();
+    assert_eq!(line["last"], bytes[14]["key"]);
+    assert_eq!(json!(line["ends"]), json!(ends));
+    let bus = answered("i2c", BUS, window(535_000, 635_000, 1000.0));
+    assert!(
+        bus["items"].is_array() && bus.get("said").is_none(),
+        "{bus}"
+    );
+}
+
 #[test]
 fn the_panel_selects_an_item_lists_its_analysis_and_gives_its_text() {
     let (_, held) = served(recorded(&file("web/fixtures/identify-swd.tickwave"), SWD));

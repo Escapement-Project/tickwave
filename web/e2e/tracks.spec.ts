@@ -8,7 +8,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { traceMiddle, unfold, wireTop } from "./rows.ts";
+import { traceMiddle, unfold, watchKeys, wireTop } from "./rows.ts";
 import { details } from "./shelf.ts";
 
 const VIEW = "/e2e/pages/view.html";
@@ -206,6 +206,31 @@ test("zoomed out, a track draws how many items start where; zoomed in, each item
   const lines = await reading.locator("div").allTextContents();
   expect(lines[0]).toBe(READ_LABEL);
   expect(lines[1]).toMatch(/^377\.09/);
+});
+
+test("zoomed out, a UART's row says its lines, in which the pointer and a click find the byte; a double click zooms to it, among its letters", async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 600 });
+  await watchKeys(page);
+  const view = await open(page, "src=fixtures/uart.tickwave");
+  await view.evaluate((v) => void ((v as unknown as { recipe: string }).recipe = '[[decode]]\nid = "tx"\ndecoder = "uart"\nversion = 1\ninputs = { line = "TX" }\nsettings = { data = 8 }\n'));
+  const words = () => view.evaluate((v) => (window as unknown as { drawn: WeakMap<Element, { text: string }[]> }).drawn.get(v.shadowRoot!.querySelector(".drawing")!)?.map((d) => d.text));
+  await expect.poll(words, { timeout: 20_000 }).toEqual(expect.arrayContaining(["hello from TX\\n", "\\tand a tab\\n"]));
+  await settled(view);
+  // The "f", after six bytes of ten bits each from 100 µs on.
+  const bit = 1e9 / 115_200;
+  const [start, end] = [100_000 + 60 * bit, 100_000 + 70 * bit];
+  const box = await canvasBox(view);
+  const at = [box.x + (await xOf(view, (start + end) / 2)), box.y + (await traceMiddle(view, "UART"))] as const;
+  await page.mouse.move(...at);
+  await expect(view.locator(".reading div").first()).toHaveText(/^0x66 'f'/);
+  const wash = (await view.locator(".box-wash").boundingBox())!;
+  expect(wash.width).toBeCloseTo((await xOf(view, end)) - (await xOf(view, start)), 0);
+  await page.mouse.click(...at);
+  const selected = () => view.evaluate((v) => (v as unknown as { selectedItem: { label: string; start: number } | null }).selectedItem);
+  await expect.poll(selected).toMatchObject({ label: expect.stringMatching(/^0x66 'f'/), start: Math.round(start) });
+  await page.mouse.dblclick(...at);
+  await expect.poll(words).toContain("0x66 'f'");
+  expect(await words()).not.toContain("hello from TX\\n");
 });
 
 test("a box's label at the plot's edge stays inside the plot", async ({ page }) => {
