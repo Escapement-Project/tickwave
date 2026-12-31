@@ -7,6 +7,7 @@ use std::ops::Range;
 use escapement_tickwave_decode::{Id, Item, KindDecl, grouped};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_brief, format_count};
+use escapement_tickwave_words::{tr, tr_in, tr_n};
 
 use crate::selected::Panelled;
 use crate::stretch::Stretch;
@@ -164,20 +165,25 @@ pub fn wire_did(level: bool, edges: u64, clock: bool, drivers: Option<&[&str]>) 
         turns.retain(|&d| d != NOBODY);
         turns.dedup();
         return match &turns[..] {
-            [] => "nobody drives".to_owned(),
-            [one] => format!("{one} drives"),
-            [_, _] | [_, _, _] => turns.join(", then "),
-            [one, other, ..] => format!("{one} and {other}"),
+            [] => tr!("nobody drives").to_owned(),
+            [one] => tr!("{one} drives", one),
+            [first, second] => tr!("{first}, then {second}", first, second),
+            [first, second, third] => {
+                tr!("{first}, then {second}, then {third}", first, second, third)
+            }
+            [first, second, ..] => tr!("{first} and {second}", first, second),
         };
     }
-    let count = |n: u64, of| format!("{} {of}{}", grouped(n), if n == 1 { "" } else { "s" });
     match (edges, level) {
-        (0, true) => "high".to_owned(),
-        (0, false) => "low".to_owned(),
-        (1, true) => "falls".to_owned(),
-        (1, false) => "rises".to_owned(),
-        (n, level) if clock => count((n + u64::from(!level)) / 2, "clock"),
-        (n, _) => count(n, "edge"),
+        (0, true) => tr!("high").to_owned(),
+        (0, false) => tr!("low").to_owned(),
+        (1, true) => tr_in!("what a wire does", "falls").to_owned(),
+        (1, false) => tr_in!("what a wire does", "rises").to_owned(),
+        (n, level) if clock => {
+            let clocks = (n + u64::from(!level)) / 2;
+            tr_n!(clocks, "{n} clock", "{n} clocks", n = grouped(clocks))
+        }
+        (n, _) => tr_n!(n, "{n} edge", "{n} edges", n = grouped(n)),
     }
 }
 
@@ -202,7 +208,7 @@ fn beside(
     };
     let times = |n: usize| match n {
         1 => String::new(),
-        n => format!("{} times", format_count(n as i64)),
+        n => tr_n!(n, "{n} time", "{n} times", n = format_count(n as i64)),
     };
     let during =
         |t: &&Thing<'_>| t.at.start < span.end.max(span.start + 1) && t.at.end > span.start;
@@ -221,28 +227,31 @@ fn beside(
         let when = if others.is_empty() {
             // Where it starts well into the item, that's what one wants to know of it.
             match late > (span.end - span.start) / 10 {
-                true => format!("{} in", brief(late)),
+                true => tr!("{time} in", time = brief(late)),
                 false => String::new(),
             }
         } else if others.iter().all(|t| t.says(an) == first.says(an)) {
             times(there.len())
         } else {
-            format!("and {} more", format_count(others.len() as i64))
+            let more = others.len();
+            tr_n!(more, "and {n} more", n = format_count(more as i64))
         };
         return (row(Some(first), false, when), None);
     }
     // The gap to what lies in reach, before the span or after.
     let gap = |t: &Thing<'_>| match t.at.end <= span.start {
-        true => (span.start - t.at.end, "before"),
-        false => (t.at.start - span.end, "after"),
+        true => (span.start - t.at.end, true),
+        false => (t.at.start - span.end, false),
     };
     let near = (all.iter()).filter(|t| t.at.start < reach.end && t.at.end > reach.start);
     let Some(nearest) = near.min_by_key(|t| gap(t).0) else {
         return (row(None, false, String::new()), None);
     };
     let when = match gap(nearest) {
-        (0, side) => format!("right {side}"),
-        (ticks, side) => format!("{} {side}", brief(ticks)),
+        (0, true) => tr!("right before").to_owned(),
+        (0, false) => tr!("right after").to_owned(),
+        (ticks, true) => tr!("{time} before", time = brief(ticks)),
+        (ticks, false) => tr!("{time} after", time = brief(ticks)),
     };
     (row(Some(nearest), false, when), Some(nearest.at.clone()))
 }

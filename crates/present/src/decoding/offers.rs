@@ -1,6 +1,7 @@
 //! What a reader can add to the analyses, as both viewers' list of decoders has it.
 
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
+use escapement_tickwave_words::tr;
 
 use super::{Running, not_bound, on_channels, preset_says, table_of};
 
@@ -85,7 +86,7 @@ impl Running {
             let reads = Input::Analysis(self.host.name(lane.id).to_owned());
             Offer {
                 adds: Adds::Reader { decoder, of },
-                says: format!("{} on {}", entry.label, lane.name),
+                says: tr!("{label} on {name}", label = entry.label, name = lane.name),
                 hint: None,
                 tables: Recipe {
                     analyses: vec![table_of(entry.definition(), vec![(port, reads)])],

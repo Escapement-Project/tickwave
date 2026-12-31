@@ -9,6 +9,7 @@ use escapement_tickwave_present::cells;
 use escapement_tickwave_present::pairs::{alone, arrow, heading};
 use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairUnit};
 use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_words::tr;
 
 use super::cells::{Cells, Held};
 use super::sheet::{APART, Parts, Sheet};
@@ -91,7 +92,7 @@ impl<'s> PairOn<'s> {
         let font = &self.scene.p.figures;
         let kind = |kind: EdgeKind| match ui.fonts_mut(|f| f.has_glyphs(font, arrow(kind))) {
             true => arrow(kind).to_owned(),
-            false => kind.word().to_owned(),
+            false => escapement_tickwave_words::of(kind.word()).to_owned(),
         };
         let edge = |end: usize, at: i64| {
             let PairEnd { channel, kind: of } = self.ends[end];
@@ -106,7 +107,10 @@ impl<'s> PairOn<'s> {
             Of::Edge { at, end, .. } => vec![edge(end, at)],
             Of::Pair(pair) => {
                 let long = self.unit.format(pair.ticks, self.scene.timebase);
-                let name = self.past.clone().unwrap_or_else(|| "to the next".into());
+                let name = self
+                    .past
+                    .clone()
+                    .unwrap_or_else(|| tr!("to the next").into());
                 let long = Cell {
                     past: self.past.is_some(),
                     ..cell(name, long, pair.from..pair.to)
@@ -168,20 +172,30 @@ impl Parts for One<'_> {
                 Of::Pair(_) => 0,
                 Of::Edge { end, .. } => end,
             };
-            if s.when(ui, (&of.time(first, at.start), &long), ZOOM) {
+            if s.when(
+                ui,
+                (&of.time(first, at.start), &long),
+                escapement_tickwave_words::of(ZOOM),
+            ) {
                 did.acts.push(Act::Pairs(Does::Zoom));
             }
         });
         let called = match of.one {
-            Of::Pair(_) => "pair",
-            Of::Edge { .. } => "edge",
+            Of::Pair(_) => tr!("pair"),
+            Of::Edge { .. } => tr!("edge"),
         };
         let place = s.how.listed.map(|(k, n)| (k as u64 + 1, n as u64));
         s.row(ui, room, &mut |ui| s.steps(ui, (place, of.steps, called)));
         s.row(ui, room, &mut |ui| {
             ui.horizontal(|ui| {
                 if let Some(may) = of.scene.notes.may_write {
-                    note_on(ui, may, "Write a note about it", Writes::AboutPair, did);
+                    note_on(
+                        ui,
+                        may,
+                        tr!("Write a note about it"),
+                        Writes::AboutPair,
+                        did,
+                    );
                 }
                 s.measure(ui, &at, did);
             });

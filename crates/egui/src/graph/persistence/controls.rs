@@ -12,10 +12,11 @@ use escapement_tickwave_view::overlay;
 use escapement_tickwave_view::persistence::reading_words;
 use escapement_tickwave_view::readouts::format_marks_said;
 use escapement_tickwave_view::scale::{ScaleLimits, ValueRange, fit_range};
+use escapement_tickwave_words::tr;
 
 use super::super::{
     Graph, HINT_SHOWN, Hint, KEYS_SHOWN, MAX_POINTS_PER_TICK, SCALE_STEP, SCALE_ZOOM, STEP_ZOOM,
-    axis_dragged, axis_dragged_id, inside, panned, stepped,
+    axis_dragged, axis_dragged_id, inside, panned, scale_said, stepped,
 };
 use super::{Laid, Table};
 use crate::draw::Swatch;
@@ -581,14 +582,14 @@ impl Graph<'_> {
         if !response.dragged() {
             s.on_axis = on;
         }
-        const HOME: &str = "fits the window around each occurrence";
+        let home = tr!("Home fits the window around each occurrence");
         let keyboard = keyboard::keyboard_last(ui.ctx());
         let gained = response.has_focus() && !s.focused;
         s.focused = response.has_focus();
         if gained && keyboard {
             let arrows = keyboard::draws_arrows(ui, &self.palette.labels);
             s.hint = Some(Hint {
-                text: self.keys_said_with(arrows, HOME, ""),
+                text: self.keys_said_with(arrows, home, None),
                 keys: true,
                 since: time,
                 until: time + KEYS_SHOWN,
@@ -603,8 +604,17 @@ impl Graph<'_> {
         let named = s.named.as_deref().unwrap_or_default();
         response.widget_info(|| {
             let (label, named) = (label(), named.join("; "));
-            let keys = self.keys_said_with(true, HOME, "");
-            let said = format!("Persistence view of {label}, {named}. {keys}");
+            let keys = self.keys_said_with(
+                true,
+                tr!("Home fits the window around each occurrence"),
+                None,
+            );
+            let said = tr!(
+                "Persistence view of {label}, {named}. {keys}",
+                label,
+                named,
+                keys
+            );
             WidgetInfo::labeled(egui::Role::Group, true, said)
         });
     }
@@ -622,8 +632,10 @@ impl Graph<'_> {
         let ks = &t.rows[r].traces;
         let keys = match self.values {
             true => {
-                " Up and down move it, plus and minus zoom it, Enter fits it to what the fold \
-                 shows, Home shows the whole range."
+                tr!(
+                    "Up and down move it, plus and minus zoom it, Enter fits it to what the fold \
+                     shows, Home shows the whole range."
+                )
             }
             false => "",
         };
@@ -643,7 +655,7 @@ impl Graph<'_> {
                 true => range,
                 false => format!(", {range}"),
             };
-            let said = format!("Scale of {}{range}.{keys}", label());
+            let said = scale_said(&format!("{}{range}", label()), keys);
             WidgetInfo::labeled(egui::Role::Group, true, said)
         });
     }

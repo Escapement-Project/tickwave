@@ -56,6 +56,7 @@ use escapement_tickwave_egui::{
 use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
+use escapement_tickwave_words::in_english;
 
 use self::annotating::{Annotating, OWN_LEAD, PROBLEMS_LEAD, SidecarProblems};
 use self::begun::Begun;
@@ -1797,7 +1798,7 @@ impl Capture {
         let called = |c: usize| (c, names.of(c).shown.to_owned());
         let names = (0..self.channels.len()).map(called).collect();
         let lays = &self.folding.lays;
-        let shows = match lays.table().zip(lays.said(By::Shown)) {
+        let shows = match lays.table().zip(in_english(|| lays.said(By::Shown))) {
             Some((table, says)) => Shows::Persistence(Box::new(table.clone()), says, names),
             None => {
                 let away = self.left_out();

@@ -7,6 +7,7 @@ use std::ops::Range;
 use egui::Id;
 use escapement_tickwave_view::format::annotations::Role;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind};
+use escapement_tickwave_words::{of, tr_mark};
 
 mod added;
 mod stated;
@@ -16,8 +17,8 @@ pub(super) use added::Adding;
 pub(super) use stated::{At, Line, Part, Stated};
 
 /// What a note can measure of a wire, as its file calls it.
-const MEASURES: [&str; 3] = ["duration", "rate", "period"];
-const FIRST: &str = "Write what happens here first";
+const MEASURES: [&str; 3] = [tr_mark!("duration"), tr_mark!("rate"), tr_mark!("period")];
+const FIRST: &str = tr_mark!("Write what happens here first");
 
 /// What a note says.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -481,7 +482,7 @@ impl NoteForm {
             return false;
         }
         if self.fresh && self.named().is_none() && !self.unfinished() {
-            self.refused(FIRST.to_owned());
+            self.refused(of(FIRST).to_owned());
             return false;
         }
         let role = self.adding.as_mut().is_some_and(Adding::unready);

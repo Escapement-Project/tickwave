@@ -14,6 +14,7 @@ use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_view::scale::{Rounded, ValueRange, rounded};
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Resolution};
+use escapement_tickwave_words::tr;
 
 use super::Scene;
 use super::rows::Rows;
@@ -154,7 +155,7 @@ impl Traces {
     fn says(&self, value: Value, scene: &Scene<'_>) -> Option<String> {
         let channel = scene.facts.channels.get(self.channel?)?;
         match value {
-            Value::Level(high) => Some(if high { "high" } else { "low" }.to_owned()),
+            Value::Level(high) => Some(if high { tr!("high") } else { tr!("low") }.to_owned()),
             Value::Of(v) => valued(channel, v),
         }
     }

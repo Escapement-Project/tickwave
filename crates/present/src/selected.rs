@@ -8,11 +8,12 @@ use escapement_tickwave_decode::{
 };
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::format::model::Ratio;
+use escapement_tickwave_words::{of, tr};
 
 use crate::text::interval;
 use crate::{
-    Found, Labels, field_name, flat_fields, heading, link_role, part_title, status, time, unknowns,
-    when,
+    END_UNKNOWN, Found, Labels, field_name, flat_fields, heading, link_role, part_title, status,
+    time, unknowns, when, when_parts,
 };
 
 /// The most elements a part's section lists; the rest are counted.
@@ -37,8 +38,10 @@ pub struct Selected {
     /// Its kind's name, which previous and next step through.
     pub kind: String,
     pub heading: String,
-    pub when: String,
-    pub status: String,
+    /// When it starts, and how long it is where its end is recorded.
+    pub when: (String, Option<String>),
+    /// None where it is complete.
+    pub status: Option<String>,
     pub cut: Option<escapement_tickwave_decode::CutBy>,
     /// Why its track marks it, outlined in the attention ink and marked along its row zoomed out,
     /// where it is a condition (`condition`).
@@ -128,8 +131,8 @@ pub fn selected(
                 let label = heading(to.schema, to.labels, to.items, linked);
                 // An item with no label of its own is headed by its kind.
                 Some(match label == kind.as_ref() {
-                    true => format!("the {} {kind}", to.name),
-                    false => format!("the {} {kind} {label}", to.name),
+                    true => tr!("the {name} {kind}", name = to.name, kind),
+                    false => tr!("the {name} {kind} {label}", name = to.name, kind, label),
                 })
             });
             Link {
@@ -144,11 +147,11 @@ pub fn selected(
         .filter_map(|&(b, id, link)| {
             let rb = analyses.get(b)?;
             let reader = rb.items.get(&id)?;
-            let title = format!(
-                "read as {}  ({}, its {})",
-                heading(rb.schema, rb.labels, rb.items, reader),
-                rb.name,
-                link_role(rb.schema, reader, link)
+            let title = tr!(
+                "read as {label}  ({name}, its {role})",
+                label = heading(rb.schema, rb.labels, rb.items, reader),
+                name = rb.name,
+                role = link_role(rb.schema, reader, link)
             );
             Some(Reader {
                 analysis: b,
@@ -160,9 +163,10 @@ pub fn selected(
         })
         .collect();
     Selected {
-        kind: (schema.kind(item.id.kind)).map_or_else(|| "item".to_owned(), |k| k.name.to_string()),
+        kind: (schema.kind(item.id.kind))
+            .map_or_else(|| tr!("item").to_owned(), |k| k.name.to_string()),
         heading: heading(schema, an.labels, an.items, item),
-        when: when(&an.map, timebase, item.start, item.recorded_end()),
+        when: when_parts(&an.map, timebase, item.start, item.recorded_end()),
         status: status(schema, item),
         cut: item.cut,
         marked: marked(item),
@@ -185,12 +189,14 @@ fn marked(item: &Item) -> Option<String> {
     let short = matches!(item.status, Some(Status::Incomplete(_)));
     let unknown = (item.fields.iter()).any(|f| matches!(f.value, Value::Unknown { .. }));
     let why = match (short, unknown) {
-        (true, true) => "decoding cut it short, and it holds a value decoding couldn't know",
-        (true, false) => "decoding cut it short",
-        (false, true) => "it holds a value decoding couldn't know",
+        (true, true) => tr!(
+            "Marked on its track: decoding cut it short, and it holds a value decoding couldn't know."
+        ),
+        (true, false) => tr!("Marked on its track: decoding cut it short."),
+        (false, true) => tr!("Marked on its track: it holds a value decoding couldn't know."),
         (false, false) => return None,
     };
-    Some(format!("Marked on its track: {why}."))
+    Some(why.to_owned())
 }
 
 /// An item's span, an open one's at its start.
@@ -281,10 +287,21 @@ pub fn part_elements(
 }
 
 impl Selected {
+    /// Says that the recording doesn't hold its end.
+    pub fn end_unknown(&mut self) {
+        self.status = Some(of(END_UNKNOWN).to_owned());
+    }
+
     /// What the tab shows as lines of text: what its sections hold when closed, and none of their
     /// elements.
     pub fn as_text(&self) -> String {
-        let mut lines = vec![self.heading.clone(), self.when.clone(), self.status.clone()];
+        let when = match &self.when {
+            (time, Some(duration)) => tr!("{time} for {duration}", time, duration),
+            (time, None) => time.clone(),
+        };
+        let status = self.status.clone();
+        let status = status.unwrap_or_else(|| tr!("complete").to_owned());
+        let mut lines = vec![self.heading.clone(), when, status];
         if let Some(cut) = self.cut {
             lines.push(crate::cut_label(cut).into());
         }
@@ -530,12 +547,14 @@ mod tests {
         );
         let text = sel.as_text();
         let lines: Vec<&str> = text.lines().collect();
+        let (start, long) = &sel.when;
+        let when = format!("{start} for {}", long.as_deref().expect("its end"));
         assert_eq!(
             lines[..4],
             [
                 sel.heading.as_str(),
-                sel.when.as_str(),
-                sel.status.as_str(),
+                when.as_str(),
+                sel.status.as_deref().unwrap_or("complete"),
                 "wire/transfer/1000"
             ]
         );

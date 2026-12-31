@@ -13,6 +13,7 @@ use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_interval;
 use escapement_tickwave_view::shape::{held_keep, key_step, snap};
 use escapement_tickwave_view::{ChannelKind, Drawn, SpanEdges};
+use escapement_tickwave_words::tr;
 
 use super::clocks::{Stretched, held_label};
 use super::{Frame, Graph, Memory, ShapeChange, ShapeState};
@@ -312,12 +313,14 @@ impl Edit {
 /// one tick of its source spans.
 fn moved_words(moved: i64, timebase: Ratio, step: Ratio) -> String {
     match moved {
-        0 => "where it was recorded".to_owned(),
-        d => format!(
-            "{} {} than recorded",
-            format_interval(d.saturating_abs(), timebase, step),
-            if d > 0 { "later" } else { "earlier" }
-        ),
+        0 => tr!("where it was recorded").to_owned(),
+        d => {
+            let time = format_interval(d.saturating_abs(), timebase, step);
+            match d > 0 {
+                true => tr!("{time} later than recorded", time),
+                false => tr!("{time} earlier than recorded", time),
+            }
+        }
     }
 }
 
@@ -326,13 +329,17 @@ fn moved_words(moved: i64, timebase: Ratio, step: Ratio) -> String {
 fn grip_label(name: &str, moved: i64, timebase: Ratio, step: Ratio, group: bool) -> String {
     let at = moved_words(moved, timebase, step);
     match group {
-        true => format!(
+        true => tr!(
             "Move {name}, now {at}. Left and right move all its channels in time, with Shift \
-             further."
+             further.",
+            name,
+            at
         ),
-        false => format!(
+        false => tr!(
             "Move {name}, now {at}. Left and right move it in time, with Shift further; up and \
-             down move its row."
+             down move its row.",
+            name,
+            at
         ),
     }
 }
@@ -349,14 +356,14 @@ fn come_to(says: String, met: Option<&str>) -> String {
 /// table's words, and the edges that `met`. testdata/view/shape.json's `aligned_by` holds it.
 fn aligned_by(aligned: i64, timebase: Ratio, step: Ratio, met: Option<&str>) -> String {
     let by = format_interval(aligned, timebase, step);
-    come_to(format!("Aligned by {by}"), met)
+    come_to(tr!("Aligned by {time}", time = by), met)
 }
 
 /// What a channel's grip says beside the pointer as it drags, as `aligned_by` says it of a
 /// recording's. testdata/view/capture-rows.json's `moved_by` holds it.
 fn moved_by(moved: i64, timebase: Ratio, step: Ratio, met: Option<&str>) -> String {
     let by = format_interval(moved, timebase, step);
-    come_to(format!("Moved by {by}"), met)
+    come_to(tr!("Moved by {time}", time = by), met)
 }
 
 /// A grip over `rect`, named `label`. Drags only, so egui gives the drag at the press, as the web's
@@ -365,7 +372,7 @@ fn grip_widget(ui: &Ui, rect: Rect, id: Id, label: impl Fn() -> String) -> Respo
     let g = ui.interact(rect, id, Sense::drag());
     g.widget_info(|| WidgetInfo::labeled(egui::Role::Group, true, label()));
     ui.ctx()
-        .accesskit_node_builder(g.id, |node| node.set_role_description("move grip"));
+        .accesskit_node_builder(g.id, |node| node.set_role_description(tr!("move grip")));
     g
 }
 
@@ -852,15 +859,14 @@ impl Graph<'_> {
         );
         let at = self.onto(c, bar.own);
         b.widget_info(|| {
-            let which = match bar.end {
-                End::Start => "Start",
-                End::End => "End",
-            };
             let name = whole_name(self.names, facts, c);
             WidgetInfo::slider(
                 true,
                 at as f64,
-                format!("{which} of what is kept of {name}"),
+                match bar.end {
+                    End::Start => tr!("Start of what is kept of {name}", name),
+                    End::End => tr!("End of what is kept of {name}", name),
+                },
             )
         });
         ui.ctx().accesskit_node_builder(b.id, |node| {

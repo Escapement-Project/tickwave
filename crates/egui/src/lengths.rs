@@ -14,6 +14,7 @@ use escapement_tickwave_look::{DotRow, Dots, Lasts, Piece, Scale};
 use escapement_tickwave_view::Recording;
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::format_brief;
+use escapement_tickwave_words::tr;
 
 use crate::palette::Palette;
 use crate::viewer::{Alone, ReadAs, STOPPED, Viewer, again, insist, passes};
@@ -137,8 +138,8 @@ impl Key {
 /// What gives a channel such a row, or takes away the one it `has`.
 pub(crate) fn words(has: bool) -> &'static str {
     match has {
-        true => "Take away the row of how long each pulse lasts",
-        false => "A row of how long each pulse lasts",
+        true => tr!("Take away the row of how long each pulse lasts"),
+        false => tr!("A row of how long each pulse lasts"),
     }
 }
 
@@ -250,7 +251,7 @@ impl Of {
     /// What the row says in place of dots: that there is no pulse, or why they can't be read.
     pub fn says(&self) -> Option<&str> {
         match &self.whole.as_ref()?.is {
-            Ok(lasts) => lasts.scale().is_none().then_some("no pulses"),
+            Ok(lasts) => lasts.scale().is_none().then_some(tr!("no pulses")),
             Err(why) => Some(why),
         }
     }

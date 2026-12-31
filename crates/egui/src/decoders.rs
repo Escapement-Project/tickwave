@@ -19,6 +19,7 @@ pub(crate) use self::list::Decoders;
 use self::list::{List, Taken};
 pub use self::list::{OtherRows, RowAsk};
 use escapement_tickwave_view::ChannelInfo;
+use escapement_tickwave_words::tr;
 
 use crate::graph::{Place, Shown};
 use crate::layout::Name;
@@ -231,7 +232,7 @@ struct Open {
 impl Open {
     fn title(&mut self, stack: Option<&Stack<'_>>) -> String {
         match &mut self.form {
-            None => "Add a row".to_owned(),
+            None => tr!("Add a row").to_owned(),
             Some(form) => form.title(stack),
         }
     }
@@ -342,7 +343,7 @@ impl DecodersState {
         let mut sheet = Sheet::new(by.id.with("tickwave decoders"), &by, open.title(stack));
         let leads = Cell::new(false);
         if open.form.as_ref().is_some_and(Form::is_new) {
-            sheet = sheet.leads("Back to the list", &leads);
+            sheet = sheet.leads(tr!("Back to the list"), &leads);
         }
         let act = sheet.show(ctx, p, &mut stays, |ui| match (&mut open.form, stack) {
             (Some(form), Some(stack)) => {
@@ -431,7 +432,7 @@ impl DecodersState {
                 Made::Change(change) => return Some(change),
                 Made::Nothing => return None,
                 Made::Done => {
-                    let why = form.refused().map(|why| format!("Not done: {why}"));
+                    let why = form.refused().map(|why| tr!("Not done: {why}", why));
                     self.refused = why.or(self.refused.take());
                     self.left.remove(0);
                 }
@@ -455,7 +456,7 @@ fn cited<'c>(ui: &mut Ui, p: &Palette, lines: impl Iterator<Item = &'c (String, 
     }
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(RichText::new("Cited").color(p.ink));
+        ui.label(RichText::new(tr!("Cited")).color(p.ink));
         for (citation, state) in lines {
             let citation = RichText::new(citation).font(p.figures.clone()).color(p.ink);
             ui.add(Label::new(citation).truncate());

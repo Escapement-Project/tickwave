@@ -3,7 +3,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { timesOf } from "../src/elements/card.ts";
 import { layCells, shared, type CellNeed } from "../src/elements/cells.ts";
 import { forPage } from "../src/elements/item-menu.ts";
 import { asksForMenu } from "../src/elements/menu.ts";
@@ -64,11 +63,6 @@ test("an analog row says its value where it hardly changes over its scale, else 
   // The same change is all of a scale that small, and nothing to a wire without samples.
   assert.equal(valueOver(c, s(3.29, 3.31, 3.3), 0.02), "3.290 to 3.310\u00a0V");
   assert.equal(valueOver(c, s(null, null, null), 4), "\u2013");
-});
-
-test("an item's time is said in two: its start, and how long it lasts where that is known", () => {
-  assert.deepEqual(timesOf("377.094557\u00a0ms for 46.003\u00a0µs"), ["377.094557\u00a0ms", "46.003\u00a0µs"]);
-  assert.deepEqual(timesOf("377.094557\u00a0ms"), ["377.094557\u00a0ms", null]);
 });
 
 test("the phrase for a page names the recording, its sidecar where it has one and the item, with nothing of theirs read as markup", () => {

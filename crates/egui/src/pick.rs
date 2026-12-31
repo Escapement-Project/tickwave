@@ -13,6 +13,7 @@ use egui::{
     style::ScrollAnimation, vec2,
 };
 use escapement_tickwave_present::rank;
+use escapement_tickwave_words::tr;
 
 use crate::cells::cut_name;
 use crate::icons::{self, Mark};
@@ -375,7 +376,7 @@ pub(crate) fn filtered(
             }
             let pressed = choices(ui, palette, p, &shown, (&mut t, brings));
             let none = shown.is_empty() && took.under.is_none();
-            if let Some(says) = p.says.or(none.then_some("Nothing matches")) {
+            if let Some(says) = p.says.or(none.then_some(tr!("Nothing matches"))) {
                 let words = RichText::new(says).color(palette.ink_2);
                 in_line(ui).show(ui, |ui| ui.add(Label::new(words).wrap()));
             }

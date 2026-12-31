@@ -9,6 +9,7 @@ use std::ops::Range;
 use egui::Context;
 use escapement_tickwave_decode::Id;
 use escapement_tickwave_view::format::annotations::Annotation;
+use escapement_tickwave_words::tr;
 
 use crate::Decode;
 use crate::decode::Phase;
@@ -340,5 +341,5 @@ impl Cited {
 
 /// As the page says it of a citation that names nothing.
 fn absent(name: &str) -> String {
-    format!("no annotation {name}")
+    tr!("no annotation {name}", name)
 }

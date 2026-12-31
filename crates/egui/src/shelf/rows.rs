@@ -10,6 +10,7 @@ use escapement_tickwave_present::find::Match;
 use escapement_tickwave_present::{self as present, Line, Row, Shown};
 use escapement_tickwave_view::format::model::Ratio;
 use escapement_tickwave_view::readouts::{format_interval, plain_interval};
+use escapement_tickwave_words::tr;
 
 use super::pairs::Listing;
 use super::{Note, Scene, icons::Mark};
@@ -88,7 +89,7 @@ impl Written {
     pub fn said(&self, value: Option<&str>) -> String {
         let line = self.row.line();
         let mut said = match (value, self.waits) {
-            (_, true) => format!("{}, not found yet", line.trim_start()),
+            (_, true) => tr!("{line}, not found yet", line = line.trim_start()),
             (Some(value), _) => format!("{line}  {value}"),
             (None, _) => line,
         };
@@ -310,7 +311,7 @@ impl Scene<'_> {
     pub fn common(&self, of: &Common) -> String {
         match of {
             Common::Words(words) => words.clone(),
-            Common::Notes => "notes".to_owned(),
+            Common::Notes => tr!("notes").to_owned(),
             Common::Kind(lane, kind) => {
                 let an = self.analyses.get(*lane);
                 let kind = an.and_then(|an| an.schema.kind(*kind));
@@ -435,7 +436,7 @@ impl Scene<'_> {
                     note.at.clone(),
                     Row {
                         label: note.words.clone(),
-                        kind: kind("note"),
+                        kind: kind(tr!("note")),
                         ..self.note_timed(note)
                     },
                 )
@@ -444,7 +445,7 @@ impl Scene<'_> {
                 let name = self.named(*c);
                 let row = Row {
                     label: name.whole.to_owned(),
-                    kind: kind("channel"),
+                    kind: kind(tr!("channel")),
                     ..untimed()
                 };
                 Written {
@@ -455,8 +456,8 @@ impl Scene<'_> {
             Found::Cited(lane, says) => self.cited_written(*lane, says, kinds),
             Found::Time(at) => {
                 let row = Row {
-                    label: "Go to this time".to_owned(),
-                    kind: kind("time"),
+                    label: tr!("Go to this time").to_owned(),
+                    kind: kind(tr!("time")),
                     ..self.timed(*at, self.facts.step)
                 };
                 self.other(Key::Time(*at), Mark::Time, Some(*at..*at), row)

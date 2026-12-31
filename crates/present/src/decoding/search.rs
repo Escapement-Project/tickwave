@@ -25,9 +25,12 @@ use crate::text::label_targets;
 use escapement_tickwave_decode::{Id, Item, KindId, StoppedAt, Store, grouped};
 use escapement_tickwave_view::format::mapping::Mapping;
 use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_words::{of, tr, tr_in, tr_mark, tr_n};
 
 /// What to type, where a find has found nothing.
-const FIND_HOW: &str = "Type what a row says. 0x1A 0x20 finds one after the other, and \"login\", in quotes, finds text.";
+const FIND_HOW: &str = tr_mark!(
+    "Type what a row says. 0x1A 0x20 finds one after the other, and \"login\", in quotes, finds text."
+);
 
 /// How many different things the errors of one kind may say and still be a group each. A bus scanned
 /// for its devices has over a hundred addresses that nobody answers at.
@@ -965,7 +968,7 @@ impl Running {
             .collect();
         why.extend(s.chains.iter().filter_map(|c| c.failed.clone()));
         if why.is_empty() && which == SearchFor::Find && s.over() && s.found.is_empty() {
-            return Some(FIND_HOW.to_owned());
+            return Some(of(FIND_HOW).to_owned());
         }
         (!why.is_empty()).then(|| why.join("; "))
     }
@@ -979,36 +982,45 @@ impl Running {
         let time = |t| format_interval(t, self.recording.timebase(), map.m());
         let count = f.count();
         let hidden = match count.saturating_sub(rows) {
-            0 => String::new(),
-            n if n == count => ", all hidden".to_owned(),
-            n => format!(", {} hidden", grouped(n as u64)),
+            0 => None,
+            n if n == count => Some(tr!("all hidden").to_owned()),
+            n => Some(tr_n!(n, "{n} hidden", n = grouped(n as u64))),
+        };
+        let with_hidden = |line: String| match &hidden {
+            Some(hidden) => tr!("{first}, {second}", first = line, second = hidden),
+            None => line,
         };
         if f.full() && f.over() {
             let most = grouped(FOUND_AT_MOST as u64);
             let to = time(f.through());
-            return Some(format!("The first {most}, up to {to}{hidden}"));
+            return Some(with_hidden(tr!("The first {most}, up to {to}", most, to)));
         }
         let found = match count {
-            0 => "None".to_owned(),
+            0 => tr_in!("how many were found", "None").to_owned(),
             n => grouped(n as u64),
         };
         let stops = (self.stops(f)).map(|(k, stop)| self.lanes[k].map.axis_saturating(stop.at));
         let failed = (f.chains.iter().filter(|c| c.failed.is_some())).map(|c| c.pieces.at);
         let line = match stops.chain(failed).min() {
-            Some(at) => format!("{found} found, up to {}", time(at)),
+            Some(at) => tr_n!(count, "{found} found, up to {to}", found, to = time(at)),
             None if !f.over() => {
                 let done = f.through().saturating_sub(f.axis.start) as f64;
                 let all = f.axis.end.saturating_sub(f.axis.start).max(1) as f64;
-                format!("{found} found, {:.0} %", (done / all * 100.0).floor())
+                tr_n!(
+                    count,
+                    "{found} found, {percent} %",
+                    found,
+                    percent = format!("{:.0}", (done / all * 100.0).floor())
+                )
             }
             // Short enough for the narrowest list.
-            None if !hidden.is_empty() => format!("{found} found"),
+            None if hidden.is_some() => tr_n!(count, "{found} found", found),
             None if f.axis == (0..self.recording.length()) => {
-                format!("{found} found in the whole capture")
+                tr_n!(count, "{found} found in the whole capture", found)
             }
-            None => format!("{found} found in the span"),
+            None => tr_n!(count, "{found} found in the span", found),
         };
-        Some(line + &hidden)
+        Some(with_hidden(line))
     }
 }
 

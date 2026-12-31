@@ -10,6 +10,7 @@ use egui::{
 use escapement_tickwave_decode::Span;
 use escapement_tickwave_present::figures::{Figure, STARTS};
 use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_words::tr;
 
 use super::act::Act;
 use super::figured::{Figures, words};
@@ -242,17 +243,18 @@ impl Columns {
         let layout = Layout::right_to_left(Align::Center);
         let ui = &mut ui.new_child(placed(ui, at, "figure").layout(layout));
         let Some(words) = words(scene.facts, traces.of()) else {
-            let says = RichText::new(STARTS).font(scene.p.labels.clone());
+            let says =
+                RichText::new(escapement_tickwave_words::of(STARTS)).font(scene.p.labels.clone());
             ui.add(Label::new(says.color(scene.p.ink_2)).extend());
             return at.left();
         };
         let choices = words.map(Choice::new);
         let now = figures.place();
         let id = ui.scope_id().with("choice");
-        let choose = Pick::new(id, words[now], "Figure", &choices);
+        let choose = Pick::new(id, words[now], tr!("Figure"), &choices);
         let (button, taken) = pick::pick(ui, scene.p, &choose.width(wide).current(now));
-        icons::named(&button, &format!("Figure: {}", words[now]));
-        button.on_hover_text("What the figure beside each trace is");
+        icons::named(&button, &tr!("Figure: {figure}", figure = words[now]));
+        button.on_hover_text(tr!("What the figure beside each trace is"));
         if let Some(k) = taken {
             let figure = k.checked_sub(1).map(|k| Figure::ALL[k]);
             did.acts.push(Act::Figure(figure));
@@ -267,7 +269,8 @@ fn heads_wide(ui: &Ui, scene: &Scene<'_>, traces: &Traces) -> f32 {
         return pick::width(ui, &words.map(str::to_owned));
     }
     let (font, ink) = (scene.p.labels.clone(), scene.p.ink_2);
-    let says = (ui.painter()).layout_no_wrap(STARTS.to_owned(), font, ink);
+    let says =
+        (ui.painter()).layout_no_wrap(escapement_tickwave_words::of(STARTS).to_owned(), font, ink);
     says.size().x
 }
 

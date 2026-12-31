@@ -11,9 +11,10 @@ use escapement_tickwave_view::runs::{Runs, index_at_or_after};
 use escapement_tickwave_view::shape::ChannelShape;
 use escapement_tickwave_view::spans::known_spans;
 use escapement_tickwave_view::{ChannelKind, Error, Recording, statistics_names};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 /// What the figure is called that a channel reads where the row starts.
-pub const STARTS: &str = "as it starts";
+pub const STARTS: &str = tr_mark!("as it starts");
 
 /// The most rows listed by what they come to.
 pub const LISTED: usize = 10_000;
@@ -37,12 +38,12 @@ impl Figure {
     /// What it is called, of values in `unit`.
     pub fn word(self, unit: &str) -> &'static str {
         match self {
-            Self::Least => "least",
-            Self::Most => "most",
-            Self::Mean => "mean",
+            Self::Least => tr!("least"),
+            Self::Most => tr!("most"),
+            Self::Mean => tr!("mean"),
             Self::Total => {
                 let ([.., total], _) = statistics_names(unit);
-                total
+                of(total)
             }
         }
     }
@@ -128,12 +129,13 @@ pub fn kept(rec: &Recording, shape: &[ChannelShape], c: usize) -> Result<Range<i
 /// What the two ends of an order by the total of values in `unit` are called: "most charge" and
 /// "least charge".
 pub fn order_names(unit: &str) -> [String; 2] {
-    let total = Figure::Total.word(unit);
+    let ([.., total], _) = statistics_names(unit);
     let ends = match total {
-        "integral" => ["largest", "smallest"],
-        _ => ["most", "least"],
+        "integral" => [tr!("largest integral"), tr!("smallest integral")],
+        "charge" => [tr!("most charge"), tr!("least charge")],
+        _ => [tr!("most energy"), tr!("least energy")],
     };
-    ends.map(|end| format!("{end} {total}"))
+    ends.map(str::to_owned)
 }
 
 /// What a channel comes to over many stretches, taken one after another.

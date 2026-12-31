@@ -7,6 +7,7 @@
 use escapement_tickwave_decode::{
     Decimal, Definition, Name, Notation, Setting, SettingDecl, SettingType, Time,
 };
+use escapement_tickwave_words::{tr, tr_in, tr_n};
 
 pub use escapement_tickwave_decode::grouped;
 
@@ -84,7 +85,12 @@ pub fn typed(decl: &SettingDecl, v: &Setting) -> Option<Typed> {
 /// as on or off and a list's rows joined.
 pub fn said(decl: &SettingDecl, v: &Setting) -> String {
     match typed(decl, v) {
-        Some(Typed::Flag(b)) => if b { "on" } else { "off" }.to_owned(),
+        Some(Typed::Flag(b)) => if b {
+            tr_in!("a setting", "on")
+        } else {
+            tr_in!("a setting", "off")
+        }
+        .to_owned(),
         Some(Typed::Text(t)) => t,
         Some(Typed::Rows(rows)) => rows.join(", "),
         None => String::new(),
@@ -123,41 +129,50 @@ pub fn reads(reader: &Definition, read: &Definition) -> Option<String> {
 /// What setting `decl` takes, as a sentence: what a refused value is told.
 pub fn takes(decl: &SettingDecl) -> String {
     match &decl.ty {
-        SettingType::Flag { .. } => "On or off.".into(),
+        SettingType::Flag { .. } => tr!("On or off.").into(),
         &SettingType::Int { min, max, .. } => {
             let n = |x| number(x, decl.notation, max);
-            format!("A whole number from {} to {}.", n(min), n(max))
+            tr!(
+                "A whole number from {min} to {max}.",
+                min = n(min),
+                max = n(max)
+            )
         }
         SettingType::Choice { names, .. } => {
             let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
-            format!("One of {}.", names.join(", "))
+            tr!("One of {names}.", names = names.join(", "))
         }
         &SettingType::List {
             min, max, at_most, ..
         } => {
             let n = |x| number(x, decl.notation, max);
-            format!(
-                "At most {at_most} whole numbers, each from {} to {}.",
-                n(min),
-                n(max)
+            tr_n!(
+                at_most,
+                "At most {n} whole numbers, each from {min} to {max}.",
+                n = at_most,
+                min = n(min),
+                max = n(max)
             )
         }
-        SettingType::Time { .. } => "A number and its unit: s, ms, us, ns or ps.".into(),
+        SettingType::Time { .. } => tr!("A number and its unit: s, ms, us, ns or ps.").into(),
         &SettingType::Decimal {
             places, min, max, ..
         } => {
             let n = |x| Decimal::new(x, places).map_or_else(String::new, |d| d.to_string());
-            let places = match places {
-                1 => "1 decimal place".to_owned(),
-                p => format!("{p} decimal places"),
-            };
-            format!(
-                "A number from {} to {}, with at most {places}.",
-                n(min),
-                n(max)
+            let places = tr_n!(
+                places,
+                "{n} decimal place",
+                "{n} decimal places",
+                n = places
+            );
+            tr!(
+                "A number from {min} to {max}, with at most {places}.",
+                min = n(min),
+                max = n(max),
+                places
             )
         }
-        _ => "Nothing this version can set.".into(),
+        _ => tr!("Nothing this version can set.").into(),
     }
 }
 

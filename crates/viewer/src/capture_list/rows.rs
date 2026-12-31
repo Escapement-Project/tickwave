@@ -9,7 +9,9 @@ use eframe::egui::{
 use escapement_tickwave_egui::controls::cut_name;
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, Rooms, RowSays, Taking};
-use escapement_tickwave_present::taking::{edges_said, in_less_room, kept_said, moved_said};
+use escapement_tickwave_present::taking::{
+    edges_in_less_room, kept_said, moved_in_less_room, moved_said,
+};
 
 use super::sheet::InView;
 use super::{AtRows, Row, Shaping, met, take_whole};
@@ -112,10 +114,10 @@ impl Shaping {
             }
             Some(RowSays {
                 channel: row.channel,
-                words: in_less_room(match moved {
-                    0 => edges_said(edges?),
-                    _ => moved_said(moved, self.timebase),
-                }),
+                words: match moved {
+                    0 => edges_in_less_room(edges?),
+                    _ => moved_in_less_room(moved_said(moved, self.timebase)),
+                },
                 more: edges.map_or(String::new(), |n| match n {
                     1 => "1 edge".into(),
                     n => format!("{} edges", format_count(n as i64)),

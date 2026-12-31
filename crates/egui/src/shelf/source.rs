@@ -14,6 +14,7 @@ use escapement_tickwave_present::find::{RowsOf, typed_time};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_present::{Index, named_texts};
 use escapement_tickwave_view::format::annotations::Citation;
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::long::{Long, Part, Reel};
 use super::rows::{Found, Key, Rows};
@@ -375,7 +376,7 @@ pub(super) fn body<'s>(
                 grouped && (span.as_ref()).is_none_or(|s| at.is_some_and(|at| meets(at, s)))
             });
             let rows: Vec<_> = rows.map(Found::Note).collect();
-            let none = "No notes yet.".to_owned();
+            let none = tr!("No notes yet.").to_owned();
             Body {
                 of: scene.notes.rows.len(),
                 says: scene.notes.rows.is_empty().then_some(none),
@@ -466,9 +467,9 @@ fn items<'s>(
             let hidden = index.shown(&[], false).len();
             match (hidden, &short) {
                 (0, Some(short)) => short.clone(),
-                (0, None) if narrow.lines.is_some() => "No text here.".to_owned(),
-                (0, None) => "It found nothing.".to_owned(),
-                (n, _) => format!("All {} hidden.", grouped(n as u64)),
+                (0, None) if narrow.lines.is_some() => tr!("No text here.").to_owned(),
+                (0, None) => tr!("It found nothing.").to_owned(),
+                (n, _) => tr_n!(n, "All {n} hidden.", n = grouped(n as u64)),
             }
         }),
         short: short.filter(|_| of > 0),
@@ -617,11 +618,11 @@ fn searched<'s>(
         });
     let rows: Vec<_> = rows.collect();
     let through = s.through() as f32 / scene.length.max(1) as f32;
-    let first = || format!("The first {}", grouped(s.count() as u64));
+    let first = || tr_n!(s.count(), "The first {n}", n = grouped(s.count() as u64));
     let none = || match (which, s.expected()) {
-        (SearchFor::Find, _) => "Nothing found.".to_owned(),
-        (SearchFor::Errors, 0) => "No errors.".to_owned(),
-        (SearchFor::Errors, n) => format!("None but the {} you expect.", grouped(n as u64)),
+        (SearchFor::Find, _) => tr!("Nothing found.").to_owned(),
+        (SearchFor::Errors, 0) => tr!("No errors.").to_owned(),
+        (SearchFor::Errors, n) => tr_n!(n, "None but the {n} you expect.", n = grouped(n as u64)),
     };
     Body {
         of: s.count(),
@@ -693,7 +694,7 @@ fn found<'s>(
     }
     body.of = body.of.max(rows.len());
     let over = body.done.is_none();
-    body.says = (over && rows.is_empty()).then(|| "Nothing found.".to_owned());
+    body.says = (over && rows.is_empty()).then(|| tr!("Nothing found.").to_owned());
     body.rows = Some(Rows::Found(rows));
     body
 }
@@ -703,8 +704,11 @@ fn cited<'s>(find: &'s Finding, scene: &Scene<'_>) -> Option<Found<'s>> {
     let citation = Citation::parse(find.typed.trim()).ok()?;
     let lane = scene.lane(citation.analysis)?;
     let says = match &find.cited {
-        None => "Go to this item",
-        Some(cited) => cited.missing.as_deref().unwrap_or("Looking for this item…"),
+        None => tr!("Go to this item"),
+        Some(cited) => cited
+            .missing
+            .as_deref()
+            .unwrap_or(tr!("Looking for this item…")),
     };
     Some(Found::Cited(lane, says))
 }

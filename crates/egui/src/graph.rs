@@ -16,6 +16,7 @@ use escapement_tickwave_view::scale::{
     Marks, Rounded, ScaleLimits, ValueRange, edge_place, range_marks, rounded, scale_limits,
 };
 use escapement_tickwave_view::{ChannelKind, MarkerCursor, MarkerQuery, NoteLane, Resolution};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use crate::column::{self as names, Column};
 use crate::cursors::{self, Cursors, Hold, Step, Stepped, apart};
@@ -86,14 +87,15 @@ const KEYS_SHOWN: f64 = 5.0;
 pub(crate) const HINT_SHOWN: f64 = 2.0;
 /// What the time axis says as the pointer comes onto it or clicks it, until a drag along one has
 /// set the cursors (`axis_dragged`), as the web view's `AXIS_SETS`.
-const AXIS_SETS: &str = "Drag along the time axis, or Shift-drag on the plot, to set A and B";
+const AXIS_SETS: &str =
+    tr_mark!("Drag along the time axis, or Shift-drag on the plot, to set A and B");
 /// What the plot says after a drag that moved neither the window nor a trace's values, as the web
 /// view's `SHIFT_SETS`.
-const SHIFT_SETS: &str = "Shift-drag to set A and B";
+const SHIFT_SETS: &str = tr_mark!("Shift-drag to set A and B");
 /// What the axis says instead with `Graph::drag_sets_cursors`.
-const DRAG_SETS: &str = "Drag along the time axis or on the plot to set A and B";
+const DRAG_SETS: &str = tr_mark!("Drag along the time axis or on the plot to set A and B");
 /// What the plot says of a step where no digital channel shows, as the web view does.
-const NO_DIGITAL: &str = "No digital channel to step along";
+const NO_DIGITAL: &str = tr_mark!("No digital channel to step along");
 /// The closest zoom: this many points a tick.
 const MAX_POINTS_PER_TICK: f64 = 40.0;
 const MAX_TICKS: f64 = (1u64 << 62) as f64;
@@ -106,7 +108,7 @@ const MADE: f32 = 122.0;
 /// A zoom step's ease, in seconds: a decode view's tracks slide and fade over it too.
 pub(crate) const EASE: f64 = 0.15;
 /// The Live toggle's word, and the room around it.
-const LIVE: &str = "Live";
+const LIVE: &str = tr_mark!("Live");
 const LIVE_PAD: Vec2 = vec2(7.0, 2.0);
 
 /// What a host adds to the graph's query for its own panel. A host builds one with `default` and
@@ -1448,6 +1450,15 @@ impl Scale {
     }
 }
 
+/// What a scale is called, `named` with its range, and which `keys` move it, where any do.
+pub(crate) fn scale_said(named: &str, keys: &str) -> String {
+    let scale = tr!("Scale of {scale}.", scale = named);
+    match keys.is_empty() {
+        true => scale,
+        false => format!("{scale} {keys}"),
+    }
+}
+
 /// Whether the graph's last three frames each took longer than a frame at 60 Hz: one or two may be
 /// the machine's hiccup, not the graph's cost.
 fn slow(memory: &Memory) -> bool {
@@ -2330,7 +2341,7 @@ impl<'a> Graph<'a> {
             && *from == self.state.window
             && memory.moving.is_none()
         {
-            memory.hint = Some(Hint::said(SHIFT_SETS, time, HINT_SHOWN));
+            memory.hint = Some(Hint::said(of(SHIFT_SETS), time, HINT_SHOWN));
         }
         if !drag.dragged_by(PointerButton::Primary) {
             memory.drag = None;
@@ -2459,7 +2470,7 @@ impl<'a> Graph<'a> {
 
     /// What the time axis says of setting both.
     fn axis_sets(&self) -> &'static str {
-        if self.drags { DRAG_SETS } else { AXIS_SETS }
+        of(if self.drags { DRAG_SETS } else { AXIS_SETS })
     }
 
     /// Has a drag from `press` set both cursors.
@@ -2930,7 +2941,7 @@ impl<'a> Graph<'a> {
             h.widget_info(|| {
                 let name = self.row_name(layout, facts, r, whole_name);
                 let mut info =
-                    WidgetInfo::labeled(egui::Role::Splitter, true, format!("Height of {name}"));
+                    WidgetInfo::labeled(egui::Role::Splitter, true, tr!("Height of {name}", name));
                 info.value = Some(f64::from(now[i].round()));
                 info
             });
@@ -3081,7 +3092,7 @@ impl<'a> Graph<'a> {
                 None => trace(i).to_owned(),
             },
             Row::Lane(k) | Row::Made(Some(k)) => name(self.lanes[k]).to_owned(),
-            Row::Under(k) => format!("{}'s pulse lengths", name(self.lanes[k])),
+            Row::Under(k) => tr!("{name}'s pulse lengths", name = name(self.lanes[k])),
             Row::Held(_) | Row::Made(None) => String::new(),
         }
     }
@@ -3945,12 +3956,17 @@ impl Graph<'_> {
         }
         let name = |c: usize| shown_name(self.names, facts, c);
         let mut said = match cursors.stepped() {
-            Some(Stepped::To { channel, new }) => new.then(|| format!("Along {}", name(channel))),
-            Some(Stepped::NoEdge { channel, forward }) => {
-                let side = if forward { "after" } else { "before" };
-                Some(format!("No edge of {} {side} this", name(channel)))
+            Some(Stepped::To { channel, new }) => {
+                new.then(|| tr!("Along {channel}", channel = name(channel)))
             }
-            Some(Stepped::Failed(why)) => Some(format!("Data did not load: {why}")),
+            Some(Stepped::NoEdge { channel, forward }) => {
+                let channel = name(channel);
+                Some(match forward {
+                    true => tr!("No edge of {channel} after this", channel),
+                    false => tr!("No edge of {channel} before this", channel),
+                })
+            }
+            Some(Stepped::Failed(why)) => Some(tr!("Data did not load: {why}", why)),
             None => None,
         };
         let time = ui.input(|i| i.time);
@@ -3963,7 +3979,7 @@ impl Graph<'_> {
             return (entered, false);
         };
         if !cursors.start_step(&rows, &window, self.viewer) {
-            said = Some(NO_DIGITAL.into());
+            said = Some(of(NO_DIGITAL).into());
         }
         if let Some(said) = said {
             memory.hint = Some(Hint::said(&said, time, HINT_SHOWN));
@@ -4060,19 +4076,23 @@ impl Graph<'_> {
                 };
                 let keys = match (self.values, &self.column) {
                     (true, None) => {
-                        " Up and down move it, plus and minus zoom it, Enter fits it to the \
-                         values in view, Home shows the whole range."
+                        tr!(
+                            "Up and down move it, plus and minus zoom it, Enter fits it to the \
+                             values in view, Home shows the whole range."
+                        )
                     }
                     (true, Some(_)) => {
-                        " Up and down move it, plus and minus zoom it, Enter fits it to the \
-                         values in view and back, Home shows the whole range."
+                        tr!(
+                            "Up and down move it, plus and minus zoom it, Enter fits it to the \
+                             values in view and back, Home shows the whole range."
+                        )
                     }
                     (false, _) => "",
                 };
                 WidgetInfo::labeled(
                     egui::Role::Group,
                     true,
-                    format!("Scale of {label}{range}.{keys}"),
+                    scale_said(&format!("{label}{range}"), keys),
                 )
             });
         }
@@ -4135,7 +4155,7 @@ impl Graph<'_> {
             && let Some(p) = probed
             && p.reading.measuring
         {
-            let level = if r.level { "high" } else { "low" };
+            let level = if r.level { tr!("high") } else { tr!("low") };
             (p.reading.lines, p.reading.measuring) = (vec![level.into()], false);
         }
         if r.ask.is_some() {
@@ -4151,29 +4171,35 @@ impl Graph<'_> {
 
     /// The accessible name of a plot that shows the rows.
     fn named(&self) -> String {
-        format!("Plot. {}", self.keys_said(true))
+        tr!("Plot. {keys}", keys = self.keys_said(true))
     }
 
     /// The keys the plot takes, as its hint and its accessible name say them: Enter and Escape only
     /// where the host gave it cursors, or Enter where it selects a decoded item; the arrows drawn
     /// as arrows where `arrows`, else in words.
     fn keys_said(&self, arrows: bool) -> String {
-        self.keys_said_with(arrows, "fits", ", . takes A to the next edge and > B")
+        let step = tr!(". takes A to the next edge and > B");
+        self.keys_said_with(arrows, tr!("Home fits"), Some(step))
     }
 
     /// `keys_said`, with what Home does in `home`'s words, and those of the keys that step a
     /// cursor, `step`.
-    fn keys_said_with(&self, arrows: bool, home: &str, step: &str) -> String {
+    fn keys_said_with(&self, arrows: bool, home: &str, step: Option<&str>) -> String {
         let mut said = match arrows {
-            true => format!("← → pan, ↑ ↓ zoom, Home {home}"),
-            false => format!("left and right arrows pan, up and down zoom, Home {home}"),
+            true => tr!("← → pan, ↑ ↓ zoom").to_owned(),
+            false => tr!("left and right arrows pan, up and down zoom").to_owned(),
         };
+        let mut and = |clause: &str| {
+            said.push_str(", ");
+            said.push_str(clause);
+        };
+        and(home);
         if self.cursors.is_some() {
-            said.push_str(", Enter places a cursor");
-            said.push_str(step);
-            said.push_str(", Esc clears");
+            and(tr!("Enter places a cursor"));
+            step.into_iter().for_each(&mut and);
+            and(tr!("Esc clears"));
         } else if self.items_on_enter {
-            said.push_str(", Enter selects the item in the middle");
+            and(tr!("Enter selects the item in the middle"));
         }
         said
     }
@@ -4222,7 +4248,7 @@ impl Graph<'_> {
         let p = self.palette;
         let word = ui
             .painter()
-            .layout_no_wrap(LIVE.into(), p.labels.clone(), p.ink);
+            .layout_no_wrap(of(LIVE).into(), p.labels.clone(), p.ink);
         let size = word.size() + 2.0 * LIVE_PAD;
         let axis = layout.axis;
         Rect::from_min_size(
@@ -4274,7 +4300,7 @@ impl Graph<'_> {
         };
         let painter = ui.painter();
         painter.rect(rect, 3.0, fill, Stroke::new(1.0, p.ink), StrokeKind::Inside);
-        let word = painter.layout_no_wrap(LIVE.into(), p.labels.clone(), text);
+        let word = painter.layout_no_wrap(of(LIVE).into(), p.labels.clone(), text);
         painter.galley(rect.min + LIVE_PAD, word, text);
         if ui.memory(|m| m.has_focus(id)) {
             painter.rect_stroke(

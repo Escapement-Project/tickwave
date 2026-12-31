@@ -5,6 +5,7 @@ use egui::{
     CornerRadius, Frame, Label, Margin, Rect, Response, RichText, Role, ScrollArea, Sense, Shape,
     Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::stands::{Going, Stands};
 use super::{Article, elsewhere};
@@ -163,7 +164,7 @@ impl Article {
         let facts = RichText::new(self.facts()).font(p.labels.clone());
         ui.add(Label::new(facts.color(p.ink_2)).wrap());
         if let Some(why) = &self.elsewhere.failed {
-            let why = RichText::new(format!("tickwave didn't start: {why}"));
+            let why = RichText::new(tr!("tickwave didn't start: {why}", why));
             let why = why.font(p.labels.clone()).color(p.attention_ink);
             ui.add(Label::new(why).wrap());
         }
@@ -202,9 +203,8 @@ impl Article {
         if count == 0 {
             return;
         }
-        let word = if count == 1 { "error" } else { "errors" };
         let says = match shown.plot.start - shown.picture.left() >= WORDED {
-            true => format!("{count} {word}"),
+            true => tr_n!(count, "{n} error", "{n} errors", n = count),
             false => count.to_string(),
         };
         let painter = ui.painter().clone();
@@ -218,7 +218,12 @@ impl Article {
         let id = ui.make_persistent_id("tickwave errors");
         let r = ui.interact(at, id, Sense::click());
         r.widget_info(|| {
-            let says = format!("{count} {word}: go to the first");
+            let says = tr_n!(
+                count,
+                "{n} error: go to the first",
+                "{n} errors: go to the first",
+                n = count
+            );
             WidgetInfo::labeled(Role::Button, true, says)
         });
         if r.hovered() {
@@ -236,7 +241,7 @@ impl Article {
             self.going = decode.first_error().map(Going::there);
             ui.ctx().request_repaint();
         }
-        r.on_hover_text("Go to the first");
+        r.on_hover_text(tr!("Go to the first"));
     }
 
     /// Takes in what the reader did on the graph in this frame.

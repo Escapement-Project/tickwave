@@ -874,8 +874,10 @@ export interface Selected {
   /** Whether its kind is a summary kind, as a session is: what the List can list the span of. */
   readonly summary: boolean;
   readonly heading: string;
-  readonly when: string;
-  readonly status: string;
+  /** When it starts, and how long it lasts where its end is recorded. */
+  readonly when: readonly [string, string | null];
+  /** Null where it is complete. */
+  readonly status: string | null;
   /** Why its track marks it, where it is a condition. */
   readonly marked: string | null;
   readonly citation: string;

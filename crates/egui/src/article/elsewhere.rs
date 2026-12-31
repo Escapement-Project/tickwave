@@ -12,13 +12,14 @@ use egui::{
 };
 use escapement_tickwave_viewing::app::{self, Place};
 use escapement_tickwave_viewing::page::{self, At};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::Article;
 use super::stands::Stands;
 use crate::Palette;
 use crate::cells::ring;
 
-const WORDS: &str = "Open in tickwave";
+const WORDS: &str = tr_mark!("Open in tickwave");
 const PAD: Vec2 = vec2(10.0, 6.0);
 const ROUND: f32 = 6.0;
 
@@ -107,7 +108,7 @@ impl Elsewhere {
 
 /// How wide the button is, and how tall.
 pub(super) fn size(ui: &Ui, p: &Palette) -> Vec2 {
-    let words = (ui.painter()).layout_no_wrap(WORDS.to_owned(), p.labels.clone(), p.ink);
+    let words = (ui.painter()).layout_no_wrap(of(WORDS).to_owned(), p.labels.clone(), p.ink);
     (words.size() + 2.0 * PAD).ceil()
 }
 
@@ -116,7 +117,7 @@ impl Article {
     pub(super) fn open_button(&mut self, ui: &mut Ui, p: &Palette) {
         let (at, r) = ui.allocate_exact_size(size(ui, p), Sense::click());
         r.widget_info(|| {
-            let name = format!("Open {} in tickwave", self.name[0]);
+            let name = tr!("Open {name} in tickwave", name = self.name[0]);
             WidgetInfo::labeled(Role::Button, true, name)
         });
         let painter = ui.painter();
@@ -127,7 +128,7 @@ impl Article {
         painter.rect_stroke(at, ROUND, line, StrokeKind::Inside);
         ring(ui, p, &r);
         let middle = Align2::CENTER_CENTER;
-        painter.text(at.center(), middle, WORDS, p.labels.clone(), p.ink);
+        painter.text(at.center(), middle, of(WORDS), p.labels.clone(), p.ink);
         if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             let at = At {
                 window: self.window(),

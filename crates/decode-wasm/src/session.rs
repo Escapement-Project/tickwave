@@ -23,8 +23,7 @@ use escapement_tickwave_present::find::Query;
 use escapement_tickwave_present::selected::{self, Panelled};
 use escapement_tickwave_present::stretch::Stretch;
 use escapement_tickwave_present::{
-    END_UNKNOWN, Found, Index, Kept, READ_AT_MOST, Row, every_cell, named_texts, part_texts,
-    unknown_end,
+    Found, Index, Kept, READ_AT_MOST, Row, every_cell, named_texts, part_texts, unknown_end,
 };
 use escapement_tickwave_view::format::annotations::{self, Analysis as Table, Pending};
 use escapement_tickwave_view::format::mapping::Mapping;
@@ -1408,7 +1407,7 @@ impl Session {
         let mut sel = selected::selected(&analyses, &found, a, item, tb);
         let src = r.source(a, &window);
         if unknown_end(item, src.provisional) {
-            sel.status = END_UNKNOWN.to_owned();
+            sel.end_unknown();
         }
         // An item from the summaries alone isn't among the window's: others may lie between it and
         // the nearest of those.

@@ -8,6 +8,7 @@ use egui::{
     StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetText, pos2, vec2,
 };
 use escapement_tickwave_view::readouts::format_interval;
+use escapement_tickwave_words::{of, tr, tr_in, tr_mark};
 
 use super::sheet::{APART, Parts, Sheet, UNDER};
 use super::{Beam, How, View};
@@ -42,13 +43,13 @@ const PAD: f32 = 9.0;
 const FIGURE: f32 = 178.0;
 const BLANK: &str = "\u{2013}";
 
-const HERE: &str = "What happens here";
-const MORE: &str = "More, if it needs more";
-const ENDS: &str = "Its ends are A and B: drag them, or type a time in their flags";
+const HERE: &str = tr_mark!("What happens here");
+const MORE: &str = tr_mark!("More, if it needs more");
+const ENDS: &str = tr_mark!("Its ends are A and B: drag them, or type a time in their flags");
 /// In place of its time while it has no place.
-const NOWHERE: &str = "click where it happens";
-const HELD: &str = "Its id, what it names, who drives a wire, a figure it measures";
-const CITED: &str = "What a page cites it by: no spaces or /";
+const NOWHERE: &str = tr_mark!("click where it happens");
+const HELD: &str = tr_mark!("Its id, what it names, who drives a wire, a figure it measures");
+const CITED: &str = tr_mark!("What a page cites it by: no spaces or /");
 
 /// The form of the note being written.
 pub(in crate::shelf) struct FormOn<'s> {
@@ -84,8 +85,8 @@ impl FormOn<'_> {
 
 fn heading(form: &NoteForm) -> &'static str {
     match form.fresh() {
-        true => "A new note",
-        false => "The note",
+        true => tr!("A new note"),
+        false => tr!("The note"),
     }
 }
 
@@ -218,12 +219,18 @@ impl One<'_, '_> {
         let (p, scene) = (self.sheet.inks.p, self.sheet.scene);
         let line = ui.fonts_mut(|f| f.row_height(&p.figures));
         let time = |t| format_interval(t, scene.timebase, scene.facts.step);
-        let between = |start, end| format!("{} to {}", time(start), time(end));
+        let between = |start, end| {
+            tr!(
+                "{first} to {second}",
+                first = time(start),
+                second = time(end)
+            )
+        };
         // A place that comes, and a point that becomes a stretch, move nothing under it.
         let longest = self
             .sheet
             .text(between(scene.length, scene.length), &p.figures, p.ink);
-        let nowhere = self.sheet.text(NOWHERE, &p.labels, p.ink);
+        let nowhere = self.sheet.text(of(NOWHERE), &p.labels, p.ink);
         let nowhere = nowhere.line_height(Some(line));
         let tall = [(longest, &p.figures), (nowhere.clone(), &p.labels)].map(|(says, font)| {
             let (wrap, wide) = (Some(TextWrapMode::Wrap), ui.available_width());
@@ -240,15 +247,15 @@ impl One<'_, '_> {
             }
         };
         let says = self.sheet.text(says, &p.figures, p.ink);
-        ui.add(Label::new(says).wrap()).on_hover_text(ENDS);
+        ui.add(Label::new(says).wrap()).on_hover_text(of(ENDS));
     }
 
     /// Putting it among the others, and letting it go: under each other where the part is narrow.
     fn acts(&mut self, ui: &mut Ui, did: &mut Did) {
         let can = !self.form.busy();
         let words = match self.form.fresh() {
-            true => "Add the note",
-            false => "Change the note",
+            true => tr!("Add the note"),
+            false => tr!("Change the note"),
         };
         ui.horizontal_wrapped(|ui| {
             ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
@@ -257,7 +264,7 @@ impl One<'_, '_> {
             if modal::primary(ui, self.sheet.inks.p, can && placed, words).clicked() {
                 self.done(did);
             }
-            let cancel = ui.add_enabled(can, egui::Button::new("Cancel"));
+            let cancel = ui.add_enabled(can, egui::Button::new(tr!("Cancel")));
             if cancel.on_hover_text("Escape").clicked() {
                 did.form = Some(FormAsk::Drop);
             }
@@ -307,22 +314,22 @@ impl One<'_, '_> {
         };
         let edit = TextEdit::singleline(&mut self.form.label)
             .id(ids[0])
-            .hint_text(RichText::new(or(its, HERE)).font(label.clone()))
+            .hint_text(RichText::new(or(its, of(HERE))).font(label.clone()))
             .font(label)
             .align(Align2::LEFT_CENTER);
         let words = ui.add_sized(vec2(wide, WORDS), edit);
-        icons::named(&words, HERE);
+        icons::named(&words, of(HERE));
         ui.add_space(8.0);
         // Before the field reads it as a line's end.
         let put = ui.memory(|m| m.has_focus(ids[1]))
             && KEYS.take(ui.ctx(), keys::FORM, Press::Command(Key::Enter));
         let edit = TextEdit::multiline(&mut self.form.text)
             .id(ids[1])
-            .hint_text(RichText::new(or(more, MORE)).font(text.clone()))
+            .hint_text(RichText::new(or(more, of(MORE))).font(text.clone()))
             .font(text)
             .desired_rows(2);
         let longer = ui.add_sized(vec2(wide, TEXT), edit);
-        icons::named(&longer, MORE);
+        icons::named(&longer, of(MORE));
         ui.add_space(8.0);
         for field in [&words, &longer] {
             self.held(field);
@@ -341,18 +348,22 @@ impl One<'_, '_> {
         let (scene, p) = (self.sheet.scene, self.sheet.inks.p);
         let line = ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-            let on = self.sheet.text("on", &p.labels, p.ink_2);
+            let on = self.sheet.text(
+                tr_in!("before the channels of a note", "on"),
+                &p.labels,
+                p.ink_2,
+            );
             ui.label(on);
             // Those of what it names are its own.
             let can = self.form.named().is_none();
             let every = Chip {
                 can,
                 ticks: true,
-                ..Chip::new("all", self.form.on().next().is_none())
+                ..Chip::new(tr!("all"), self.form.on().next().is_none())
             };
             if self
                 .chip(ui, every)
-                .on_hover_text("Every channel")
+                .on_hover_text(tr!("Every channel"))
                 .clicked()
             {
                 self.form.press_channel(None);
@@ -388,10 +399,10 @@ impl One<'_, '_> {
         let mut text = std::mem::take(&mut self.form.kind);
         let edit = TextEdit::singleline(&mut text)
             .id(id)
-            .hint_text(hint.unwrap_or_else(|| "kind, such as fault".into()))
+            .hint_text(hint.unwrap_or_else(|| tr!("kind, such as fault").into()))
             .align(Align2::LEFT_CENTER);
         let field = ui.add_sized(vec2(KIND, SMALL), edit);
-        icons::named(&field, "Kind");
+        icons::named(&field, tr!("Kind"));
         let mut kinds: Vec<&str> = Vec::new();
         if field.has_focus() || field.lost_focus() || egui::Popup::is_any_open(ui.ctx()) {
             kinds = (scene.notes.rows.iter())
@@ -412,7 +423,7 @@ impl One<'_, '_> {
     /// Shows the rest of what a note says, or no longer.
     fn more(&mut self, ui: &mut Ui) {
         let p = self.sheet.inks.p;
-        let galley = (ui.painter()).layout_no_wrap("More".into(), p.labels.clone(), p.ink);
+        let galley = (ui.painter()).layout_no_wrap(tr!("More").into(), p.labels.clone(), p.ink);
         let size = vec2(4.0 + icons::ROOM + 3.0 + galley.size().x + 8.0, SMALL);
         let (rect, r) = ui.allocate_exact_size(size, Sense::click());
         if r.hovered() {
@@ -428,13 +439,13 @@ impl One<'_, '_> {
         let at = pos2(left, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(at, galley, p.ink);
         let on = self.form.more;
-        r.widget_info(|| WidgetInfo::selected(Is::Button, ui.is_enabled(), on, "More"));
+        r.widget_info(|| WidgetInfo::selected(Is::Button, ui.is_enabled(), on, tr!("More")));
         self.held(&r);
         self.sheet.inks.focused(ui, &r);
         if r.clicked() {
             self.form.more = !on;
         }
-        r.on_hover_text(HELD);
+        r.on_hover_text(of(HELD));
     }
 
     /// The fields behind More, each under what it is.
@@ -446,14 +457,14 @@ impl One<'_, '_> {
             ui.add_space(4.0);
             said
         };
-        let caption = says(ui, "id, for a link to it");
+        let caption = says(ui, tr!("id, for a link to it"));
         let edit = TextEdit::singleline(&mut self.form.id)
             .id(self.id.with("id"))
             .font(p.figures.clone())
             .hint_text(RichText::new(self.follows).font(p.figures.clone()))
             .align(Align2::LEFT_CENTER);
         let field = ui.add_sized(vec2(ui.available_width(), 30.0), edit);
-        let field = field.labelled_by(caption.id).on_hover_text(CITED);
+        let field = field.labelled_by(caption.id).on_hover_text(of(CITED));
         self.held(&field);
         if field.changed() {
             self.form.wrote();
@@ -463,17 +474,19 @@ impl One<'_, '_> {
         }
         ui.add_space(APART);
         if let Some(named) = self.form.nameable().cloned() {
-            says(ui, "what it names");
+            says(ui, tr!("what it names"));
             let on = self.form.named().is_some();
-            let figure = if named.measures {
-                " and the figure"
+            let tip = if named.measures {
+                tr!(
+                    "{names}\nIt then takes the span, the channels and the figure of what it names, and any field left empty",
+                    names = named.names
+                )
             } else {
-                ""
+                tr!(
+                    "{names}\nIt then takes the span, the channels of what it names, and any field left empty",
+                    names = named.names
+                )
             };
-            let tip = format!(
-                "{}\nIt then takes the span, the channels{figure} of what it names, and any field left empty",
-                named.names
-            );
             if (self
                 .chip(ui, Chip::new(&named.names, on))
                 .on_hover_text(tip))
@@ -486,11 +499,11 @@ impl One<'_, '_> {
         }
         self.drives(ui, did);
         if self.form.measured() {
-            says(ui, "a figure it measures");
+            says(ui, tr!("a figure it measures"));
             self.measures(ui);
             ui.add_space(APART);
         }
-        says(ui, "figures of its own");
+        says(ui, tr!("figures of its own"));
         self.stated(ui, did);
     }
 
@@ -531,10 +544,10 @@ impl One<'_, '_> {
         let on = (0..scene.facts.channels.len()).filter(|&c| self.form.is_on(c));
         let on: Vec<Name<'_>> = on.map(|c| scene.named(c)).collect();
         let says = |name: fn(&Name<'_>) -> String| match on.is_empty() {
-            true => "who drives the wires".to_owned(),
-            false => format!(
-                "who drives {}",
-                on.iter().map(name).collect::<Vec<_>>().join(", ")
+            true => tr!("who drives the wires").to_owned(),
+            false => tr!(
+                "who drives {wires}",
+                wires = on.iter().map(name).collect::<Vec<_>>().join(", ")
             ),
         };
         let whole = says(|name| name.whole.to_owned());
@@ -577,11 +590,11 @@ impl One<'_, '_> {
             let wide = pick::width(ui, &names);
             let id = self.id.with("wire");
             let now = wires.iter().position(|w| w == self.form.wire());
-            let of = now.map_or(self.form.wire(), |k| choices[k].label);
-            let choose = Pick::new(id, of, "Of which wire", &choices).width(wide);
+            let shown = now.map_or(self.form.wire(), |k| choices[k].label);
+            let choose = Pick::new(id, shown, tr!("Of which wire"), &choices).width(wide);
             let choose = choose.current(now);
             let (button, taken) = pick::pick(ui, p, &choose);
-            button.on_hover_text("Of which wire");
+            button.on_hover_text(tr!("Of which wire"));
             if let Some(k) = taken {
                 self.form.choose_wire(wires[k].clone());
             }
@@ -597,7 +610,7 @@ impl One<'_, '_> {
                 let chip = Chip {
                     figure,
                     can: on || figure != BLANK,
-                    ..Chip::new(what, on)
+                    ..Chip::new(of(what), on)
                 };
                 let from = ui.cursor().left();
                 let r = self.chip(ui, chip);

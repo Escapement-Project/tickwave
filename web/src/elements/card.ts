@@ -154,13 +154,6 @@ ${CELLS_CSS}${FADES_CSS}`;
 /** What it needs besides with the full tools. */
 export const CARD_TOOLS_CSS = `${ACTS_CSS}${NOTE_FORM_CSS}`;
 
-/** An item's time in its two words: when it starts, and how long it lasts where its end is known. */
-export function timesOf(when: string): readonly [string, string | null] {
-  // `present::when` writes them, a no-break space inside each figure.
-  const at = when.indexOf(" for ");
-  return at < 0 ? [when, null] : [when.slice(0, at), when.slice(at + 5)];
-}
-
 export class Card {
   readonly el = el("section", "card");
   readonly #host: CardHost;
@@ -437,7 +430,7 @@ export class Card {
     this.#title.classList.toggle("wrong", wrong);
     write(this.#heading, heading, s ? [heading, this.#host.analysis(s.analysis).name, s.citation].join("\n") : (p?.whole ?? heading));
     const expected = s?.error?.expected ? s.error : null;
-    const [start, long] = (n ?? p)?.when ?? timesOf(s?.when ?? "");
+    const [start, long] = (n ?? p ?? s)?.when ?? ["", null];
     write(this.#start, start);
     write(this.#long, long ?? "");
     for (const [part, shows] of [[this.#start, start !== ""], [this.#parent, !!s?.parent]] as const) {
@@ -487,7 +480,7 @@ export class Card {
     if (this.#why !== null) words.push(["why", this.#why]);
     if (s) {
       if (s.cut) words.push(["status", CUT_WORDS[s.cut]]);
-      else if (s.status !== "complete") words.push(["status", s.status]);
+      else if (s.status !== null) words.push(["status", s.status]);
       if (s.marked) words.push(["marked", s.marked]);
       for (const u of s.unknowns) words.push(["unknown", u]);
       if (s.reading) words.push([null, "Still reading the decode: its neighbours and readers may be missing."]);

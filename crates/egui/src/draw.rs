@@ -17,6 +17,7 @@ use escapement_tickwave_view::roles::{self, Dash, Driven, LookColour, Stretch};
 use escapement_tickwave_view::scale::{Marks, ValueRange, mark_places};
 use escapement_tickwave_view::shade::{self, Look};
 use escapement_tickwave_view::{AnalogColumns, ChannelKind, Cut, Drawn, Paint, Point, StripAnswer};
+use escapement_tickwave_words::{of, tr_mark};
 
 use crate::layout::{
     KEY_GAP, Layout, Name, Overlaid, Part, Shift, Shifts, View, row_label, shown_name,
@@ -45,7 +46,7 @@ const MADE_WEIGHT: f32 = 2.0;
 const DOT_SPACING: f32 = 6.0;
 pub(crate) const AXIS_GAP: f64 = 16.0;
 /// What the row of a channel this version can't read says, as the web view's `UNAVAILABLE`.
-pub(crate) const UNAVAILABLE: &str = "unavailable to this version";
+pub(crate) const UNAVAILABLE: &str = tr_mark!("unavailable to this version");
 /// A key's entry: its line this long, then this far to its label, and entries this far apart.
 const SWATCH: f32 = 18.0;
 pub(crate) const SWATCH_GAP: f32 = 5.0;
@@ -2118,7 +2119,7 @@ fn trace(f: &Frame, view: &View, row: &TraceRow<'_>) -> Ink {
 fn unavailable(ui: &Ui, f: &Frame, rect: Rect) {
     let p = f.palette;
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let galley = painter.layout_no_wrap(UNAVAILABLE.into(), p.labels.clone(), p.ink_2);
+    let galley = painter.layout_no_wrap(of(UNAVAILABLE).into(), p.labels.clone(), p.ink_2);
     let at = pos2(rect.left() + 6.0, rect.center().y - galley.size().y / 2.0);
     painter.galley(at, galley, p.ink_2);
 }

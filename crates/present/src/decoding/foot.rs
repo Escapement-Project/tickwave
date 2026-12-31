@@ -10,6 +10,7 @@ use crate::Density;
 use crate::find::FOUND_AT_MOST;
 use escapement_tickwave_decode::recipe::Input;
 use escapement_tickwave_decode::{Id, Item, grouped};
+use escapement_tickwave_words::{tr, tr_n};
 
 /// What an entry of the foot opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,20 +75,24 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
         opens,
         name: name.to_owned(),
         one: match opens {
-            Opens::Errors => Some("error"),
-            Opens::Notes => Some("note"),
+            Opens::Errors => Some(tr_n!(1, "error", "errors")),
+            Opens::Notes => Some(tr_n!(1, "note", "notes")),
             Opens::Find | Opens::Decoder(_) => None,
         },
         count,
         text: false,
     };
-    let mut entries = vec![entry(Opens::Find, "find", None)];
+    // `name` is what stands beside any count but 1, and what room is kept for.
+    let beside = |n: usize| if n == 1 { 2 } else { n };
+    let mut entries = vec![entry(Opens::Find, tr!("find"), None)];
     if let Some(r) = r {
         // A host may ask between a step and `after_step`, once the pass is past what it closed.
         r.tally_lanes();
         let r = &*r;
         if (r.lanes.iter()).any(|l| l.schema.kinds.iter().any(|k| k.error)) {
-            entries.push(entry(Opens::Errors, "errors", r.count_of_errors()));
+            let found = r.search(SearchFor::Errors).map_or(0, |s| s.count());
+            let name = tr_n!(beside(found), "error", "errors");
+            entries.push(entry(Opens::Errors, name, r.count_of_errors()));
         }
         entries.extend(r.in_table_order().into_iter().map(|k| Entry {
             text: reads_text(&r.lanes[k]),
@@ -100,7 +105,8 @@ pub fn foot(r: Option<&mut Running>, notes: usize, may_write: bool) -> Vec<Entry
     }
     if notes > 0 || may_write {
         let count = Count::of(notes as u64, 0, false);
-        entries.push(entry(Opens::Notes, "notes", Some(count)));
+        let name = tr_n!(beside(notes), "note", "notes");
+        entries.push(entry(Opens::Notes, name, Some(count)));
     }
     entries
 }

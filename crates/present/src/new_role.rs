@@ -3,6 +3,7 @@
 
 use escapement_tickwave_view::format::annotations::{Colour, Role};
 use escapement_tickwave_view::overlay::{NEUTRAL, TOKEN_LINE};
+use escapement_tickwave_words::tr_mark;
 
 use crate::one_row::FURTHER;
 
@@ -19,9 +20,9 @@ pub struct NewLook {
 /// The data colours of site/tokens.css, by day and by night: `--series-verge`, `--series-nxp` and
 /// `--series-context`.
 const COLOURS: [(&str, &str, &str); 3] = [
-    ("green", "#0f8a6c", "#1aa384"),
-    ("blue", "#2a78d6", "#3987e5"),
-    ("grey", "#47525c", "#aab5be"),
+    (tr_mark!("green"), "#0f8a6c", "#1aa384"),
+    (tr_mark!("blue"), "#2a78d6", "#3987e5"),
+    (tr_mark!("grey"), "#47525c", "#aab5be"),
 ];
 
 /// `all` with those that are `taken` last.

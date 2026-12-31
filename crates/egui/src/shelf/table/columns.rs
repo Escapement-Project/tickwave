@@ -3,6 +3,7 @@
 //! back any of its room while the table stands, so no figure moves another.
 
 use egui::{Color32, FontId, Painter};
+use escapement_tickwave_words::of;
 
 use super::cells::COLUMNS;
 
@@ -74,7 +75,7 @@ impl Columns {
                 (&**head, 0.0)
             };
             let column = &mut self.figures[k];
-            *column = column.max((width(painter, head, &fonts.heads) + more + PAD).ceil());
+            *column = column.max((width(painter, of(head), &fonts.heads) + more + PAD).ceil());
         }
         let whole = self.with(painter, fonts, &holds.whole);
         let fits =

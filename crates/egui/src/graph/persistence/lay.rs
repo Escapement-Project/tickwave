@@ -11,6 +11,7 @@ use std::sync::Arc;
 use egui::{Key, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui, vec2};
 use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_view::persistence::Persistence;
+use escapement_tickwave_words::tr;
 
 use super::super::names;
 use super::super::overview::{LANE, OVER, STRIP};
@@ -494,10 +495,19 @@ impl Graph<'_> {
     /// The view as a reader hears it.
     fn lay_says(&self, folded: &Folded, lays: &Lays) -> String {
         let key = folded.anchors.first().map_or("", |a| a.key.as_str());
-        let keys = self.keys_said_with(true, "fits the window around each occurrence", "");
+        let keys = self.keys_said_with(
+            true,
+            tr!("Home fits the window around each occurrence"),
+            None,
+        );
         let of = lays.views().shown();
         let of = of.map_or(String::new(), |v| lays.every(&v.table.anchor, By::Whole));
-        format!("Persistence view of {of}, {key}. {keys}")
+        tr!(
+            "Persistence view of {label}, {named}. {keys}",
+            label = of,
+            named = key,
+            keys
+        )
     }
 
     /// What the frame asks of the fold: the view's table over the window `target` once that has

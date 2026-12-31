@@ -7,6 +7,7 @@ use egui::Ui;
 use escapement_tickwave_decode::{KindId, Store};
 use escapement_tickwave_present::decoding::Running;
 use escapement_tickwave_present::{Index, Lines};
+use escapement_tickwave_words::{in_english, tr};
 
 use super::act::Act;
 use super::long::Long;
@@ -26,8 +27,14 @@ pub(super) fn buttons(ui: &mut Ui, p: &Palette, order: &[To], now: Option<To>) -
     let mut pressed = None;
     for &to in order {
         let (mark, names) = match to {
-            To::Copy => (icons::Mark::Copy, ["Copy what it shows", "Stop copying"]),
-            To::Save => (icons::Mark::Save, ["Save what it shows…", "Stop saving"]),
+            To::Copy => (
+                icons::Mark::Copy,
+                [tr!("Copy what it shows"), tr!("Stop copying")],
+            ),
+            To::Save => (
+                icons::Mark::Save,
+                [tr!("Save what it shows…"), tr!("Stop saving")],
+            ),
         };
         let on = now == Some(to);
         if icons::pressed(ui, p, mark, names[usize::from(on)], on).clicked() {
@@ -162,7 +169,7 @@ impl ShelfState {
         let Some(mut whole) = self.whole.take() else {
             return;
         };
-        match (whole.writes(scene), whole.spans.take()) {
+        match (in_english(|| whole.writes(scene)), whole.spans.take()) {
             (None, spans) => self.whole = Some(Whole { spans, ..whole }),
             (Some(all), Some(spans)) => self.figures.write(whole.to, all, spans),
             (Some(all), None) => self.puts(ctx, (whole.to, all)),

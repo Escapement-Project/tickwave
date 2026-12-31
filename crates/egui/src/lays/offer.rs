@@ -6,6 +6,7 @@ use std::ops::Range;
 use egui::{Atom, Button, IdSalt, Rect, Response, Role, Ui, Vec2, WidgetInfo, pos2, vec2};
 use escapement_tickwave_present::persistence::{Anchor, By, USUAL_OF, Usual, Views};
 use escapement_tickwave_view::format::annotations::persistence::Edge;
+use escapement_tickwave_words::tr;
 
 use super::pictures::Pictures;
 use super::{Lays, Measuring, measured, part_of};
@@ -93,14 +94,19 @@ impl Lays {
         self.pictured_offer(ui, viewer, items, (at, &within));
         let every = self.every(at, By::Shown);
         let id = IdSalt::new("a view's picture");
-        let words = format!("Lay {every}\nover the others");
+        let words = tr!("Lay {every}\nover the others", every);
         let button = Button::new((Atom::custom(id, PICTURE), words));
         let button = button.min_size(vec2(0.0, TALL)).atom_ui(ui);
         if let Some(rect) = button.rect(id) {
             self.draw_offer(ui, rect);
         }
         let r = button.response;
-        let says = || format!("Lay {} over the others", self.every(at, By::Whole));
+        let says = || {
+            tr!(
+                "Lay {every} over the others",
+                every = self.every(at, By::Whole)
+            )
+        };
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, says()));
         if r.clicked() {
             self.lay(at, within);

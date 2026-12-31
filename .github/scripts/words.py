@@ -218,12 +218,16 @@ def all_said():
     return texts
 
 
+# A wire's rises, "SCL rises", beside how many there are, "3 rises".
+TWO = {f"{{}} {edge}" for edge in ("rise", "rises", "fall", "falls")}
+
+
 def parts_named_alike(texts):
     """Fails where the app and the page name the parts of one text otherwise, which makes it two."""
     by_shape = {}
     for text in texts:
         by_shape.setdefault(re.sub(r"\{\w+\}", "{}", text), []).append(text)
-    twice = [t for t in by_shape.values() if len(t) > 1]
+    twice = [t for shape, t in by_shape.items() if len(t) > 1 and shape not in TWO]
     for some in twice:
         for text in some:
             print(f"{texts[text][0][1]}: {text}", file=sys.stderr)

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use egui::{Button, Galley, Popup};
+use escapement_tickwave_words::tr;
 
 use super::shaping::LastTrim;
 use super::*;
@@ -168,36 +169,36 @@ impl Graph<'_> {
         let measure = given.measure.map(|on| {
             let (title, undoes) = match both {
                 true => (
-                    "What each channel does from A to B",
-                    "Put away what each channel does",
+                    tr!("What each channel does from A to B"),
+                    tr!("Put away what each channel does"),
                 ),
                 false => (
-                    "What each channel reads at A",
-                    "Put away what each channel reads",
+                    tr!("What each channel reads at A"),
+                    tr!("Put away what each channel reads"),
                 ),
             };
             Tool {
                 undoes: on.then_some(undoes),
                 key: Some(Key::M),
-                words: Some("Measure"),
+                words: Some(tr!("Measure")),
                 ..Tool::of(Does::Host(CursorTool::Measure), Mark::Ruler, title)
             }
         });
         let digital = both && !self.digital_rows(frame.layout, frame.facts).is_empty();
         let pairs = given.pairs.filter(|_| digital).map(|on| Tool {
-            undoes: on.then_some("Put away every pair"),
+            undoes: on.then_some(tr!("Put away every pair")),
             key: Some(Key::E),
-            words: Some("Every pair"),
+            words: Some(tr!("Every pair")),
             ..Tool::of(
                 Does::Host(CursorTool::Pairs),
                 Mark::Stopwatch,
-                "Every pair of edges like these two",
+                tr!("Every pair of edges like these two"),
             )
         });
         let cut = self.scissors(given, frame, memory).filter(|_| both);
         let clear = match ticks[1].is_some() {
-            true => "Take A and B away",
-            false => "Take A away",
+            true => tr!("Take A and B away"),
+            false => tr!("Take A away"),
         };
         let clear = Tool::of(Does::Clear, Mark::Shut, clear);
         let tools = [measure, pairs, cut, Some(clear)];
@@ -210,14 +211,14 @@ impl Graph<'_> {
             let does = Does::Host(CursorTool::Save);
             return given.save.map(|save| Tool {
                 off: save.err(),
-                ..Tool::of(does, Mark::Scissors, "Save A to B as a recording…")
+                ..Tool::of(does, Mark::Scissors, tr!("Save A to B as a recording…"))
             });
         }
         let trimmed = memory.last_trim.as_ref().is_some_and(LastTrim::to_stretch);
-        let title = "Keep only A to B of every channel";
+        let title = tr!("Keep only A to B of every channel");
         Some(Tool {
-            undoes: trimmed.then_some("Put back what each channel kept"),
-            off: (frame.facts.spans.is_none()).then_some("The channels are still being read"),
+            undoes: trimmed.then_some(tr!("Put back what each channel kept")),
+            off: (frame.facts.spans.is_none()).then_some(tr!("The channels are still being read")),
             ..Tool::of(Does::Trim, Mark::Scissors, title)
         })
     }
@@ -402,7 +403,10 @@ impl Graph<'_> {
         let ticks = self.cursors.as_ref().map_or([None, None], |c| c.ticks());
         let at = |t: i64| format_interval(t, clock.0, clock.1);
         match ticks {
-            [Some(a), Some(b)] => format!("A to B, {}", at(a.max(b).saturating_sub(a.min(b)))),
+            [Some(a), Some(b)] => tr!(
+                "A to B, {length}",
+                length = at(a.max(b).saturating_sub(a.min(b)))
+            ),
             [a, b] => format!("A, {}", at(a.or(b).unwrap_or(0))),
         }
     }

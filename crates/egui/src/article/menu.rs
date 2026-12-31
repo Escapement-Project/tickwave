@@ -1,6 +1,7 @@
 //! What a right click offers in an article: to copy what was pressed, or its citation.
 
 use egui::{Align, Context, Id, LayerId, Layout, Popup, PopupKind, Pos2, SetOpenCommand};
+use escapement_tickwave_words::tr;
 
 use super::Article;
 use crate::controls::menu_item;
@@ -50,10 +51,10 @@ impl Article {
             .style(egui::containers::menu::menu_style)
             .open_memory(opens.then_some(SetOpenCommand::Bool(true)));
         let shown = popup.show(|ui| {
-            if menu_item(ui, true, egui::Button::new("Copy")) {
+            if menu_item(ui, true, egui::Button::new(tr!("Copy"))) {
                 ctx.copy_text(menu.says.clone());
             }
-            if menu_item(ui, true, egui::Button::new("Copy its citation")) {
+            if menu_item(ui, true, egui::Button::new(tr!("Copy its citation"))) {
                 ctx.copy_text(menu.citation.clone());
             }
         });

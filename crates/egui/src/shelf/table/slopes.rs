@@ -15,8 +15,9 @@ use escapement_tickwave_view::readouts::{
     NBSP, format_count, format_source_interval, format_value,
 };
 use escapement_tickwave_view::{ChannelInfo, Error, Recording};
+use escapement_tickwave_words::{either_side, of, tr, tr_mark, tr_n, tr_parts};
 
-use super::cells::{Cell, Goes, NONE, WAITS, cell, plural, widest_wire};
+use super::cells::{Cell, Goes, NONE, WAITS, cell, widest_wire};
 use super::columns::{AFTER, ARROW, PAD, width};
 use super::draw::{Paint, Pressed, ROW};
 use super::read::Cursors;
@@ -33,9 +34,9 @@ const FIELD: f32 = 62.0;
 const CONTROL: f32 = 22.0;
 const GAP: f32 = 6.0;
 const FIGURES: [(&str, Which); 3] = [
-    ("shortest", Which::Shortest),
-    ("median", Which::Median),
-    ("longest", Which::Longest),
+    (tr_mark!("shortest"), Which::Shortest),
+    (tr_mark!("median"), Which::Median),
+    (tr_mark!("longest"), Which::Longest),
 ];
 
 /// Between which cursors and which two values.
@@ -150,19 +151,67 @@ impl Way {
 
 /// `1 rise`, `42 falls`.
 pub(super) fn counted(n: u64, falls: bool) -> String {
-    let what = if falls { "fall" } else { "rise" };
-    format!("{} {what}{}", format_count(n as i64), plural(n))
+    let count = format_count(n as i64);
+    match falls {
+        true => tr_n!(n, "{n} fall", "{n} falls", n = count),
+        false => tr_n!(n, "{n} rise", "{n} rises", n = count),
+    }
+}
+
+/// "3 rises turned back, at 1.2 V the farthest".
+fn turned_said(n: u64, falls: bool, value: &str) -> String {
+    let count = format_count(n as i64);
+    match falls {
+        true => tr_n!(
+            n,
+            "{n} fall turned back, at {value} the farthest",
+            "{n} falls turned back, at {value} the farthest",
+            n = count,
+            value
+        ),
+        false => tr_n!(
+            n,
+            "{n} rise turned back, at {value} the farthest",
+            "{n} rises turned back, at {value} the farthest",
+            n = count,
+            value
+        ),
+    }
+}
+
+/// `1 rise of CH0`.
+fn counted_of(n: u64, falls: bool, name: &str) -> String {
+    let count = format_count(n as i64);
+    match falls {
+        true => tr_n!(
+            n,
+            "{n} fall of {name}",
+            "{n} falls of {name}",
+            n = count,
+            name
+        ),
+        false => tr_n!(
+            n,
+            "{n} rise of {name}",
+            "{n} rises of {name}",
+            n = count,
+            name
+        ),
+    }
 }
 
 /// What there is to say of those that aren't timed, for one who asks.
 pub(super) fn untimed(swings: &Swings) -> Vec<String> {
-    let said = [
-        (swings.open, "under way at A or B"),
-        (swings.across, "with lost samples"),
-    ];
-    let said = said.iter().filter(|(n, _)| *n > 0);
-    said.map(|(n, what)| format!("{} {what}", format_count(*n as i64)))
-        .collect()
+    let count = |n: u64| format_count(n as i64);
+    let open = (swings.open > 0).then(|| {
+        let n = swings.open;
+        tr_n!(n, "{n} under way at A or B", n = count(n))
+    });
+    let across = (swings.across > 0).then(|| {
+        let n = swings.across;
+        tr_n!(n, "{n} with lost samples", n = count(n))
+    });
+    open.into_iter().chain(across).collect()
 }
 
 /// How far one that turned back got.
@@ -193,7 +242,7 @@ impl Places {
         let wide = |text: &str| (width(ui.painter(), text, figures) + PAD).ceil();
         self.values = self.values.max(wide(value));
         self.counts = self.counts.max(wide(counts) + ARROW + AFTER);
-        let head = width(ui.painter(), "shortest", heads) + PAD;
+        let head = width(ui.painter(), tr!("shortest"), heads) + PAD;
         self.times = self.times.max(wide(period)).max(head.ceil());
     }
 
@@ -303,7 +352,7 @@ impl Table {
         for (n, (head, _)) in FIGURES.iter().enumerate() {
             let at = pos2(left + places.figure(n), y(0.0));
             let font = paint.fonts.heads.clone();
-            (paint.rest).text(at, Align2::RIGHT_CENTER, head, font, paint.p.ink_2);
+            (paint.rest).text(at, Align2::RIGHT_CENTER, of(head), font, paint.p.ink_2);
         }
         let mut pressed = self.turned(ui, paint, (y(0.0), k, &places), on);
         // The higher level over the lower one, as they are on the plot.
@@ -330,7 +379,7 @@ impl Table {
             let value = levels.map_or("", |levels| &levels[n].says);
             let count = line.swings(self.at).and_then(Result::ok);
             let count = count.map_or(0, |s| s.ways[n].count);
-            let count = counted(count.max(888), false);
+            let count = counted(count.max(888), n == 1);
             places.widen(ui, paint, (value, &period, &count));
         }
     }
@@ -363,6 +412,10 @@ impl Table {
         };
         let back = [false, true].into_iter().zip(&swings.ways);
         let back: Vec<_> = back.filter(|(_, way)| way.back > 0).collect();
+        let (before, after) = either_side(tr_parts!("{counts} turned back"), "counts", &[]);
+        if !back.is_empty() {
+            say(&before);
+        }
         for (n, (falls, way)) in back.iter().enumerate() {
             if n > 0 {
                 say(", ");
@@ -378,7 +431,7 @@ impl Table {
             let under = if is_at { paint.p.ink } else { paint.p.rule };
             (paint.rest).hline(at.x_range(), at.bottom() - 1.0, Stroke::new(1.0, under));
             let far = farthest(way, on.info(line)).unwrap_or_default();
-            let title = format!("{says} turned back, at {far} the farthest");
+            let title = turned_said(way.back, *falls, &far);
             r.widget_info(|| WidgetInfo::selected(Role::Button, true, is_at, &title));
             if r.clicked() {
                 pressed = Some(Pressed::Figure(k, goes));
@@ -386,13 +439,14 @@ impl Table {
             r.on_hover_text(title);
         }
         if !back.is_empty() {
-            say(" turned back");
+            say(&after);
         }
         let untimed = untimed(swings);
         if !untimed.is_empty() {
             let from = if back.is_empty() { "" } else { ", " };
             let n = swings.open + swings.across;
-            let at = say(&format!("{from}{} cut off", format_count(n as i64)));
+            let cut = tr_n!(n, "{n} cut off", n = format_count(n as i64));
+            let at = say(&format!("{from}{cut}"));
             (ui.interact(at, id.with("untimed"), Sense::hover())).on_hover_text(untimed.join(", "));
         }
         pressed
@@ -416,8 +470,11 @@ impl Table {
             let font = paint.fonts.figures.clone();
             (paint.rest).text(at, Align2::LEFT_CENTER, says, font, paint.p.ink_2);
         }
-        let name = ["Lower level", "Higher level"][which];
-        let name = format!("{name} of {}", on.scene.whole(channel));
+        let of_channel = on.scene.whole(channel);
+        let name = match which {
+            0 => tr!("Lower level of {name}", name = of_channel),
+            _ => tr!("Higher level of {name}", name = of_channel),
+        };
         let id = ui.unique_id().with(("level", channel, which));
         let r = self.field(
             ui,
@@ -483,11 +540,11 @@ impl Table {
             n.set_label(name);
             if wrong {
                 n.set_invalid(egui::accesskit::Invalid::True);
-                n.set_description(NO_LEVEL);
+                n.set_description(escapement_tickwave_words::of(NO_LEVEL));
             }
         });
         if wrong {
-            r.show_tooltip_text(NO_LEVEL);
+            r.show_tooltip_text(escapement_tickwave_words::of(NO_LEVEL));
         }
         r
     }
@@ -544,8 +601,13 @@ impl Table {
         let id = ui.unique_id().with(("way", line.channel, falls));
         ui.interact(rect, id, Sense::hover()).widget_info(|| {
             let figures = FIGURES.iter().zip(&cells);
-            let figures = figures.map(|((head, _), cell)| format!(", {head} {}", cell.says));
-            let says = format!("{} of {}", count, on.scene.whole(line.channel));
+            let figures =
+                figures.map(|((head, _), cell)| format!(", {} {}", of(head), of(&cell.says)));
+            let name = on.scene.whole(line.channel);
+            let says = match way {
+                Some(way) => counted_of(way.count, falls, name),
+                None => tr!("\u{2026} of {name}", name),
+            };
             let says = figures.fold(says, |all, one| all + &one);
             WidgetInfo::labeled(Role::Row, true, says.replace(NBSP, " "))
         });

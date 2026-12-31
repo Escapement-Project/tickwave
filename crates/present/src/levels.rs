@@ -3,13 +3,14 @@
 
 use escapement_tickwave_view::ChannelInfo;
 use escapement_tickwave_view::readouts::{MINUS, NBSP, format_value, prefixed_units};
+use escapement_tickwave_words::{of, tr_mark};
 
 /// Why a level can't be taken as it was typed.
-pub const NO_LEVEL: &str = "Not a level, such as 10 % or 0.8 V";
+pub const NO_LEVEL: &str = tr_mark!("Not a level, such as 10 % or 0.8 V");
 /// Why there is nothing to time.
-const NOTHING: &str = "no samples here";
-const STILL: &str = "stays at one value";
-const SAME: &str = "both levels are the same";
+const NOTHING: &str = tr_mark!("no samples here");
+const STILL: &str = tr_mark!("stays at one value");
+const SAME: &str = tr_mark!("both levels are the same");
 
 /// Where a rise begins and a fall ends, or the other way round.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,17 +141,20 @@ impl Levels {
         number: Number,
         says: Says,
     ) -> Result<[Value; 2], &'static str> {
-        let range = range.ok_or(NOTHING)?;
+        let range = range.ok_or_else(|| of(NOTHING))?;
         if range[0] >= range[1] {
-            return Err(STILL);
+            return Err(of(STILL));
         }
-        let [a, b] = [&self.0[0], &self.0[1]]
-            .map(|level| level.on(range, unit, number, says).ok_or(NO_LEVEL));
+        let [a, b] = [&self.0[0], &self.0[1]].map(|level| {
+            level
+                .on(range, unit, number, says)
+                .ok_or_else(|| of(NO_LEVEL))
+        });
         let (a, b) = (a?, b?);
         // As the samples are compared.
         match (a.value as f32).total_cmp(&(b.value as f32)) {
             std::cmp::Ordering::Less => Ok([a, b]),
-            std::cmp::Ordering::Equal => Err(SAME),
+            std::cmp::Ordering::Equal => Err(of(SAME)),
             std::cmp::Ordering::Greater => Ok([b, a]),
         }
     }

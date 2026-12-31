@@ -8,6 +8,7 @@ use egui::{
 use escapement_tickwave_decode::{grouped, recipe::Recipe};
 use escapement_tickwave_present::decoding::{Count, Entry, Opens, Running, SearchFor};
 use escapement_tickwave_present::find::FOUND_AT_MOST;
+use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
 use std::sync::Arc;
 
 use super::act::Act;
@@ -33,7 +34,7 @@ const BAR: f32 = 100.0;
 /// How wide the wire after a decoder's name may be.
 const WIRE: f32 = 132.0;
 /// What the time between two wires is called, where there is room for the names and where not.
-const PAIRS: [&str; 2] = ["time between two wires", "timing"];
+const PAIRS: [&str; 2] = [tr_mark!("time between two wires"), tr_mark!("timing")];
 
 /// What each of `entries` opens.
 pub(super) fn ids(entries: &[Entry], r: Option<&Running>) -> Vec<List> {
@@ -180,7 +181,7 @@ pub(super) fn show(
         .sum();
     let all =
         all + if wires {
-            bare(ui, p, PAIRS[0]).0.x
+            bare(ui, p, of(PAIRS[0])).0.x
         } else {
             0.0
         } + lays.map_or(0.0, |l| l.laid(ui, p, true).1 + BETWEEN);
@@ -247,16 +248,16 @@ fn bare(ui: &Ui, p: &Palette, name: &str) -> (egui::Vec2, Arc<Galley>) {
 
 /// The entry of the time between two wires, which counts nothing until it is asked for.
 fn timing(ui: &mut Ui, p: &Palette, names: bool, on: bool) -> Response {
-    let (size, name) = bare(ui, p, PAIRS[usize::from(!names)]);
+    let (size, name) = bare(ui, p, of(PAIRS[usize::from(!names)]));
     let (response, painter, [ink, _]) = plain(ui, p, "foot timing", size.x, on);
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, PAIRS[0]));
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, of(PAIRS[0])));
     let mark = response.rect.left_center() + vec2(PAD + icons::ROOM / 2.0, 0.0);
     icons::draw(&painter, Mark::Stopwatch, mark, ink);
     let words = mark + vec2(icons::ROOM / 2.0 + GAP, -name.size().y / 2.0);
     painter.galley(words, name, ink);
     match names {
         true => response,
-        false => response.on_hover_text(PAIRS[0]),
+        false => response.on_hover_text(of(PAIRS[0])),
     }
 }
 
@@ -290,11 +291,11 @@ pub(super) struct LaysEntry {
 }
 
 /// What it is called while there is no view.
-const LAYS: &str = "persistence";
+const LAYS: &str = tr_mark!("persistence");
 
 impl LaysEntry {
     fn name(&self) -> &str {
-        self.named.as_ref().map_or(LAYS, |(name, _)| name)
+        self.named.as_ref().map_or(of(LAYS), |(name, _)| name)
     }
 
     fn count(&self) -> Option<String> {
@@ -316,7 +317,7 @@ impl LaysEntry {
     fn show(&self, ui: &mut Ui, p: &Palette, names: bool) -> Response {
         let (words, wide) = self.laid(ui, p, names);
         let (response, painter, [ink, figure]) = plain(ui, p, "foot persistence", wide, self.on);
-        let name = self.whole.as_deref().unwrap_or(LAYS);
+        let name = self.whole.as_deref().unwrap_or(of(LAYS));
         let says = match self.count() {
             Some(n) => format!("{n} {name}"),
             None => name.to_owned(),
@@ -450,7 +451,11 @@ fn says((e, wire): (&Entry, Option<Name>), r: Option<&Running>) -> (String, Opti
     if expected == 0 {
         return (said, None);
     }
-    let more = format!("{} more that you expect", grouped(expected as u64));
+    let more = tr_n!(
+        expected,
+        "{n} more that you expect",
+        n = grouped(expected as u64)
+    );
     (format!("{said}, {more}"), Some(more))
 }
 
@@ -470,7 +475,7 @@ fn share(opens: Opens, r: Option<&Running>) -> f32 {
 /// How much is read of what takes long, a `share`, and what stops that or has it go on: whether that
 /// was pressed. It is as wide whatever it says, its bar only where there is room.
 pub(super) fn meter(ui: &mut Ui, p: &Palette, (share, stopped): (f32, bool)) -> bool {
-    let words = ["Read on", "Stop"];
+    let words = [tr!("Read on"), tr!("Stop")];
     let button = words
         .map(|w| button_width(ui, w))
         .into_iter()

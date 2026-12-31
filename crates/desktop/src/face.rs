@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use egui::{Color32, Context, Id, Response, Role, Sense, Theme, ThemePreference, Ui, WidgetInfo};
+use escapement_tickwave_words::{tr, tr_mark};
 use serde::{Deserialize, Serialize};
 
 use crate::turn::{Turn, turn, turning};
@@ -21,9 +22,9 @@ pub enum FaceChoice {
 impl FaceChoice {
     /// Each choice and its words, in the order a control shows them.
     pub const ALL: [(FaceChoice, &'static str); 3] = [
-        (FaceChoice::Desktop, "Desktop"),
-        (FaceChoice::Day, "Day"),
-        (FaceChoice::Night, "Night"),
+        (FaceChoice::Desktop, tr_mark!("Desktop")),
+        (FaceChoice::Day, tr_mark!("Day")),
+        (FaceChoice::Night, tr_mark!("Night")),
     ];
 
     /// The theme that wears this choice. `desktop` is the desktop's face where the window reads it
@@ -228,7 +229,7 @@ impl KeptFace {
             ringed: response.has_focus() && style::rings(ctx),
         };
         ctx.with_plugin(|turn: &mut Turn| turn.switch = Some(shown));
-        response.widget_info(|| WidgetInfo::selected(Role::Switch, true, night, "Night"));
+        response.widget_info(|| WidgetInfo::selected(Role::Switch, true, night, tr!("Night")));
         response.on_hover_text(says(night, choice, desktop))
     }
 }
@@ -245,16 +246,26 @@ fn other(now: Theme, desktop: Option<Theme>) -> FaceChoice {
 }
 
 fn says(night: bool, choice: FaceChoice, desktop: Option<Theme>) -> String {
-    let now = if night { "Night" } else { "Day" };
-    match (choice, desktop) {
-        (FaceChoice::Desktop, Some(_)) => format!("{now}, as the desktop has it"),
-        (FaceChoice::Desktop, None) => now.to_owned(),
-        (_, Some(theme)) if (theme == Theme::Dark) != night => {
-            let has = if night { "day" } else { "night" };
-            format!("{now}, your own choice. Press for {has}, as the desktop has it")
-        }
-        _ => format!("{now}, your own choice"),
-    }
+    let other = desktop.is_some_and(|theme| (theme == Theme::Dark) != night);
+    let says = match choice {
+        FaceChoice::Desktop if desktop.is_some() => match night {
+            true => tr!("Night, as the desktop has it"),
+            false => tr!("Day, as the desktop has it"),
+        },
+        FaceChoice::Desktop => match night {
+            true => tr!("Night"),
+            false => tr!("Day"),
+        },
+        _ if other => match night {
+            true => tr!("Night, your own choice. Press for day, as the desktop has it"),
+            false => tr!("Day, your own choice. Press for night, as the desktop has it"),
+        },
+        _ => match night {
+            true => tr!("Night, your own choice"),
+            false => tr!("Day, your own choice"),
+        },
+    };
+    says.to_owned()
 }
 
 impl Default for KeptFace {

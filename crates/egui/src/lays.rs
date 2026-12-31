@@ -21,6 +21,7 @@ use escapement_tickwave_view::format::annotations::persistence::{
 use escapement_tickwave_view::pairs::{EdgeKind, PairEnd, PairReader};
 use escapement_tickwave_view::persistence::Persistence;
 use escapement_tickwave_view::{ChannelInfo, ChannelKind, Recording};
+use escapement_tickwave_words::tr;
 
 use crate::layout::Name;
 use crate::viewer::{Alone, Facts, Folding, Viewer, insist};
@@ -563,7 +564,7 @@ impl Lays {
             of: table.clone(),
             table: tables.and_then(|t| match t.into_iter().next() {
                 Some(t) => Ok(Arc::new(t)),
-                None => Err("the recording takes no such view".into()),
+                None => Err(tr!("the recording takes no such view").into()),
             }),
         }
     }
