@@ -3,9 +3,12 @@
 //! --record` writes it: binding, the open's two rounds, a window's plan and answer, the panel's
 //! queries, a reader's changes, aliases, and a read that fails.
 
-use escapement_tickwave_decode::recipe::{self, Recipe};
+use escapement_tickwave_decode::recipe::{self, Entry, Recipe, Registry};
 use escapement_tickwave_decode::record::{self, Options};
-use escapement_tickwave_decode::{Notation, Setting};
+use escapement_tickwave_decode::{
+    Bound, Cut, Definition, Factory, FieldDecl, FieldId, FieldType, KindDecl, KindId, Notation,
+    Out, Refusal, Schema, Setting, Stop, Tick, Val, Wire, WireDecoder,
+};
 use escapement_tickwave_decode_wasm::bytes::{Fetch, Held};
 use escapement_tickwave_decode_wasm::session::list::{Ask, Near, Shows};
 use escapement_tickwave_decode_wasm::session::{
@@ -751,6 +754,79 @@ fn a_row_of_bytes_comes_with_its_lines_of_text() {
         bus["items"].is_array() && bus.get("said").is_none(),
         "{bus}"
     );
+}
+
+/// Letters of 100 ticks each from tick 0 on, and two errors of no letter's: one between "b" and "c",
+/// the other over "e".
+struct Letters;
+
+impl WireDecoder for Letters {
+    /// The next letter.
+    type State = Tick;
+    type Frame<'a> = Tick;
+
+    fn definition() -> Definition {
+        let letter = KindDecl::new("letter")
+            .with_fields(vec![FieldDecl::new("byte", FieldType::Word { bits: 8 })])
+            .with_text(FieldId(0))
+            .with_text_in_row();
+        let glitch = KindDecl::error("glitch").with_row(1);
+        Definition::new("letters", 1, Schema::new(vec![letter, glitch]))
+            .with_versions(1, 1)
+            .with_ports(["line"])
+    }
+
+    fn bind(_: &Bound) -> Result<Self, Refusal> {
+        Ok(Self)
+    }
+
+    fn start(&self, from: Option<Tick>) -> Tick {
+        from.unwrap_or(0)
+    }
+
+    fn begin(&self, next: &mut Tick, at: Tick, _: &mut Out<'_>) {
+        *next = (at.max(*next) as u64).next_multiple_of(110) as Tick;
+    }
+
+    fn read(&self, &next: &Tick, wire: &mut Wire<'_>) -> Result<Tick, Stop> {
+        wire.level_at(0, next).map(|_| next)
+    }
+
+    fn take(&self, next: &mut Tick, t: Tick, out: &mut Out<'_>) {
+        *next += 110;
+        let mut letter = out.item(KindId(0), t);
+        let byte = u64::from(b'a') + (t / 110 % 26) as u64;
+        letter.set(FieldId(0), Val::Word(byte));
+        letter.close(t + 100);
+        if let Some(after) = [(110, 102), (440, 50)].iter().find(|(of, _)| *of == t) {
+            out.item(KindId(1), t + after.1).close(t + after.1 + 6);
+        }
+    }
+
+    fn cut(&self, _: &mut Tick, _: Cut, _: &mut Out<'_>) {}
+}
+
+/// An error that is drawn on the row of the text parts it there, and one that marks what is there
+/// doesn't.
+#[test]
+fn an_error_between_two_letters_parts_the_text() {
+    let (_, held) = served(file("testdata/decoders/uart.tickwave"));
+    let letters = "[[decode]]\nid = \"l\"\ndecoder = \"letters\"\nversion = 1\n\
+                   inputs = { line = \"RX\" }\n";
+    let with = BindWith {
+        registry: Registry {
+            decoders: vec![Entry::new("Letters", Factory::frames::<Letters>())],
+            presets: vec![],
+        },
+        ..BindWith::default()
+    };
+    let mut s = Session::bind_with(held, &tables(letters), vec![], with).unwrap();
+    s.window(&window(0, 1_100, 1000.0)).unwrap();
+    settle(&mut s, |_| false);
+    let lane = settled_answer(&mut s).swap_remove(0);
+    let stretches = lane["said"][0]["stretches"].as_array().unwrap();
+    let texts: Vec<&Value> = stretches.iter().map(|s| &s["text"]).collect();
+    assert_eq!(texts, ["ab", "cdefghij"]);
 }
 
 #[test]

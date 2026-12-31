@@ -206,16 +206,22 @@ impl Drawing<'_> {
     /// What each row says whose items say their text (`KindDecl::text_in_row`), of `items`: the
     /// widest of those, by which the page tells whether they are too narrow for their own words, and
     /// its stretches. Each is by its first and last item, and has where the item of each character
-    /// ends, as the page can draw it over less than the window.
+    /// ends, as the page can draw it over less than the window. An error that happened to nothing on
+    /// the row that stands for the decoder parts the text there, where that row has nothing at its time.
     fn said(&self, items: &[&Item]) -> Vec<Json> {
         let schema = &self.lane.schema;
         let axis = |t: Tick| self.lane.map.axis_saturating(t) as f64;
         let (_, lanes) = schema.layout();
         let of_text = (schema.kinds.iter().zip(&lanes)).filter(|(k, _)| k.text_in_row);
         let said = |(kind, lanes): (&KindDecl, &Range<usize>)| {
+            let ends = |i: &Item| i.end.unwrap_or(self.settled);
+            let on = |i: &Item| schema.kind(i.id.kind).is_some_and(|k| k.row == kind.row);
+            let taken =
+                |e: &Item| (items.iter()).any(|i| on(i) && i.start < ends(e) && e.start < ends(i));
+            let parts = |e: &Item| kind.row == schema.lead && self.apart(e) && !taken(e);
             let row: Vec<(&Item, Range<f64>)> = (items.iter())
-                .filter(|i| schema.kind(i.id.kind).is_some_and(|k| k.row == kind.row))
-                .map(|&i| (i, axis(i.start)..axis(i.end.unwrap_or(self.settled))))
+                .filter(|i| on(i) || parts(i))
+                .map(|&i| (i, axis(i.start)..axis(ends(i))))
                 .collect();
             let widths = (row.iter())
                 .filter(|(i, _)| schema.kind(i.id.kind).is_some_and(|k| k.text_in_row))
