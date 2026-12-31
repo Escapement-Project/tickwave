@@ -149,6 +149,10 @@ export function typed(typed: string, texts: readonly string[], timebase: { reado
 let modules = 0;
 const takers = new Set<() => Promise<unknown>>();
 
+/** The file each decoder loaded on this page came from, by the decoder's name. */
+const files = new Map<string, string>();
+export const moduleOf = (decoder: string): string | undefined => files.get(decoder);
+
 /** Loads the decoders of a WASM module for every recording the page decodes, until it closes: a
  * sidecar's tables may name them, and the decoder dialog offers them. Each takes the place of one
  * of its name from a module loaded before. Their names, once every recording that shows has them;
@@ -156,6 +160,7 @@ const takers = new Set<() => Promise<unknown>>();
 export async function loadDecoders(module: Blob | BufferSource): Promise<readonly string[]> {
   const bytes = new Uint8Array(await new Response(module as BodyInit).arrayBuffer());
   const names = await call<string[]>({ op: "module", bytes });
+  if (module instanceof File) for (const name of names) files.set(name, module.name);
   modules++;
   await Promise.allSettled([...takers].map((take) => take()));
   return names;

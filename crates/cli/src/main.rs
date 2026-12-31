@@ -413,7 +413,8 @@ struct LookArgs {
 #[derive(Args)]
 struct EdgesArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
-    /// Saleae export. A capture is converted in memory, and nothing is written.
+    /// Saleae export. Of a capture, only the channels you name are converted, in memory, and nothing is
+    /// written.
     recording: PathBuf,
     /// The channels, each by its name, or by what follows the last . or / in it where no other
     /// channel has the same there. With :rise or :fall after it, only its edges that way,
@@ -440,7 +441,8 @@ struct EdgesArgs {
 #[derive(Args)]
 struct MeasureArgs {
     /// The recording, or a capture: a sigrok session, a VCD file, a CSV table or the folder of a
-    /// Saleae export. A capture is converted in memory, and nothing is written.
+    /// Saleae export. Of a capture, only the channels you name are converted, in memory, and nothing is
+    /// written.
     recording: PathBuf,
     /// The channel, by its name, or by what follows the last . or / in it where no other channel has
     /// the same there. With :rise, :fall or :edge after it, those of its edges.
@@ -848,6 +850,8 @@ struct OpenArgs {
     /// place of the plot.
     #[arg(long, value_name = "ID")]
     persistence: Option<String>,
+    #[command(flatten)]
+    modules: Modules,
     /// The page's port. Without it, the system chooses one.
     #[arg(long)]
     port: Option<u16>,

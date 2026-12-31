@@ -16,6 +16,7 @@ mod error;
 mod held;
 mod items;
 mod recording;
+mod remade;
 mod samples;
 mod thresholds;
 
@@ -36,7 +37,7 @@ mod _tickwave {
     #[pymodule_export]
     use crate::items::Items;
     #[pymodule_export]
-    use crate::recording::{Channel, Periods, Recording, open};
+    use crate::recording::{Channel, Periods, Recording, merge, open};
     #[pymodule_export]
     use crate::samples::Samples;
 

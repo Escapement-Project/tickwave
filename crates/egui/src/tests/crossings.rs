@@ -47,6 +47,7 @@ fn a_moved_channel_between_levels_is_the_wire_that_follows_it() {
     capture.dio = true;
     let v = viewer_of(capture.write());
     v.shape(vec![(I, 400), (DIO3, 400)]);
+    until("they are moved", || !v.read_as().2.is_empty());
     let tails = Arc::new(Tails::default());
     let (x0, per, count) = (1_000.0, 7.25, 700);
     let kept = Arc::clone(&tails);

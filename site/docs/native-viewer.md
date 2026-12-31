@@ -176,6 +176,7 @@ on:
 | `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar for a recording, a file or an address, and not the one beside it |
+| `--module one_wire.wasm` | loads [somebody else's decoders](decoders.md#a-decoder-somebody-else-built). Give it again for another file |
 | `--new-window` | opens a new window, not a tab |
 
 If you have the `tickwave` command too, `tickwave open` starts the app and takes the same options. The

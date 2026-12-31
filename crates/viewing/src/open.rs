@@ -4,7 +4,8 @@
 //! window of its own. A viewer hears of it at a socket of its own ([`listen`]), beside the one it
 //! says what it shows at, with the same checks at both ends. It's asked twice, a line of JSON each
 //! way: how it stands to the recording ([`Ask::Look`]), which changes nothing, then to take it
-//! ([`Ask::Take`]). A request holds what to open and where, and nothing else a viewer could do.
+//! ([`Ask::Take`]). A request holds what to open, where and with which modules of decoders, and
+//! nothing else a viewer could do.
 //!
 //! All of it takes [`WITHIN`] at the most. After that nobody took it, and the program opens it
 //! itself. A viewer that says it takes one may do so to nobody, where its answer comes too late: the
@@ -56,6 +57,10 @@ pub struct Request {
     /// A persistence view, by its table's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persistence: Option<String>,
+    /// WASM modules of decoders to load with it: files' paths from the root. One is code, whose
+    /// decoders reach nothing but the lines and items they decode.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<String>,
 }
 
 /// What a viewer is asked about a request.

@@ -561,6 +561,9 @@ impl Tab {
     fn seat(&mut self, shared: &Shared, mut opened: Capture) {
         opened.heed(&shared.settings);
         opened.works.spools.clone_from(&shared.spools);
+        for (file, decoders) in shared.modules() {
+            opened.module_loaded(&file, Ok(decoders));
+        }
         self.capture = Some(opened);
         if let Some(set) = &mut self.set {
             set.listed = false;

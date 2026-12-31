@@ -336,6 +336,31 @@ test("the wheel that scrolls the rows scrolls those over the plot and never the 
   expect(along.end - along.start).toBeCloseTo(zoomed.end - zoomed.start, 0);
 });
 
+test("a turn of the wheel scrolls the rows where the view is laid out right after it", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 485 });
+  const view = await open(page, OCTAL);
+  await settings(page);
+  await choose(page, "scrolls the rows");
+  await page.keyboard.press("Escape");
+  const box = view.locator(".scroll");
+  const plot = (await view.locator(".plot").boundingBox())!;
+  await page.mouse.move(plot.x + 600, plot.y + 120);
+  await view.evaluate((v) => {
+    let narrower = 0;
+    addEventListener("wheel", () => requestAnimationFrame(() => (v.style.marginRight = `${++narrower}px`)), { capture: true, passive: true });
+  });
+  // From their top, and from further down, where the box has a place to lose.
+  for (const from of [0, 15]) {
+    await box.evaluate((s, from) => (s.scrollTop = from), from);
+    // A gesture of its own, as above.
+    await page.waitForTimeout(700);
+    const width = await view.evaluate((v) => v.clientWidth);
+    await page.mouse.wheel(0, 15);
+    await expect.poll(() => view.evaluate((v) => v.clientWidth)).toBe(width - 1);
+    await expect.poll(() => box.evaluate((s) => s.scrollTop), `from ${from}`).toBeGreaterThan(from + 5);
+  }
+});
+
 test("analog rows fit the window as that is chosen, and have their whole scale again as it is let go", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const view = await open(page, ENERGY, `&window=${encodeURIComponent("50 us 450 us")}`);

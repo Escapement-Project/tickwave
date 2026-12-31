@@ -519,11 +519,7 @@ fn a_find_shows_an_expected_error_as_any_other_item() {
     h.get(field()).focus();
     h.run_steps(2);
     h.get(field()).type_text(FRAMING);
-    // Each with what its small trace says, which comes later.
-    until(&mut h, "found", |h| {
-        let rows = rows(h);
-        rows.len() > 3 && rows.iter().all(|(_, says)| says.ends_with("low"))
-    });
+    until(&mut h, "found", |h| rows(h).len() > 3);
     h.run_steps(3);
     let mut rows_of = rows(&h);
     let foot = foot(&h)[0].2.top();

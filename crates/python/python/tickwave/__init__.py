@@ -11,6 +11,7 @@ from ._tickwave import (
     Recording,
     Samples,
     convert,
+    merge,
     open,
 )
 from ._tickwave import convert_one_capture as _convert_one_capture  # For `saleae`, as the next.
@@ -27,5 +28,6 @@ __all__ = [
     "Recording",
     "Samples",
     "convert",
+    "merge",
     "open",
 ]

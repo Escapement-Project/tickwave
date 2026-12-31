@@ -17,7 +17,9 @@ use serde::ser::{SerializeMap, Serializer};
 use tracing::{info_span, warn};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
+use crate::decoders::{Made, reads};
 use crate::input::Data;
+use crate::record::Tables;
 use crate::recording::is_recording;
 use crate::sidecar::found;
 use crate::window::some_in;
@@ -76,10 +78,10 @@ pub fn run(args: DecodeArgs) -> Result<()> {
     };
     let sidecar = sidecar.or_else(|| if asked_for { None } else { own() });
     let tables = match (&recipe, &sidecar) {
-        (Some(r), _) => record::Tables::Recipe(r),
-        (None, Some(s)) => record::Tables::Sidecar(s),
-        (None, None) if !decoders.is_empty() => record::Tables::Given(&registry, &decoders),
-        (None, None) => record::Tables::Bundled,
+        (Some(r), _) => Tables::Recipe(r),
+        (None, Some(s)) => Tables::Sidecar(s),
+        (None, None) if !decoders.is_empty() => Tables::Given(&registry, &decoders),
+        (None, None) => Tables::Bundled,
     };
     let options = escapement_tickwave_decode::record::Options::default();
     if record {
@@ -92,8 +94,7 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         crate::input::needs_recording(&recording, why)?;
         return record::check(&registry, &recording, tables, full, options);
     }
-    let (mut file, _, footer) = crate::input::open(&recording)?;
-    let mut given = record::recipe_of(&recording, &mut file, &footer, tables)?;
+    let (file, mut given) = opened(&recording, tables)?;
     let rec = open(&recording, file)?;
     // A recipe or a -d is asked for: one that doesn't bind fails the command.
     if recipe.is_none() && decoders.is_empty() {
@@ -118,6 +119,27 @@ pub fn run(args: DecodeArgs) -> Result<()> {
         let mut out = std::io::BufWriter::with_capacity(1 << 16, std::io::stdout().lock());
         decode(&registry, &recording, rec, recipe, &asked, &mut out)
     }
+}
+
+/// The recording at `path`, and the recipe `tables` gives for it. Of a capture, only the channels that a
+/// recipe or a -d reads are converted.
+fn opened(path: &Path, tables: Tables<'_>) -> Result<(Data, Recipe)> {
+    let mut made = None;
+    let (mut file, _, footer, _) = crate::input::open_some(path, &mut |channels| {
+        Ok(match tables {
+            Tables::Recipe(r) => Some(reads(&record::recipe_at(r)?)),
+            Tables::Given(registry, given) => {
+                let made = made.insert(Made::over(registry, channels, given)?);
+                Some(made.reads())
+            }
+            Tables::Sidecar(_) | Tables::Bundled => None,
+        })
+    })?;
+    let recipe = match made {
+        Some(made) => made.said(),
+        None => record::recipe_of(path, &mut file, &footer, tables)?,
+    };
+    Ok((file, recipe))
 }
 
 /// The sidecar's `recipe` with each analysis that doesn't bind over `rec`, the recording at `path`,

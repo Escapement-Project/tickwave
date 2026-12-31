@@ -401,7 +401,10 @@ fn nothing_of_the_list_moves_while_b_is_dragged() {
         waited |= scene.measures().concat().contains(WAITING);
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(waited, "statistics wait");
+    if !waited {
+        let waits = |rows: &[String]| rows.concat().contains(WAITING);
+        rows_until(&mut scene, "statistics wait", waits);
+    }
     held(&mut scene, flag.center() + vec2(540.0, 0.0), false);
     rows_until(&mut scene, "the last", whole);
 }

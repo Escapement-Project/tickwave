@@ -2,7 +2,7 @@
 // web/scripts/site.ts; "tickwave" is the tickwave.js beside this script. The project's face.js and
 // header.js run the header.
 
-import { bundledSidecar, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type GroupClock, type MergedSource, type PreviewNotes, type RecordingInfo, type TickwaveView } from "tickwave";
+import { bundledSidecar, loadDecoders, previewMerge, readSidecar, recordingInfo, registerFile, type ChannelShape, type GroupClock, type MergedSource, type PreviewNotes, type RecordingInfo, type TickwaveView } from "tickwave";
 import { channelsText, parseCursors, parseWindow, unreadCursors } from "../web/src/attributes.ts";
 import { CAPTURE, type CaptureOwn, type CaptureView } from "../web/src/elements/capture.ts";
 import type { ViewStands } from "../web/src/elements/corner.ts";
@@ -87,6 +87,9 @@ function openPage(): void {
   const local = new URLSearchParams(location.search).has("local");
   /** Where `tickwave open` takes the sidecar's hand-written file back. */
   const saveTo = local ? new URLSearchParams(location.search).get("save") : null;
+  /** The modules of decoders it serves with the recording, and what it says of those that don't load. */
+  const modules = local ? new URLSearchParams(location.search).getAll("module") : [];
+  const unloaded = loadModules(modules);
   let editor: Editor | null = null;
   /** Whether another recording or capture can join the one shown. */
   let joins = false;
@@ -306,7 +309,10 @@ function openPage(): void {
       }
       return;
     }
+    // The view reads its tables with them.
+    const noDecoders = (await unloaded).splice(0);
     if (token !== opened) return;
+    if (noDecoders.length > 0) say(noDecoders[0], noDecoders.slice(1));
     const view = document.createElement("tickwave-view") as TickwaveView;
     view.editor = true;
     view.setAttribute("src", src);
@@ -328,7 +334,7 @@ function openPage(): void {
           saying = false;
           if (token === opened) say("The sidecar has problems, so the recording shows without what breaks a rule:", sidecar);
         });
-      } else say(explain(error, src, name));
+      } else say(explain(error, src, name), noDecoders);
     });
     view.addEventListener("tickwave-summary", () => {
       const title = view.summary?.title;
@@ -393,7 +399,7 @@ function openPage(): void {
       },
       { once: true },
     );
-    linked = link ? { src, annotations, annotation: at, window: span, cursors: marks, save: saveTo } : null;
+    linked = link ? { src, annotations, annotation: at, window: span, cursors: marks, save: saveTo, modules } : null;
     if (link) relink();
     else history.replaceState(null, "", location.pathname);
   }
@@ -2161,6 +2167,27 @@ function openPage(): void {
       answerAt(at, (used) => told(here.querySelector("tickwave-view"), editor, used), () => corner.read());
     }
   }
+}
+
+/** Loads the decoders of the modules at `addresses`: why, for each that gives none. A link from another
+ * site can name any address here, so only this page's own server is asked, and not where it leads. */
+async function loadModules(addresses: readonly string[]): Promise<string[]> {
+  const why: string[] = [];
+  for (const address of addresses) {
+    let name = "a decoder module";
+    try {
+      const url = new URL(address, location.href);
+      // A `data:` address is no other origin's to a fetch.
+      if (url.origin !== location.origin) throw new Error("it isn't on this page's server");
+      name = fileNameOf(url);
+      const r = await fetch(url, { mode: "same-origin" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await loadDecoders(new File([await r.blob()], name));
+    } catch (e) {
+      why.push(`Couldn't load ${name}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  return why;
 }
 
 /** A failure, in plain words. */

@@ -261,7 +261,7 @@ impl<'a> Wires<'a> {
             ui.painter().rect_filled(rect, 0.0, self.p.wash);
             if let Some((c, stretch)) = &wire.trace {
                 let of = (*c, stretch.clone());
-                pictures.draw(ui, (trace.id, rect), viewer, of, self.p);
+                pictures.draw(ui, (trace.id, rect), viewer, of, None, self.p);
             }
             match says {
                 Some(says) => chooser.on_hover_text(says),

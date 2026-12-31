@@ -635,8 +635,8 @@ fn the_keys_place_a_note_that_is_nowhere() {
         (">", [Some(FALLS), Some(1_508_681)]),
     ] {
         s.whole(vec![egui::Event::Text(key.into())]);
+        s.until(key, |s| s.ends() == ends);
         s.quiet();
-        assert_eq!(s.ends(), ends, "{key}");
     }
     assert!(s.says("1.500000 ms to 1.508681 ms"));
 }

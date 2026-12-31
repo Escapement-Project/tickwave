@@ -26,11 +26,14 @@ pub(super) fn decoded() -> (tempfile::TempDir, Scene) {
 }
 
 impl Scene {
-    /// Whole frames until the view and the decode have answered, and the notes' document has what
-    /// changed.
+    /// Whole frames until the view and the decode have answered, the cursors have the edges they
+    /// went to, and the notes' document has what changed.
     pub(super) fn quiet(&mut self) {
+        let placed = |s: &Self| s.cursors.ticks() == s.cursors.resolved_ticks();
         for _ in 0..3 {
-            self.until("the decode", |s| !s.viewer_busy() && !s.notes_busy());
+            self.until("the decode", |s| {
+                !s.viewer_busy() && !s.notes_busy() && placed(s)
+            });
             self.whole(vec![]);
         }
     }
@@ -149,6 +152,15 @@ impl Scene {
         copied
     }
 
+    /// Where the card of what is selected names the note "ack".
+    fn note_on_the_card(&mut self) -> Option<egui::Pos2> {
+        let nodes = self.seen().0;
+        let shelf = (nodes.iter().find(|n| n.label == "Height of the shelf")).expect("a shelf");
+        let mut below = nodes.iter().filter(|n| n.rect.top() > shelf.rect.bottom());
+        let note = below.find(|n| n.label == "The <ack> & what follows");
+        note.map(|n| n.rect.center())
+    }
+
     /// Shuts the shelf, which lies over the rows.
     pub(super) fn shuts(&mut self) {
         self.press("Shut what's selected");
@@ -169,13 +181,16 @@ pub(super) fn words(menu: &[(String, egui::Rect, bool)]) -> Vec<&str> {
     menu.iter().map(|(l, ..)| l.as_str()).collect()
 }
 
+/// What an item's menu has once the items of its kind are counted.
+const ONCE_COUNTED: &str = "Lay every SWD transfer over the others";
+
 /// A decoded item's menu, on its track and on its row in the list, copies what its box says and its
 /// citation, whatever the window shows of it.
 #[test]
 fn a_decoded_items_menu_copies_its_value_and_citation() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_track("SWD");
-    let menu = scene.right_clicked(on);
+    let menu = scene.right_clicked_with(on, ONCE_COUNTED);
     let value = "Read DP 0x00: OK, 0x6BA02477";
     let entries = [
         value,
@@ -184,7 +199,7 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
         "Copy as text",
         "Zoom to it",
         "Note this…",
-        "Lay every SWD transfer over the others",
+        ONCE_COUNTED,
         "Copy for a page",
     ];
     assert_eq!(words(&menu), entries);
@@ -209,7 +224,7 @@ fn a_decoded_items_menu_copies_its_value_and_citation() {
 fn a_card_has_its_items_menu_and_puts_the_cursors_on_its_ends() {
     let (_dir, mut scene) = decoded();
     let on = scene.on_track("SWD");
-    let menu = scene.right_clicked(on);
+    let menu = scene.right_clicked_with(on, ONCE_COUNTED);
     let of_its_box = words(&menu).join("\n");
     scene.whole(vec![pressed(egui::Key::Escape)]);
     scene.click(on);
@@ -255,24 +270,37 @@ fn a_card_names_the_notes_on_its_item() {
     let on = scene.on_track("SWD");
     scene.click(on);
     scene.quiet();
-    let named = |scene: &mut Scene| {
-        let nodes = scene.seen().0;
-        let shelf = (nodes.iter().find(|n| n.label == "Height of the shelf")).expect("a shelf");
-        let mut below = nodes.iter().filter(|n| n.rect.top() > shelf.rect.bottom());
-        below
-            .find(|n| n.label == "The <ack> & what follows")
-            .map(|n| n.rect.center())
-    };
-    let note = named(&mut scene).expect("its note");
+    let note = scene.note_on_the_card().expect("its note");
     scene.press("Next transfer");
     scene.quiet();
-    assert_eq!(named(&mut scene), None);
+    assert_eq!(scene.note_on_the_card(), None);
     scene.press("Previous transfer");
     scene.quiet();
     scene.click(note);
     scene.quiet();
     let selected = scene.navigating.navigation.selected_id();
     assert_eq!(selected.as_deref(), Some("ack"));
+}
+
+/// A card's arrows stand in one place whatever is counted between them, so a count that comes in
+/// later moves neither.
+#[test]
+fn a_cards_arrows_stand_whatever_is_counted() {
+    let (_dir, mut scene) = decoded();
+    let next = |s: &mut Scene, of: &str| {
+        let label = format!("Next {of}");
+        let nodes = s.seen().0;
+        let node = nodes.iter().find(|n| n.label == label);
+        node.unwrap_or_else(|| panic!("{label}")).rect.x_range()
+    };
+    let on = scene.on_track("SWD");
+    scene.click(on);
+    scene.heard_until("its count", |said| said.contains(&"1 of 175".into()));
+    let counted = next(&mut scene, "transfer");
+    let note = scene.note_on_the_card().expect("its note");
+    scene.click(note);
+    scene.quiet();
+    assert_eq!(next(&mut scene, "note"), counted);
 }
 
 /// Note this… on a decoded item reads the sidecar, then opens the form on a new note over the item,
@@ -490,7 +518,8 @@ fn a_page_is_given_what_is_saved() {
         "<tickwave-ref {files} annotation=\"wire/transfer/377095057\">\
          Read DP 0x00: OK, 0x6BA02477</tickwave-ref>"
     );
-    let menu = item(&mut scene);
+    let on = scene.on_track("SWD");
+    let menu = scene.right_clicked_with(on, ONCE_COUNTED);
     assert_eq!(scene.chosen(&menu, page), [read.as_str()]);
     let menu = scene.asked("ack");
     let note = format!(

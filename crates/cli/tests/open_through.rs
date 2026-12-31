@@ -4,9 +4,11 @@
 use std::process::Command;
 
 mod common;
+#[path = "../../external/tests/common/build.rs"]
+mod modules;
 
-/// `--native` hands tickwave-viewer `--new-window`, `--sidecar`, `--persistence`, `--at` and
-/// `--window`, then `--` and the recording, an address as it is.
+/// `--native` hands tickwave-viewer `--new-window`, `--sidecar`, `--persistence`, `--at`, `--window`
+/// and each `--module`, then `--` and the recording, an address as it is.
 #[cfg(unix)]
 #[test]
 fn native_passes_the_sidecar_place_and_window_on() {
@@ -26,6 +28,12 @@ fn native_passes_the_sidecar_place_and_window_on() {
     .unwrap();
     fs::set_permissions(&viewer, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(dir.path().join("capture.tickwave"), "").unwrap();
+    for (name, file) in [
+        ("reference", "reference.wasm"),
+        ("one-wire", "one_wire.wasm"),
+    ] {
+        fs::write(dir.path().join(file), modules::module(name, file)).unwrap();
+    }
     for (given, passed) in [
         (
             vec![
@@ -66,6 +74,20 @@ fn native_passes_the_sidecar_place_and_window_on() {
             vec!["capture.tickwave", "--new-window"],
             vec!["--new-window", "--", "capture.tickwave"],
         ),
+        (
+            vec![
+                "capture.tickwave",
+                "--module",
+                "reference.wasm",
+                "--module=one_wire.wasm",
+            ],
+            vec![
+                "--module=reference.wasm",
+                "--module=one_wire.wasm",
+                "--",
+                "capture.tickwave",
+            ],
+        ),
     ] {
         let _ = fs::remove_file(dir.path().join("done"));
         let output = common::output(
@@ -89,6 +111,32 @@ fn native_passes_the_sidecar_place_and_window_on() {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(args.lines().collect::<Vec<_>>(), passed, "{given:?}");
+    }
+}
+
+/// Nothing opens with a file that is no module, whichever it is that would open: `open` says why in
+/// the words that `decode` does.
+#[test]
+fn a_file_that_is_no_module_opens_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("capture.tickwave"), "").unwrap();
+    std::fs::write(dir.path().join("text.wasm"), "text").unwrap();
+    let run = |args: &[&str], module: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_tickwave"));
+        command
+            .args(args)
+            .args(["capture.tickwave", "--module", module]);
+        let output = common::output(command.current_dir(dir.path()));
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(output.status.code(), Some(1), "{args:?} {module}: {said}");
+        said
+    };
+    for module in ["text.wasm", "gone.wasm"] {
+        let decode = run(&["decode", "--json"], module);
+        assert!(decode.contains(module), "{decode}");
+        for open in [&["open", "--native"][..], &["open", "--no-browser"]] {
+            assert_eq!(run(open, module), decode);
+        }
     }
 }
 

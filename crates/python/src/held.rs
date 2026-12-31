@@ -7,12 +7,14 @@
 use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use escapement_tickwave_import::convert::{Pass, Progress, Step};
+use escapement_tickwave_import::input::Input;
 use escapement_tickwave_import::sidecar;
 use escapement_tickwave_view::{Bytes, Cache, Error, Recording};
 use pyo3::exceptions::PyValueError;
@@ -23,6 +25,9 @@ use crate::error::{Failed, NotFound, raise};
 
 /// The decoded blocks a recording keeps, so that small reads near each other decode each once.
 const CACHE: usize = 64 << 20;
+
+/// How much an [`Input`] reads between two looks for a Ctrl-C.
+const PIECE: usize = 1 << 20;
 
 /// How long a read goes on before it looks for a Ctrl-C.
 const LOOK: Duration = Duration::from_millis(50);
@@ -94,6 +99,69 @@ impl Bytes for Source {
     }
 }
 
+/// What a new recording is written from. It is read and not mapped, since a file cut short while it
+/// is mapped ends the interpreter.
+pub struct Reading {
+    source: Arc<Source>,
+    path: Option<PathBuf>,
+    size: u64,
+}
+
+impl Reading {
+    /// The file at `path`.
+    pub fn file(path: &Path) -> io::Result<Arc<dyn Input>> {
+        Self::of(Arc::new(Source::File(File::open(path)?)), Some(path))
+    }
+
+    fn of(source: Arc<Source>, path: Option<&Path>) -> io::Result<Arc<dyn Input>> {
+        Ok(Arc::new(Self {
+            size: source.size()?,
+            source,
+            path: path.map(Path::to_owned),
+        }))
+    }
+}
+
+impl Input for Reading {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// Ends what reads it by unwinding where the read fails or a signal stops it: `released` gives
+    /// back why.
+    fn read_at(&self, mut offset: u64, buf: &mut [u8]) {
+        for piece in buf.chunks_mut(PIECE) {
+            if let Err(e) = self.source.read_at(offset, piece) {
+                resume_unwind(Box::new(match &self.path {
+                    Some(path) => Failed::File(path.clone(), e),
+                    None => Failed::Read(e.into()),
+                }));
+            }
+            offset += piece.len() as u64;
+        }
+    }
+}
+
+/// Stops the writing of a new recording at a signal. What it reads may be in memory long before it
+/// is done.
+#[derive(Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Progress for Stop {
+    fn start(&self, _: Pass<'_>, _: u64) -> Step {
+        let stop = Arc::clone(&self.0);
+        Arc::new(move |_| {
+            if look().is_err() {
+                stop.store(true, Ordering::Relaxed);
+            }
+        })
+    }
+
+    fn stop(&self) -> Option<Arc<AtomicBool>> {
+        Some(Arc::clone(&self.0))
+    }
+}
+
 /// Runs `work` with the interpreter's lock released, and gives what it fails with as an exception:
 /// a panic too, which is a fault of tickwave's own unless it holds the error of a read that can't
 /// return one.
@@ -126,32 +194,43 @@ pub fn released<T: Send>(
 
 pub struct Held {
     view: Arc<Recording>,
+    source: Arc<Source>,
     path: Option<PathBuf>,
+    /// The sidecar beside the recording, where `view` has its annotations.
+    sidecar: Option<sidecar::Files>,
     /// What of the sidecar beside the recording doesn't show, and why.
     beside: Vec<String>,
 }
 
 impl Held {
     pub fn open_file(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
-        let (view, beside) = released(py, Some(&path), || Ok(open_beside(&path)?))?;
-        Ok(Self {
-            view: Arc::new(view),
-            path: Some(path),
-            beside,
-        })
+        released(py, Some(&path), || Ok(open_beside(&path)?))
     }
 
     pub fn open_bytes(py: Python<'_>, bytes: PyBackedBytes) -> PyResult<Self> {
-        let view = released(py, None, || Ok(open(Arc::new(Source::Bytes(bytes)))?))?;
+        let source = Arc::new(Source::Bytes(bytes));
+        let view = released(py, None, || Ok(open(Arc::clone(&source))?))?;
         Ok(Self {
             view: Arc::new(view),
+            source,
             path: None,
+            sidecar: None,
             beside: vec![],
         })
     }
 
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
+    }
+
+    /// Its bytes, for a new recording made of it.
+    pub fn input(&self) -> io::Result<Arc<dyn Input>> {
+        Reading::of(Arc::clone(&self.source), self.path())
+    }
+
+    /// The sidecar that its annotations are of, where it isn't the one inside it.
+    pub fn sidecar(&self) -> Option<&sidecar::Files> {
+        self.sidecar.as_ref()
     }
 
     /// What of the sidecar beside the recording doesn't show, and why.
@@ -193,11 +272,18 @@ fn open(source: Arc<Source>) -> Result<Recording, Error> {
 /// The recording at `path` with the annotations of the sidecar beside it, where there is one, and
 /// what of that doesn't show. Refused whole or unreadable, it leaves the recording those inside it,
 /// as `tickwave render` draws it.
-fn open_beside(path: &Path) -> Result<(Recording, Vec<String>), Error> {
+fn open_beside(path: &Path) -> Result<Held, Error> {
     let source = Arc::new(Source::File(File::open(path)?));
+    let held = |view, sidecar, beside| Held {
+        view: Arc::new(view),
+        source: Arc::clone(&source),
+        path: Some(path.to_owned()),
+        sidecar,
+        beside,
+    };
     let view = open(Arc::clone(&source))?;
     let Some(beside) = sidecar::found(path) else {
-        return Ok((view, vec![]));
+        return Ok(held(view, None, vec![]));
     };
     let name = beside.display();
     let without = |why: &dyn std::fmt::Display| {
@@ -207,13 +293,13 @@ fn open_beside(path: &Path) -> Result<(Recording, Vec<String>), Error> {
     };
     let read = match sidecar::read(&beside) {
         Ok(read) => read,
-        Err(e) => return Ok((view, without(&e))),
+        Err(e) => return Ok(held(view, None, without(&e))),
     };
     let unread =
         (read.unread.iter()).map(|(include, e)| format!("{name}: the included {include}: {e}"));
     let unread = unread.collect();
     match view.with_sidecar(&read.files[0].1, &sidecar::included(&read.files)) {
-        Ok(view) => Ok((view, unread)),
-        Err(e) => Ok((open(source)?, without(&e))),
+        Ok(view) => Ok(held(view, Some(read.files), unread)),
+        Err(e) => Ok(held(open(Arc::clone(&source))?, None, without(&e))),
     }
 }

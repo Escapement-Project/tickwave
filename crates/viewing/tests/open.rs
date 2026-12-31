@@ -30,6 +30,7 @@ fn request() -> Request {
         window: Some("-5us..5us".into()),
         cursors: vec!["-1us".into(), "2us".into()],
         persistence: Some("rails".into()),
+        modules: vec!["/decoders/one_wire.wasm".into()],
     }
 }
 

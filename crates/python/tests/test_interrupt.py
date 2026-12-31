@@ -6,6 +6,8 @@ import made
 import numpy as np
 import pytest
 
+import tickwave
+
 pytestmark = pytest.mark.skipif(
     "sys.platform == 'win32'", reason="Windows can't send itself a Ctrl-C"
 )
@@ -103,6 +105,21 @@ def test_ctrl_c_stops_a_conversion_and_leaves_nothing(tmp_path, kind):
         print(*os.listdir(sys.argv[2]))
     """
     assert run(script, source, tmp_path / "out") == []
+
+
+@pytest.mark.parametrize("make", ["many.trim(to, 1)", "tickwave.merge([rec] * 50, to)"])
+def test_ctrl_c_stops_a_trim_and_a_merge_and_leaves_nothing(example, tmp_path, make):
+    """Of as many channels as take seconds to read."""
+    rec = tickwave.open(example("burst") / "burst.tickwave")
+    tickwave.merge([rec] * 20, tmp_path / "many.tickwave")
+    (tmp_path / "out").mkdir()
+    script = f"""
+        rec, many = map(tickwave.open, sys.argv[1:3])
+        to = sys.argv[3] + "/a.tickwave"
+        both(lambda: {make})
+        print(*os.listdir(sys.argv[3]))
+    """
+    assert run(script, rec.path, tmp_path / "many.tickwave", tmp_path / "out") == []
 
 
 def test_ctrl_c_as_a_conversion_ends_leaves_nothing_either(tmp_path):

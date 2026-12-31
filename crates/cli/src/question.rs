@@ -2,6 +2,7 @@
 //! `measure` first of all: the recording opened, the channels and edges that arguments name, why one
 //! can't be answered, and the parts their answers share.
 
+use std::collections::HashSet;
 use std::io;
 use std::ops::Range;
 use std::path::Path;
@@ -9,16 +10,16 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use escapement_tickwave_format::decode::Footer;
-use escapement_tickwave_format::model::Ratio;
+use escapement_tickwave_format::model::{Channel, Ratio};
 use escapement_tickwave_look as rules;
 use escapement_tickwave_view::pairs::EdgeKind;
 use escapement_tickwave_view::spans::ChannelPlace;
-use escapement_tickwave_view::{Bytes, Cache, ChannelInfo, ChannelKind, Error, Recording};
+use escapement_tickwave_view::{Bytes, Cache, ChannelKind, Error, Recording};
 use indicatif::ProgressStyle;
 use serde::{Serialize, Serializer};
 use tracing_indicatif::span_ext::IndicatifSpanExt;
 
-use crate::input::Data;
+use crate::input::{self, Data, Needs};
 use crate::window::NotedWindow;
 use crate::words::{Clock, all_of, as_argument, count, pastes, quoted, shown, there_are};
 use crate::{Exit, NOT_THERE, NOT_TOLD, REFUSED};
@@ -39,6 +40,8 @@ pub struct Opened<'a> {
     pub path: &'a Path,
     data: Data,
     pub footer: Footer,
+    /// Whether it lacks channels that its capture has.
+    partial: bool,
     pub rec: Arc<Recording>,
     pub bar: tracing::Span,
 }
@@ -63,7 +66,31 @@ impl Bytes for Watched {
 impl<'a> Opened<'a> {
     /// The recording or capture at `path`, whose `bar` is full once each block was read `passes` times.
     pub fn open(path: &'a Path, bar: tracing::Span, passes: u64) -> Result<Self> {
-        let (data, len, footer) = crate::input::open(path)?;
+        Self::open_some(path, bar, passes, &mut |_| Ok(None))
+    }
+
+    /// `open`, for a question of the channels that `asked` names, and a `window` of it: of a capture, no
+    /// others are converted. One it hasn't is refused before any is.
+    pub fn of_channels(
+        path: &'a Path,
+        bar: tracing::Span,
+        asked: &[Named],
+        window: &NotedWindow,
+    ) -> Result<Self> {
+        Self::open_some(path, bar, 1, &mut |channels| {
+            let needed = needed(path, channels, asked)?;
+            // A sidecar is held against the whole recording.
+            Ok((!window.names_a_note()).then_some(needed))
+        })
+    }
+
+    fn open_some(
+        path: &'a Path,
+        bar: tracing::Span,
+        passes: u64,
+        needs: &mut Needs,
+    ) -> Result<Self> {
+        let (data, len, footer, partial) = input::open_some(path, needs)?;
         bar.pb_set_style(
             &ProgressStyle::with_template("{span_name} {wide_bar} {percent}% {eta}")
                 .expect("a fixed template"),
@@ -79,6 +106,7 @@ impl<'a> Opened<'a> {
             path,
             data,
             footer,
+            partial,
             rec: Arc::new(rec),
             bar,
         })
@@ -94,7 +122,7 @@ impl<'a> Opened<'a> {
         let timebase = self.rec.timebase();
         Recorded {
             name: name.to_string_lossy().into_owned(),
-            content_id: self.rec.content_id().map(|id| id.to_string()),
+            content_id: (self.rec.content_id().filter(|_| !self.partial)).map(|id| id.to_string()),
             ticks_per_second: [timebase.num(), timebase.den()],
             length: self.rec.length(),
         }
@@ -110,20 +138,62 @@ impl<'a> Opened<'a> {
     }
 }
 
-/// The channel of `rec` that a reader calls `name`: the one of that name, else the only one with that
-/// after its last `.` or `/`, as a value change dump's scopes and a merge's files go before a name.
+/// The channel of `rec` that a reader calls `name`.
 pub fn called(rec: &Recording, name: &str) -> Option<usize> {
-    let own = |c: &ChannelInfo| c.name.rsplit(['.', '/']).next() == Some(name);
-    rec.channel(name).or_else(|| {
-        let mut own = (rec.channels().iter().enumerate()).filter(|(_, c)| own(c));
+    called_of(&names(rec), name)
+}
+
+fn names(rec: &Recording) -> Vec<&str> {
+    rec.channels().iter().map(|c| &*c.name).collect()
+}
+
+/// Which of the channels `has` a reader calls `name`: the one of that name, else the only one with that
+/// after its last `.` or `/`, as a value change dump's scopes and a merge's files go before a name.
+fn called_of(has: &[&str], name: &str) -> Option<usize> {
+    has.iter().position(|c| *c == name).or_else(|| {
+        let mut own = (has.iter().enumerate()).filter(|(_, c)| own(c) == name);
         own.next().filter(|_| own.next().is_none()).map(|(c, _)| c)
     })
 }
 
+fn own(channel: &str) -> &str {
+    channel.rsplit(['.', '/']).next().unwrap_or(channel)
+}
+
+/// A channel as an argument names it.
+#[derive(Clone, Copy)]
+pub enum Named<'a> {
+    Channel(&'a str),
+    /// It may say which of the channel's edges, as `picked` takes it.
+    Edges(&'a str),
+}
+
+/// The names of those of a capture's `channels` that a question of `asked` needs. It's every one that
+/// could be meant, so a name means among them what it means among all.
+pub fn needed(path: &Path, channels: &[Channel], asked: &[Named]) -> Result<HashSet<String>> {
+    let has: Vec<&str> = channels.iter().map(|c| &*c.name).collect();
+    let mut needed = HashSet::new();
+    for one in asked {
+        let (text, name) = match *one {
+            Named::Channel(name) => (name, name),
+            Named::Edges(text) => (text, which_of(text).map_or(text, |(name, _)| name)),
+        };
+        if called_of(&has, text).or(called_of(&has, name)).is_none() {
+            return Err(not_there(path, &has, name, ""));
+        }
+        let meant = |c: &&&str| [text, name].iter().any(|n| *c == n || own(c) == *n);
+        needed.extend(has.iter().filter(meant).map(|&c| c.to_owned()));
+    }
+    Ok(needed)
+}
+
 /// `Opened::no_channel` for the recording `rec` at `path`.
 pub fn no_channel(path: &Path, rec: &Recording, name: &str, hint: &str) -> anyhow::Error {
-    let has: Vec<&str> = rec.channels().iter().map(|c| &*c.name).collect();
-    let (file, has) = (path.display(), there_are(&has));
+    not_there(path, &names(rec), name, hint)
+}
+
+fn not_there(path: &Path, has: &[&str], name: &str, hint: &str) -> anyhow::Error {
+    let (file, has) = (path.display(), there_are(has));
     let why = format!("{file}: no channel {name:?}; the recording has {has}{hint}");
     Exit::saying(NOT_THERE, why)
 }
@@ -167,12 +237,16 @@ impl From<Which> for EdgeKind {
     }
 }
 
+/// `SCL:rise` as the channel's name and which of its edges.
+fn which_of(text: &str) -> Option<(&str, Which)> {
+    let (name, which) = text.rsplit_once(':')?;
+    Some((name, Which::named(which)?))
+}
+
 /// The digital channel that `text` names, and which of its edges, or None where it doesn't say. `usual`
 /// is what a name alone stands for.
 pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Which>)> {
-    let picks =
-        (text.rsplit_once(':')).and_then(|(name, which)| Some((name, Which::named(which)?)));
-    let Some((name, which)) = picks else {
+    let Some((name, which)) = which_of(text) else {
         return Ok((digital(of.path, &of.rec, of.channel(text)?)?, None));
     };
     if called(&of.rec, text).is_some() {
@@ -192,7 +266,7 @@ pub fn picked(of: &Opened, text: &str, usual: Which) -> Result<(usize, Option<Wh
 /// `name` as `picked` takes it for the channel of that name, whose `which` edges are the usual ones: a
 /// name that reads as some edges of another is followed by which.
 pub fn as_picked(name: &str, which: Which) -> String {
-    match name.rsplit_once(':').and_then(|(_, w)| Which::named(w)) {
+    match which_of(name) {
         Some(_) => format!("{name}:{}", which.word()),
         None => name.into(),
     }
@@ -296,11 +370,8 @@ impl<A> Question<A> {
     pub fn heading(&self, clock: &Clock) -> String {
         let r = &self.recording;
         let (length, tick) = (clock.at(r.length, Ratio::ONE), clock.tick());
-        format!(
-            "# {}: {length}, ticks of {tick}, {}",
-            shown(&r.name),
-            r.id()
-        )
+        let id = (r.content_id.as_ref()).map_or(String::new(), |id| format!(", {id}"));
+        format!("# {}: {length}, ticks of {tick}{id}", shown(&r.name))
     }
 }
 
@@ -313,6 +384,8 @@ pub struct Last<'a, C> {
 #[derive(Debug, Serialize)]
 pub struct Recorded {
     pub name: String,
+    /// None where only some of a capture's channels were converted: it's not known then what
+    /// `tickwave convert` would give.
     pub content_id: Option<String>,
     pub ticks_per_second: [u64; 2],
     pub length: i64,

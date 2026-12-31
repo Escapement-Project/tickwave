@@ -1,6 +1,7 @@
 //! Decoders given on the command line: `-d`, which makes the recipe a file would, and
 //! `tickwave decoders`, which says what each decoder reads, takes and finds; and those of a WASM module.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,6 +10,7 @@ use anyhow::{Context, Result};
 use escapement_tickwave_decode::recipe::{Input, Recipe, Registry};
 use escapement_tickwave_decode::{Definition, InputDecl, LinesDecl, Setting};
 use escapement_tickwave_format::header::{ChannelKind, Header};
+use escapement_tickwave_format::model::{Channel, ChannelData};
 use escapement_tickwave_present::decoding::given::{self, decoder, givers};
 use escapement_tickwave_present::decoding::settings::{default_of, named, said, takes};
 use tracing::{info, warn};
@@ -31,6 +33,11 @@ impl Modules {
     pub fn flags(&self) -> String {
         let flag = |m: &PathBuf| format!(" --module {}", quoted(&m.display().to_string()));
         self.modules.iter().map(flag).collect()
+    }
+
+    /// Their files, as given.
+    pub fn files(self) -> Vec<PathBuf> {
+        self.modules
     }
 
     pub fn registry(&self) -> Result<Registry> {
@@ -63,13 +70,55 @@ fn digital(header: &Header) -> (Vec<String>, Vec<u64>) {
 /// The recipe the `-d`s `given` make over the recording of `header` (`given::recipe`), a line said
 /// for each that takes a channel it wasn't given.
 pub fn recipe(registry: &Registry, header: &Header, given: &[String]) -> Result<Recipe> {
-    let (channels, edges) = digital(header);
-    let edges = |c: &str| channels.iter().position(|n| n == c).map(|k| edges[k]);
-    let (recipe, chose) = given::recipe(registry, &channels, edges, given)?;
-    for line in chose {
-        info!(target: TARGET, "{line}");
+    Ok(Made::of(registry, digital(header), given)?.said())
+}
+
+/// What `recipe` gives, and the lines it says.
+pub struct Made {
+    recipe: Recipe,
+    chose: Vec<String>,
+}
+
+impl Made {
+    fn of(
+        registry: &Registry,
+        (channels, edges): (Vec<String>, Vec<u64>),
+        given: &[String],
+    ) -> Result<Self> {
+        let edges = |c: &str| channels.iter().position(|n| n == c).map(|k| edges[k]);
+        let (recipe, chose) = given::recipe(registry, &channels, edges, given)?;
+        Ok(Self { recipe, chose })
     }
-    Ok(recipe)
+
+    /// Over all of a capture's `channels`: which one a decoder takes unasked depends on the others.
+    pub fn over(registry: &Registry, channels: &[Channel], given: &[String]) -> Result<Self> {
+        let digital = channels.iter().filter_map(|c| match &c.data {
+            ChannelData::Digital(d) => Some((c.name.clone(), d.count)),
+            ChannelData::Analog(_) => None,
+        });
+        Self::of(registry, digital.unzip(), given)
+    }
+
+    pub fn reads(&self) -> HashSet<String> {
+        reads(&self.recipe)
+    }
+
+    pub fn said(self) -> Recipe {
+        for line in self.chose {
+            info!(target: TARGET, "{line}");
+        }
+        self.recipe
+    }
+}
+
+/// The channels that `recipe` reads.
+pub fn reads(recipe: &Recipe) -> HashSet<String> {
+    let inputs = recipe.analyses.iter().flat_map(|a| &a.inputs);
+    let channels = inputs.filter_map(|(_, from)| match from {
+        Input::Channel(c) => Some(c.clone()),
+        Input::Analysis(_) => None,
+    });
+    channels.collect()
 }
 
 /// The run of lines that `def`'s port at `place` is one of, and its own place in it.

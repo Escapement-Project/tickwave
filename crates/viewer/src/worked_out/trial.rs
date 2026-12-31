@@ -143,7 +143,8 @@ impl Tried {
         let whole = 0..self.viewer.recording(|r| r.length());
         let of = (self.channel, whole);
         let id = Id::unique("what is worked out");
-        let Some((least, greatest)) = self.pictures.draw(ui, (id, at), &self.viewer, of, p) else {
+        let Some((least, greatest)) = self.pictures.draw(ui, (id, at), &self.viewer, of, None, p)
+        else {
             return false;
         };
         let ends = [(greatest, Align::Min), (least, Align::Max)];

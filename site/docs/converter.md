@@ -534,6 +534,7 @@ meanwhile, it won't write over it.
 | `--cursor 377.2ms` | puts a cursor there. Give it twice for A and B |
 | `--persistence rises` | opens on that [persistence view](viewer.md#persistence-views) |
 | `--sidecar notes.toml` | takes that sidecar, not the one beside the recording |
+| `--module one_wire.wasm` | loads [somebody else's decoders](decoders.md#a-decoder-somebody-else-built). Give it again for another file |
 | `--browser` | opens the page, even if you have the app |
 | `--no-browser` | serves the page and only prints its address, for a browser you start yourself |
 | `--port 8080` | serves the page on that port. Otherwise it's any that's free |
@@ -755,7 +756,7 @@ tickwave edges bench.vcd RELAY LOG --at 10.715161ms --around -1us..12us
 ```
 
 ```text
-# bench.vcd: 142.894399 ms, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+# bench.vcd: 142.894399 ms, ticks of 1 ns
 # Edges of RELAY and LOG, from 10.714161 ms to 10.727161 ms
 # tick    time          channel  to    after
 10714461  10.714461 ms  RELAY    high  ?
@@ -790,6 +791,11 @@ These say which part of the recording you mean. `look`, `measure`, `render` and 
 
 Times without a unit are ticks, the recording's own unit of time.
 
+On a capture, each command converts what it needs and keeps nothing. `edges` and `measure` need only the
+channels you name, `decode` those that its `-d` or `--recipe` reads, and `render` those of `--channel` and
+its decoders. So on a large capture, name them. If you have a lot to ask, convert it once and ask the
+recording.
+
 ## Measuring times
 
 `tickwave measure` says how long a clock's periods are, how long after one channel's edges another's
@@ -801,7 +807,7 @@ tickwave measure bench.vcd LOG --after RELAY:edge
 ```
 
 ```text
-# bench.vcd: 142.894399 ms, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+# bench.vcd: 142.894399 ms, ticks of 1 ns
 # How long after an edge of RELAY each edge of LOG comes, from 0 ms to 142.894399 ms
 # count  least   nine tenths  median  most    mean
       8  700 ns  700 ns       700 ns  700 ns  700 ns

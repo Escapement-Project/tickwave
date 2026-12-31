@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### Both viewers
+
+- **Open with somebody else's decoders.** `tickwave open capture.tickwave --module one_wire.wasm` loads them
+  with the recording, in the app or the browser. Give `--module` again for another file. `tickwave-viewer`
+  takes it too.
+
+### The native viewer
+
+- The arrows beside "2 of 175" on a card stay where they are when the count comes in.
+
+### On the web
+
+- A find that you type while the recording is still loading says "all" only once it has looked everywhere. It
+  said "all 0" for a moment.
+- In Firefox, a turn of the wheel over the rows no longer gets lost when the view is laid out at the same
+  moment.
+
+### The command line
+
+- **A question about one wire of a large capture is answered sooner.** `edges`, `measure`, `decode` with `-d`
+  or `--recipe`, and `render --channel` convert only the channels they need. On a session of 16 wires that
+  takes about an eighth of the time and a third of the memory.
+- A name that the capture doesn't have is refused before anything is converted.
+- In the JSON of `edges` and `measure`, `recording.content_id` is `null` for a capture with channels that you
+  didn't name.
+
+### Python
+
+- `rec.trim` writes part of a recording to a new one, and `tickwave.merge` puts several on one time axis.
+  Notes and decoders come along.
+
+### The Rust crates
+
+- **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
+  be compared, and one `Pictures` can draw from several viewers.
+
 ## v0.5.0
 
 ### Both viewers

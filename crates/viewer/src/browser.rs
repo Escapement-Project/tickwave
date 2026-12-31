@@ -37,6 +37,12 @@ pub fn command() -> Option<PathBuf> {
     )
 }
 
+fn option(name: &str, value: &OsStr) -> OsString {
+    let mut arg = OsString::from(name);
+    arg.push(value);
+    arg
+}
+
 /// A `tickwave open` to start.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Serve {
@@ -49,11 +55,6 @@ impl Serve {
     pub fn new(command: PathBuf, recording: &Path, sidecar: Option<&Path>, at: &At) -> Self {
         // Each value in its option's own argument, and the recording after `--`: any of them can
         // start with `-`.
-        let option = |name: &str, value: &OsStr| {
-            let mut arg = OsString::from(name);
-            arg.push(value);
-            arg
-        };
         let window = format!("{}..{}", at.window.start, at.window.end);
         let args = [
             Some("open".into()),
@@ -70,6 +71,14 @@ impl Serve {
             command,
             args: args.chain(["--".into(), recording.into()]).collect(),
         }
+    }
+
+    /// With the decoders of `modules`, whose files are still there.
+    pub fn loading<'a>(mut self, modules: impl Iterator<Item = &'a Path>) -> Self {
+        let there = modules.filter(|module| module.is_file());
+        let options = there.map(|module| option("--module=", module.as_os_str()));
+        self.args.splice(1..1, options);
+        self
     }
 
     pub fn start(self, ctx: &Context) -> io::Result<Served> {

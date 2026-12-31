@@ -20,6 +20,8 @@ pub struct Given {
     pub recording: PathBuf,
     pub sidecar: Option<PathBuf>,
     pub target: OpenAt,
+    /// Modules of decoders to load with it.
+    pub modules: Vec<PathBuf>,
     /// Where the recording is, None for a file that isn't there; and the sidecar, where it names one.
     pub at: Option<Place>,
     pub sidecar_at: Option<Option<Place>>,
@@ -58,6 +60,7 @@ impl Given {
             recording,
             sidecar,
             target,
+            modules: Vec::new(),
         }
     }
 
@@ -72,8 +75,12 @@ impl Given {
             window,
             cursors,
             persistence,
+            modules,
         } = request;
-        if !whole(&recording) || !sidecar.iter().all(whole) {
+        let modules: Vec<PathBuf> = modules.into_iter().map(PathBuf::from).collect();
+        // No module comes from an address.
+        let whole = whole(&recording) && sidecar.iter().all(whole);
+        if !whole || !modules.iter().all(|module| module.is_absolute()) {
             return None;
         }
         let target = OpenAt {
@@ -84,11 +91,10 @@ impl Given {
                 .ok()?,
             persistence,
         };
-        Some(Self::new(
-            recording.into(),
-            sidecar.map(PathBuf::from),
-            target,
-        ))
+        Some(Self {
+            modules,
+            ..Self::new(recording.into(), sidecar.map(PathBuf::from), target)
+        })
     }
 
     /// What it opens is called: a file's name, a folder's, or an address's last part.
@@ -121,6 +127,7 @@ pub fn request(args: &Args) -> Option<Request> {
         window: args.window.clone(),
         cursors: args.cursors.clone(),
         persistence: args.persistence.clone(),
+        modules: (args.modules.iter().map(|m| whole(m))).collect::<Option<_>>()?,
     })
 }
 
@@ -203,7 +210,12 @@ impl App {
     /// Answers the programs that have a recording to open, and opens what this window takes. Called
     /// before each frame, and while the window is hidden.
     pub fn take_handed(&mut self, ctx: &Context, frame: &eframe::Frame) {
-        for Waiting { ask, given, tell } in self.handed.take() {
+        for Waiting {
+            ask,
+            mut given,
+            tell,
+        } in self.handed.take()
+        {
             let stands = self.stands(ctx, &given);
             let used = self.asking.used();
             // A program that stopped waiting opens it itself.
@@ -211,6 +223,7 @@ impl App {
             if gone || ask == Ask::Look {
                 continue;
             }
+            let modules = std::mem::take(&mut given.modules);
             match (stands, self.having(&given)) {
                 (Stands::Apart, _) => continue,
                 (_, Some(place)) => {
@@ -229,7 +242,17 @@ impl App {
                     (self.tab).open_given(&mut self.shared, ctx, recording, sidecar, target);
                 }
             }
+            self.load_given(ctx, modules);
             come_forward(ctx, frame);
+        }
+    }
+
+    /// Loads the `modules` that came with a recording: one that is opening waits for them.
+    pub fn load_given(&mut self, ctx: &Context, modules: Vec<PathBuf>) {
+        for module in modules {
+            if let Some(problem) = self.shared.load_module(ctx, module, true) {
+                self.tab.error = Some(problem);
+            }
         }
     }
 
