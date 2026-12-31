@@ -7,12 +7,13 @@ use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use eframe::egui::{Context, Event};
 use escapement_tickwave_desktop as desktop;
+use escapement_tickwave_words::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::files::{self, CaptureFiles, Kind, SIDECAR_ALONE, Taken};
 use crate::folders::{filename, own_files};
 use crate::http::{self, is_address};
-use crate::settings::settings_problem;
+use crate::settings::unkept_settings;
 use crate::sketch::Sketch;
 use crate::source::{At, Item, Source};
 use sketches::Sketches;
@@ -119,7 +120,7 @@ impl Recent {
                 Err(why) => {
                     change(&mut self.places);
                     let told = std::mem::replace(&mut self.unkept, true);
-                    return (!told).then(|| settings_problem("keep", file, &why));
+                    return (!told).then(|| unkept_settings(file, &why));
                 }
             }
         }
@@ -147,7 +148,11 @@ impl Recent {
                 true => "/",
                 false => MAIN_SEPARATOR_STR,
             };
-            format!("{name} in {}", last(folders, enough).join(between))
+            tr!(
+                "{name} in {input}",
+                name,
+                input = last(folders, enough).join(between)
+            )
         });
         words.collect()
     }

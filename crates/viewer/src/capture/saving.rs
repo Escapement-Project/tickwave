@@ -10,6 +10,7 @@ use escapement_tickwave_egui::Window;
 use escapement_tickwave_egui::view::ChannelKind;
 use escapement_tickwave_egui::view::format::annotations::{Analysis, Persistence};
 use escapement_tickwave_present::persistence::renamed;
+use escapement_tickwave_words::tr;
 
 use super::Capture;
 use super::off::WRITING;
@@ -46,13 +47,13 @@ impl Saving {
             converting: Converting(progress),
             copies,
             destination,
-            result: started.map_err(|why| format!("Could not start the save: {why}"))?,
+            result: started.map_err(|why| tr!("Could not start the save: {why}", why))?,
         })
     }
 
     fn line(&self) -> String {
         match self.copies {
-            true => format!("Saving {}", filename(&self.destination)),
+            true => tr!("Saving {file}", file = filename(&self.destination)),
             false => self.converting.0.line(),
         }
     }
@@ -157,7 +158,7 @@ impl Capture {
         let shaping = self.stage.shaping_mut()?;
         let stopped = |Stopped| {
             let name = filename(&destination);
-            Err(format!("Could not save {name}: the save stopped"))
+            Err(tr!("Could not save {name}: the save stopped", name))
         };
         match done.unwrap_or_else(stopped) {
             Ok(written) => {

@@ -13,6 +13,7 @@ use escapement_tickwave_format::edit::{self, Fields, MeasureField, Op};
 use escapement_tickwave_format::header::{Header, SourceHeader};
 use escapement_tickwave_format::model::Ratio;
 use escapement_tickwave_format::times::Time;
+use escapement_tickwave_words::{of, tr, tr_mark, tr_n};
 
 use crate::capture_words::exact_time;
 
@@ -140,12 +141,12 @@ impl Opens {
         }
         let hidden = (self.hidden.clone()).filter(|now| !same(now, &was.hidden_decoders));
         let decoders = hidden.as_ref().map_or(0, Vec::len);
-        let opens = opens_text(&channels, window.is_some(), header, decoders);
+        let opens = opens_text(&channels, window.is_some(), header, decoders, false);
         let expected = expected_in(Some(was));
         let expects = self.expected.len() != expected.len()
             || !self.expected.iter().all(|e| expected.contains(e));
         let said: Vec<String> = (opens.into_iter())
-            .chain(expects.then(|| EXPECTED.to_owned()))
+            .chain(expects.then(|| of(EXPECTED).to_owned()))
             .collect();
         let stands = said.is_empty() && hidden.is_none();
         let op = with_expected(view(channels, window, hidden, header), &self.expected);
@@ -185,16 +186,11 @@ impl Opens {
         }
         let decoders = hidden.as_ref().unwrap_or(&was.hidden_decoders).len();
         let ordered = now.0.len() == names(header).len();
-        let said = match opens_text(&now.0, now.1.is_some(), header, decoders) {
-            Some(said) if ordered => {
-                format!(
-                    "{}, with the rows in this order.",
-                    said.trim_end_matches('.')
-                )
-            }
+        let window = now.1.is_some();
+        let said = match opens_text(&now.0, window, header, decoders, ordered) {
             Some(said) => said,
-            None if ordered => "It opens with the rows in this order.".to_owned(),
-            None => "It opens on all of it.".to_owned(),
+            None if ordered => tr!("It opens with the rows in this order.").to_owned(),
+            None => tr!("It opens on all of it.").to_owned(),
         };
         let op = view(now.0, now.1, hidden, header);
         let hand = edit::edit(hand, &op).map_err(|e| e.to_string())?;
@@ -214,7 +210,7 @@ fn same(a: &[String], b: &[String]) -> bool {
 }
 
 /// What Save says where it keeps the errors a reader expects.
-const EXPECTED: &str = "It keeps which errors you expect.";
+const EXPECTED: &str = tr_mark!("It keeps which errors you expect.");
 
 /// The errors that `view`, as a sidecar stores it, says are expected.
 pub fn expected_in(view: Option<&View>) -> Vec<Expected> {
@@ -318,32 +314,54 @@ fn window_in(window: &Range<i64>, from: Axis, to: Axis, length: i64) -> Option<R
     (!held.is_empty() && held != (0..length)).then_some(held)
 }
 
-/// What Save says of how the recording opens: on the window, where `window`, and with how many of its
-/// channels and `decoders` hidden; None where it opens as any other.
+/// What Save says of how the recording opens: on the window, where `window`, with how many of its
+/// channels and `decoders` hidden, and with the rows as they are, where `ordered`; None where it opens
+/// as any other.
 fn opens_text(
     channels: &[String],
     window: bool,
     header: &Header,
     decoders: usize,
+    ordered: bool,
 ) -> Option<String> {
-    let hidden = match channels.is_empty() {
+    let left = match channels.is_empty() {
         true => 0,
         false => names(header).len() - channels.len(),
     };
-    let so = |(n, what): (usize, &str)| {
-        (n > 0).then(|| format!("{n} {what}{}", if n == 1 { "" } else { "s" }))
+    let channels = || tr_n!(left, "{n} channel", "{n} channels", n = left);
+    let decoded = || tr_n!(decoders, "{n} decoder", "{n} decoders", n = decoders);
+    let hidden = match (left > 0, decoders > 0) {
+        (true, true) => Some(tr!(
+            "{first} and {second}",
+            first = channels(),
+            second = decoded()
+        )),
+        (true, false) => Some(channels()),
+        (false, true) => Some(decoded()),
+        (false, false) => None,
     };
-    let hidden: Vec<String> = [(hidden, "channel"), (decoders, "decoder")]
-        .into_iter()
-        .filter_map(so)
-        .collect();
-    let hidden = (!hidden.is_empty()).then(|| format!("with {} hidden", hidden.join(" and ")));
-    let how = match (window, hidden) {
-        (true, Some(hidden)) => format!("on the window shown, {hidden}"),
-        (true, None) => "on the window shown".into(),
-        (false, hidden) => hidden?,
-    };
-    Some(format!("It opens {how}."))
+    Some(match (hidden, window, ordered) {
+        (Some(hidden), true, true) => tr!(
+            "It opens on the window shown, with {hidden} hidden, with the rows in this order.",
+            hidden
+        ),
+        (Some(hidden), true, false) => {
+            tr!(
+                "It opens on the window shown, with {hidden} hidden.",
+                hidden
+            )
+        }
+        (Some(hidden), false, true) => tr!(
+            "It opens with {hidden} hidden, with the rows in this order.",
+            hidden
+        ),
+        (Some(hidden), false, false) => tr!("It opens with {hidden} hidden.", hidden),
+        (None, true, true) => {
+            tr!("It opens on the window shown, with the rows in this order.").to_owned()
+        }
+        (None, true, false) => tr!("It opens on the window shown.").to_owned(),
+        (None, false, _) => return None,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -517,39 +535,87 @@ pub fn decoders(tables: &[Analysis], named: impl Fn(&str) -> Option<String>) -> 
         .collect()
 }
 
+/// What Save carries notes and decoders from.
+#[derive(Clone, Copy)]
+pub enum CarriedFrom {
+    Merge,
+    Capture,
+}
+
 /// What Save says of the notes and decoders it carried into the recording from `of`, or None where
 /// there were none.
-pub fn carried_text(c: &Carried, of: &str) -> Option<String> {
-    let count = |k: usize, one: &str| format!("{k} {one}{}", if k == 1 { "" } else { "s" });
-    let held: Vec<String> = [
-        (!c.fields.is_empty()).then(|| count(c.fields.len(), "note")),
-        (!c.decode.is_empty()).then(|| count(c.decode.len(), "decoder")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+pub fn carried_text(c: &Carried, of: CarriedFrom) -> Option<String> {
+    let notes = |n: usize| tr_n!(n, "{n} note", "{n} notes", n);
+    let decoders = |n: usize| tr_n!(n, "{n} decoder", "{n} decoders", n);
+    let held = match (c.fields.len(), c.decode.len()) {
+        (0, 0) => None,
+        (n, 0) => Some(notes(n)),
+        (0, n) => Some(decoders(n)),
+        (first, second) => Some(tr!(
+            "{first} and {second}",
+            first = notes(first),
+            second = decoders(second)
+        )),
+    };
     let mut said = Vec::new();
-    if !held.is_empty() {
-        let outside = match c.outside {
-            0 => String::new(),
-            k => format!(", {k} outside what was kept"),
-        };
-        said.push(format!(
-            "The recording holds {} from {of}{outside}.",
-            held.join(" and ")
-        ));
+    if let Some(held) = held {
+        let merge = matches!(of, CarriedFrom::Merge);
+        said.push(match c.outside {
+            0 if merge => tr!("The recording holds {held} from the merge.", held),
+            0 => tr!("The recording holds {held} from the capture.", held),
+            n if merge => tr_n!(
+                n,
+                "The recording holds {held} from the merge, {n} outside what was kept.",
+                held,
+                n
+            ),
+            n => tr_n!(
+                n,
+                "The recording holds {held} from the capture, {n} outside what was kept.",
+                held,
+                n
+            ),
+        });
     }
     let left: Vec<String> = [
-        (c.past > 0).then(|| format!("{} outside the recording", count(c.past, "note"))),
-        (c.unkept > 0).then(|| format!("{} on channels not kept", count(c.unkept, "note"))),
-        (c.aliases > 0).then(|| format!("{} naming a decoded item", count(c.aliases, "note"))),
-        (c.decoders > 0).then(|| format!("{} on channels not kept", count(c.decoders, "decoder"))),
+        (c.past > 0).then(|| {
+            tr_n!(
+                c.past,
+                "{n} note outside the recording",
+                "{n} notes outside the recording",
+                n = c.past
+            )
+        }),
+        (c.unkept > 0).then(|| {
+            tr_n!(
+                c.unkept,
+                "{n} note on channels not kept",
+                "{n} notes on channels not kept",
+                n = c.unkept
+            )
+        }),
+        (c.aliases > 0).then(|| {
+            tr_n!(
+                c.aliases,
+                "{n} note naming a decoded item",
+                "{n} notes naming a decoded item",
+                n = c.aliases
+            )
+        }),
+        (c.decoders > 0).then(|| {
+            tr_n!(
+                c.decoders,
+                "{n} decoder on channels not kept",
+                "{n} decoders on channels not kept",
+                n = c.decoders
+            )
+        }),
     ]
     .into_iter()
     .flatten()
     .collect();
     if !left.is_empty() {
-        said.push(format!("Left out: {}.", left.join(", ")));
+        said.push(tr!("Left out: {what}.", what = left.join(", ")));
     }
     (!said.is_empty()).then(|| said.join(" "))
 }
@@ -631,7 +697,7 @@ mod tests {
             };
             assert_eq!(carried, expected, "{name}");
             assert_eq!(
-                carried_text(&carried, "the capture").as_deref(),
+                carried_text(&carried, CarriedFrom::Capture).as_deref(),
                 e["said"].as_str(),
                 "{name}"
             );

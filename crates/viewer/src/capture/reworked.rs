@@ -12,6 +12,7 @@ use super::{Capture, Saved, Stage};
 use crate::annotation_bundle::Filed;
 use crate::annotation_edit::{Document, Editing, Makes};
 use crate::explain::Failure;
+use crate::leaving::Lost;
 use crate::merge::stem_of;
 use crate::sidecar::Agents;
 use crate::source::{Hand, Source};
@@ -172,12 +173,12 @@ impl Capture {
     }
 
     /// What has changes that aren't saved.
-    pub fn changed(&self) -> &'static [&'static str] {
+    pub fn changed(&self) -> Lost {
         let notes = |r: &Reworked| r.noted || self.notes_changed();
         match self.stage.reworked().map(notes) {
-            None => &["annotations"],
-            Some(false) => &["channels"],
-            Some(true) => &["channels", "annotations"],
+            None => Lost::Annotations,
+            Some(false) => Lost::Channels,
+            Some(true) => Lost::Both,
         }
     }
 

@@ -9,6 +9,7 @@ use escapement_tickwave_egui::controls::menu_item;
 use escapement_tickwave_egui::shelf::{Asks, NoteCard, Notes, Room, Shelf};
 use escapement_tickwave_egui::view::readouts::format_count;
 use escapement_tickwave_egui::{Palette, RowAt, Shown};
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::Capture;
 use super::right_click::On;
@@ -116,9 +117,9 @@ impl Capture {
     fn more_of_notes(&self) -> Option<String> {
         let navigation = &self.navigating.navigation;
         match (navigation.failed(), navigation.left_out().len()) {
-            (Some(_), _) => Some("Could not be read".into()),
+            (Some(_), _) => Some(tr!("Could not be read").into()),
             (None, 0) => None,
-            (None, n) => Some(format!("{} left out", format_count(n as i64))),
+            (None, n) => Some(tr_n!(n, "{n} left out", n = format_count(n as i64))),
         }
     }
 
@@ -216,10 +217,10 @@ impl Capture {
             return;
         }
         ui.separator();
-        ui.menu_button("Edit one…", |ui| {
+        ui.menu_button(tr!("Edit one…"), |ui| {
             for id in &ids {
                 let says = if id.is_empty() {
-                    "The one with no ID"
+                    tr!("The one with no ID")
                 } else {
                     id
                 };
@@ -308,7 +309,7 @@ impl Capture {
             return;
         };
         let (n, last) = covered.fold((1, first), |(n, _), at| (n + 1, at));
-        let words = format!("{n} more row{}", if n == 1 { "" } else { "s" });
+        let words = tr_n!(n, "{n} more row", "{n} more rows", n);
         if pill(
             ui,
             palette,
@@ -348,6 +349,6 @@ fn pill(ui: &Ui, palette: &Palette, at: Pos2, words: &str) -> bool {
     let left = pos2(rect.left() + PILL_IN + ARROW, y - galley.size().y / 2.0);
     painter.galley(left, galley, ground);
     let clicked = response.clicked();
-    response.on_hover_text("Scroll to the rows the list covers");
+    response.on_hover_text(tr!("Scroll to the rows the list covers"));
     clicked
 }

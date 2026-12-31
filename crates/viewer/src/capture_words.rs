@@ -14,17 +14,22 @@ use escapement_tickwave_egui::view::time::{parse_time, to_ticks};
 use escapement_tickwave_import::convert::Pass;
 use escapement_tickwave_present::free_name;
 pub use escapement_tickwave_present::taking::{exact_time, time_of};
+use escapement_tickwave_words::{tr, tr_n};
 
 use crate::files::Kind;
 
 /// Names in a sentence: "A", "A and B", "A, B and C".
-fn listed<S: AsRef<str>>(names: &[S]) -> String {
+pub(crate) fn listed<S: AsRef<str>>(names: &[S]) -> String {
     match names {
         [] => String::new(),
         [one] => one.as_ref().to_owned(),
         [rest @ .., last] => {
             let rest: Vec<&str> = rest.iter().map(AsRef::as_ref).collect();
-            format!("{} and {}", rest.join(", "), last.as_ref())
+            tr!(
+                "{first} and {second}",
+                first = rest.join(", "),
+                second = last.as_ref()
+            )
         }
     }
 }
@@ -42,40 +47,44 @@ pub fn capture_name(kind: Kind, stem: &str, file: &str) -> String {
 /// gives no unit, that one can be typed: `unitless` names those channels.
 pub fn capture_facts<S: AsRef<str>>(kind: Kind, channels: usize, unitless: &[S]) -> String {
     let what = match kind {
-        Kind::Saleae => "a Saleae Logic 2 binary export",
-        Kind::Sigrok => "a sigrok session",
-        Kind::Vcd => "a value change dump",
-        Kind::Csv => "a CSV table",
+        Kind::Saleae => tr!("a Saleae Logic 2 binary export"),
+        Kind::Sigrok => tr!("a sigrok session"),
+        Kind::Vcd => tr!("a value change dump"),
+        Kind::Csv => tr!("a CSV table"),
     };
-    let channels = match channels {
-        1 => "one channel".to_owned(),
-        n => format!("{n} channels"),
-    };
-    let no_unit = match unitless.len() {
-        0 => String::new(),
-        1 => format!(
-            " {} has no unit in the capture: type one under Unit to give its values one.",
-            listed(unitless)
-        ),
-        _ => format!(
-            " {} have no unit in the capture: type one under Unit to give their values one.",
-            listed(unitless)
-        ),
-    };
-    format!("{what}, with {channels} tickwave can take.{no_unit}")
+    let takes = tr_n!(
+        channels,
+        "{what}, with one channel tickwave can take.",
+        "{what}, with {n} channels tickwave can take.",
+        what,
+        n = channels
+    );
+    if unitless.is_empty() {
+        return takes;
+    }
+    let no_unit = tr_n!(
+        unitless.len(),
+        "{names} has no unit in the capture: type one under Unit to give its values one.",
+        "{names} have no unit in the capture: type one under Unit to give their values one.",
+        names = listed(unitless)
+    );
+    format!("{takes} {no_unit}")
 }
 
 /// A channel's place in the capture, after its name: "digital, 15,286 edges", or "analog" where
 /// the capture states no count.
 pub fn channel_about(analog: bool, count: Option<u64>) -> String {
-    let (what, item) = match analog {
-        true => ("analog", "sample"),
-        false => ("digital", "edge"),
+    let Some(n) = count else {
+        return match analog {
+            true => tr!("analog"),
+            false => tr!("digital"),
+        }
+        .to_owned();
     };
-    match count {
-        Some(1) => format!("{what}, 1 {item}"),
-        Some(n) => format!("{what}, {} {item}s", format_count(n as i64)),
-        None => what.to_owned(),
+    let figure = format_count(n as i64);
+    match analog {
+        true => tr_n!(n, "analog, {n} sample", "analog, {n} samples", n = figure),
+        false => tr_n!(n, "digital, {n} edge", "digital, {n} edges", n = figure),
     }
 }
 
@@ -83,9 +92,9 @@ pub fn channel_about(analog: bool, count: Option<u64>) -> String {
 /// where it states no unit, or "digital".
 pub fn recording_about(analog: bool, unit: &str) -> String {
     match (analog, unit) {
-        (false, _) => "digital".into(),
-        (true, "") => "analog".into(),
-        (true, unit) => format!("analog, {unit}"),
+        (false, _) => tr!("digital").into(),
+        (true, "") => tr!("analog").into(),
+        (true, unit) => tr!("analog, {unit}", unit),
     }
 }
 
@@ -97,20 +106,20 @@ pub fn left_out(skipped: &[(String, String)]) -> String {
     let each: Vec<String> = (skipped.iter())
         .map(|(name, why)| format!("{name}: {why}"))
         .collect();
-    format!("Left out: {}.", each.join("; "))
+    tr!("Left out: {what}.", what = each.join("; "))
 }
 
 /// `skipped` as a merge says it of the capture `input`, each by its name there.
 pub fn skipped_in(skipped: &[(String, String)], input: &str) -> Vec<(String, String)> {
     (skipped.iter())
-        .map(|(name, why)| (format!("{name} in {input}"), why.clone()))
+        .map(|(name, why)| (tr!("{name} in {input}", name, input), why.clone()))
         .collect()
 }
 
 /// `notes` as a merge says them of the capture `input`.
 pub fn notes_in(notes: &[String], input: &str) -> Vec<String> {
     (notes.iter())
-        .map(|note| format!("in {input}, {note}"))
+        .map(|note| tr!("in {input}, {note}", input, note))
         .collect()
 }
 
@@ -122,45 +131,45 @@ pub fn beside_facts(skipped: &[(String, String)], notes: &[String]) -> String {
 
 /// A capture with nothing to take.
 pub fn no_channels(name: &str) -> String {
-    format!("{name} has no channels tickwave can take.")
+    tr!("{name} has no channels tickwave can take.", name)
 }
 
 /// A capture its reader refused: an export, or the one file `file`.
 pub fn unread(kind: Kind, file: &str, message: &str) -> String {
     match kind {
-        Kind::Saleae => format!("The export couldn't be read: {message}"),
-        Kind::Sigrok | Kind::Vcd | Kind::Csv => format!("{file} couldn't be read: {message}"),
+        Kind::Saleae => tr!("The export couldn't be read: {why}", why = message),
+        Kind::Sigrok | Kind::Vcd | Kind::Csv => {
+            tr!("{file} couldn't be read: {why}", file, why = message)
+        }
     }
 }
 
 /// A conversion, or a merge, that failed.
 pub fn failed(message: &str, merging: bool) -> String {
-    let what = if merging {
-        "The merge"
-    } else {
-        "The conversion"
-    };
-    format!("{what} failed: {message}")
+    match merging {
+        true => tr!("The merge failed: {why}", why = message),
+        false => tr!("The conversion failed: {why}", why = message),
+    }
 }
 
 /// A pass under way. Verify is the CLI's alone, and isn't one a conversion runs.
 pub fn pass_label(pass: Pass<'_>, merging: bool) -> String {
     match pass {
-        Pass::Check => "Checking the export's edges".into(),
-        Pass::Codes(channel) => format!("Looking for exact codes in {channel}"),
-        Pass::Encode if merging => "Merging".into(),
-        Pass::Encode => "Encoding".into(),
-        Pass::Bundle => "Putting its notes in".into(),
-        Pass::Verify => "Verifying".into(),
+        Pass::Check => tr!("Checking the export's edges").into(),
+        Pass::Codes(channel) => tr!("Looking for exact codes in {channel}", channel),
+        Pass::Encode if merging => tr!("Merging").into(),
+        Pass::Encode => tr!("Encoding").into(),
+        Pass::Bundle => tr!("Putting its notes in").into(),
+        Pass::Verify => tr!("Verifying").into(),
     }
 }
 
 /// How far a pass has got.
 pub fn pass_count(taken: u64, total: u64) -> String {
-    format!(
-        "{} of {}",
-        format_count(taken as i64),
-        format_count(total as i64)
+    tr!(
+        "{n} of {all}",
+        n = format_count(taken as i64),
+        all = format_count(total as i64)
     )
 }
 
@@ -245,21 +254,29 @@ fn within(scaled: i128, p: i32, whole: i64, timebase: Ratio) -> Option<bool> {
 
 /// A Time field that reads as no time, by its channel's name in the capture.
 pub fn bad_time(name: &str) -> String {
-    format!("{name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.")
+    tr!(
+        "{name}: a time is ticks, or a decimal with a unit, such as -40 ns or 1.2 ms.",
+        name
+    )
 }
 
 /// What is wrong with the channels a Save takes, each its name in the capture and its name as
 /// typed, in order; None where nothing is.
 pub fn taken_problem(taken: &[(String, String)]) -> Option<String> {
     if taken.is_empty() {
-        return Some("Take at least one channel.".into());
+        return Some(tr!("Take at least one channel.").into());
     }
     if let Some((source, _)) = taken.iter().find(|(_, to)| to.is_empty()) {
-        return Some(format!("Give {source} a name."));
+        return Some(tr!("Give {name} a name.", name = source));
     }
     let twice = (taken.iter().enumerate())
         .find(|(i, (_, to))| taken[..*i].iter().any(|(_, before)| before == to));
-    twice.map(|(_, (_, to))| format!("Two channels are named {to}: each needs its own name."))
+    twice.map(|(_, (_, to))| {
+        tr!(
+            "Two channels are named {name}: each needs its own name.",
+            name = to
+        )
+    })
 }
 
 /// The metadata field's lines, `key = value` each, empty lines passed over; or what is wrong with
@@ -275,8 +292,9 @@ pub fn meta_of(text: &str) -> Result<Vec<(String, String)>, String> {
             .map_or(("", ""), |(k, v)| (js_trim(k), js_trim(v)));
         if k.is_empty() || v.is_empty() {
             let line = js_trim(line);
-            return Err(format!(
-                "Each metadata line is key = value; this one isn't: {line}"
+            return Err(tr!(
+                "Each metadata line is key = value; this one isn't: {line}",
+                line
             ));
         }
         meta.push((k.to_owned(), v.to_owned()));
@@ -286,7 +304,7 @@ pub fn meta_of(text: &str) -> Result<Vec<(String, String)>, String> {
 
 /// The merge's list's heading over `n` recordings.
 pub fn merging_heading(n: usize) -> String {
-    format!("Merging {n} recordings")
+    tr_n!(n, "Merging {n} recording", "Merging {n} recordings", n)
 }
 
 /// The merge's list's facts: each recording by its name, with one tick of its own, `timebase` its
@@ -297,27 +315,27 @@ pub fn merging_facts(inputs: &[(&str, Ratio, Ratio)]) -> String {
             format!("{name}, {}", format_source_interval(1, *timebase, *step))
         })
         .collect();
-    format!(
-        "On one time axis, each at its own tick: {}.",
-        each.join("; ")
+    tr!(
+        "On one time axis, each at its own tick: {inputs}.",
+        inputs = each.join("; ")
     )
 }
 
 /// The screen reader's names of a recording's alignment field and its Remove, on its head row.
 pub fn align_label(name: &str) -> String {
-    format!("Align {name} by")
+    tr!("Align {name} by", name)
 }
 
 /// What holds a recording there, its clock `drift` off, empty where it isn't.
 pub fn hold_label(name: &str, drift: &str) -> String {
     match drift {
-        "" => format!("Hold {name} where it is"),
-        drift => format!("Hold {name} where it is, its clock {drift}"),
+        "" => tr!("Hold {name} where it is", name),
+        drift => tr!("Hold {name} where it is, its clock {drift}", name, drift),
     }
 }
 
 pub fn remove_label(name: &str) -> String {
-    format!("Remove {name}")
+    tr!("Remove {name}", name)
 }
 
 /// What a merge calls a recording, and a conversion a channel: `name`, or `name (2)`, `name (3)` and
@@ -335,22 +353,26 @@ pub fn merged_name<S: AsRef<str>>(stems: &[S]) -> String {
 
 /// Files that couldn't be added, `message` saying why.
 pub fn not_added(message: &str) -> String {
-    format!("That can't be added: {message}")
+    tr!("That can't be added: {why}", why = message)
 }
 
 /// A capture to add, as its name has it, that its reader refused.
 pub fn unread_to_add(name: &str, message: &str) -> String {
-    format!("{name} couldn't be read: {message}")
+    tr!("{file} couldn't be read: {why}", file = name, why = message)
 }
 
 /// A capture to add whose conversion won't open.
 pub fn added_unopened(name: &str, message: &str) -> String {
-    format!("{name} was converted, but it won't open: {message}")
+    tr!(
+        "{name} was converted, but it won't open: {why}",
+        name,
+        why = message
+    )
 }
 
 /// Recordings that can't share a time axis.
 pub fn not_merged(message: &str) -> String {
-    format!("These recordings can't be merged: {message}")
+    tr!("These recordings can't be merged: {why}", why = message)
 }
 
 /// A channel Save writes: where its data lies, its move, and the span it keeps where it's trimmed.
@@ -374,17 +396,20 @@ pub fn trimmed(channels: &[Trimmed], timebase: Ratio) -> Option<String> {
         of.start.saturating_add(c.moved)..of.end.saturating_add(c.moved)
     })?;
     let whole = across(&|c| c.data.clone())?;
-    Some(format!("Save writes {kept} of {whole}"))
+    Some(tr!("Save writes {kept} of {whole}", kept, whole))
 }
 
 /// The recording's size, and the seconds its conversion or merge took.
 pub fn took(size: u64, seconds: f64, merged: bool) -> String {
-    let what = if merged { "merged" } else { "converted" };
     let seconds = match seconds < 10.0 {
         true => tenths(seconds),
         false => format!("{}", seconds.round()),
     };
-    format!("{}, {what} in {seconds} s", format_bytes(size))
+    let size = format_bytes(size);
+    match merged {
+        true => tr!("{size}, merged in {seconds} s", size, seconds),
+        false => tr!("{size}, converted in {seconds} s", size, seconds),
+    }
 }
 
 /// What a merge carried, left out or renamed, after Save: its notes, which import writes as
@@ -422,28 +447,34 @@ pub fn stored(codes: &[(String, Option<u8>)]) -> String {
     let exact: Vec<String> = (codes.iter())
         .filter_map(|(name, bits)| {
             let bits = (*bits)?;
-            let unit = if bits == 1 { "bit" } else { "bits" };
-            Some(format!("{name} ({bits} {unit})"))
+            Some(tr_n!(
+                bits,
+                "{name} ({n} bit)",
+                "{name} ({n} bits)",
+                name,
+                n = bits
+            ))
         })
         .collect();
     let floats: Vec<&str> = (codes.iter())
         .filter(|(_, bits)| bits.is_none())
         .map(|(name, _)| name.as_str())
         .collect();
-    let are = |n: usize| if n == 1 { "is" } else { "are" };
     let mut said = Vec::new();
     if !exact.is_empty() {
-        said.push(format!(
-            "{} {} stored exactly, as whole-number codes.",
-            listed(&exact),
-            are(exact.len())
+        said.push(tr_n!(
+            exact.len(),
+            "{names} is stored exactly, as whole-number codes.",
+            "{names} are stored exactly, as whole-number codes.",
+            names = listed(&exact)
         ));
     }
     if !floats.is_empty() {
-        said.push(format!(
-            "{} {} stored as 32-bit floating point, to about 7 significant digits.",
-            listed(&floats),
-            are(floats.len())
+        said.push(tr_n!(
+            floats.len(),
+            "{names} is stored as 32-bit floating point, to about 7 significant digits.",
+            "{names} are stored as 32-bit floating point, to about 7 significant digits.",
+            names = listed(&floats)
         ));
     }
     said.join(" ")

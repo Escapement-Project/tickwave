@@ -11,6 +11,7 @@ use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_format::writer::WriteOptions;
 use escapement_tickwave_import::repair::{self, Error};
+use escapement_tickwave_words::tr;
 
 use crate::folders::filename;
 
@@ -49,8 +50,9 @@ impl Repairing {
     pub fn start(ctx: &Context, from: PathBuf, to: PathBuf) -> Result<Self, String> {
         let name = filename(&from);
         if escapement_tickwave_files::same_file(&from, &to) {
-            return Err(format!(
-                "Choose another file for the copy: {name} stays as it is."
+            return Err(tr!(
+                "Choose another file for the copy: {name} stays as it is.",
+                name
             ));
         }
         let size = std::fs::metadata(&from).map_or(0, |m| m.len());
@@ -69,10 +71,11 @@ impl Repairing {
             match repair::repair_file(&worker_from, &worker_to, LEVEL, &mut progress) {
                 Ok(_) => Ok(()),
                 Err(e @ (Error::Shaped | Error::Damaged { .. })) => Err(format!("{name} {e}")),
-                Err(Error::Stopped) => {
-                    Err(format!("The repair of {name} stopped, and wrote nothing."))
-                }
-                Err(e) => Err(format!("Could not repair {name}: {e}")),
+                Err(Error::Stopped) => Err(tr!(
+                    "The repair of {name} stopped, and wrote nothing.",
+                    name
+                )),
+                Err(e) => Err(tr!("Could not repair {name}: {why}", name, why = e)),
             }
         });
         Ok(Self {
@@ -80,7 +83,7 @@ impl Repairing {
             to,
             size,
             read,
-            result: started.map_err(|why| format!("Could not start the repair: {why}"))?,
+            result: started.map_err(|why| tr!("Could not start the repair: {why}", why))?,
         })
     }
 
@@ -88,6 +91,10 @@ impl Repairing {
     pub fn line(&self) -> String {
         let read = self.read.load(Ordering::Relaxed);
         let share = (read * 100).checked_div(self.size).unwrap_or(0);
-        format!("Repairing {}: {share} %", filename(&self.from))
+        tr!(
+            "Repairing {name}: {share} %",
+            name = filename(&self.from),
+            share
+        )
     }
 }

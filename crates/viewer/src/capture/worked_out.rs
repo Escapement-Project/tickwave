@@ -10,6 +10,7 @@ use escapement_tickwave_egui::{Palette, Viewer};
 use escapement_tickwave_import::derive::Derive;
 use escapement_tickwave_import::merge::worked::{Change, worked};
 use escapement_tickwave_present::worked::Choice;
+use escapement_tickwave_words::tr;
 
 use super::digital::Form;
 use super::made::read;
@@ -201,7 +202,7 @@ fn of_recording(
 
 /// Converts only `asked` and what it takes of the capture that `shaping` shapes.
 fn of_capture(shaping: &Shaping, asked: &Derive, spools: &Path) -> Result<Work, String> {
-    let first = shaping.first().ok_or("there is no capture to read")?;
+    let first = shaping.first().ok_or(tr!("there is no capture to read"))?;
     let (channels, settings) = shaping.alone(asked)?;
     let (origin, spools) = (Arc::clone(&first.origin), spools.to_owned());
     Ok(Box::new(move |progress| {

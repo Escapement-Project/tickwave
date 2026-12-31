@@ -9,6 +9,7 @@ use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, ROOM};
 use escapement_tickwave_egui::sheet::{Entry, Sheet, Stands, group};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::save::AGENTS_TOO;
 use super::{Dropped, decoded, lane};
@@ -35,10 +36,10 @@ const APART: f32 = 7.0;
 /// How long it says that it has copied, in seconds.
 const SAID: f64 = 2.0;
 
-const LINK: &str = "A link to this window";
-const NO_LINK: &str = "Files from this computer can't be shared by link.";
-const COPY: [&str; 2] = ["Copy the link", "Copied"];
-const SAVE: &str = "Save the file";
+const LINK: &str = tr_mark!("A link to this window");
+const NO_LINK: &str = tr_mark!("Files from this computer can't be shared by link.");
+const COPY: [&str; 2] = [tr_mark!("Copy the link"), tr_mark!("Copied")];
+const SAVE: &str = tr_mark!("Save the file");
 
 /// What it keeps from frame to frame: when the link was copied, in input time.
 #[derive(Default)]
@@ -74,7 +75,7 @@ impl Sending {
                         as_file(ui, p, &name, along.as_ref(), off);
                         if along.is_some()
                             && let Some(mut too) = capture.agents_too()
-                            && ui.checkbox(&mut too, AGENTS_TOO).changed()
+                            && ui.checkbox(&mut too, of(AGENTS_TOO)).changed()
                         {
                             capture.set_agents_too(too);
                         }
@@ -86,7 +87,7 @@ impl Sending {
                         ragged(&mut ui[0], |ui| self.copies(ui, p, &linked.to));
                     }
                     ragged(&mut ui[1], |ui| {
-                        let save = (Mark::File, SAVE, 0.0);
+                        let save = (Mark::File, of(SAVE), 0.0);
                         if button(ui, p, save, (true, off.or(asked))).clicked() {
                             pressed.push(Command::Save(Some(Elsewhere::Copy)));
                             ui.close();
@@ -106,13 +107,13 @@ impl Sending {
             .map(|at| at + SAID - now)
             .filter(|&left| left > 0.0);
         let font = FontId::new(TEXT, desktop::Role::Body.font().family);
-        let wide = COPY.map(|words| crate::lines::text_width(ui, words, &font));
+        let wide = COPY.map(|words| crate::lines::text_width(ui, of(words), &font));
         let (mark, words) = match left {
             Some(left) => {
                 ui.request_repaint_after_secs(left as f32);
-                (Mark::Done, COPY[1])
+                (Mark::Done, of(COPY[1]))
             }
-            None => (Mark::Link, COPY[0]),
+            None => (Mark::Link, of(COPY[0])),
         };
         let copies = (mark, words, wide[0].max(wide[1]));
         if button(ui, p, copies, (false, None)).clicked() {
@@ -136,9 +137,9 @@ fn by_link(ui: &mut Ui, p: &Palette, linked: Option<&Linked>) {
         Some(_) => Goes::Whole,
     };
     drawing(ui, p, |d| link_drawn(d, p, goes));
-    ui.add(Label::new(strong(LINK)).wrap());
+    ui.add(Label::new(strong(of(LINK))).wrap());
     match linked {
-        None => said(ui, NO_LINK),
+        None => said(ui, of(NO_LINK)),
         Some(linked) => {
             let to = RichText::new(&linked.to).size(TEXT).color(p.ink_2);
             ui.add(Label::new(to).truncate());
@@ -158,15 +159,15 @@ fn as_file(ui: &mut Ui, p: &Palette, name: &str, along: Option<&Along>, off: Opt
         (Some(along), _) => along.says.as_str(),
         // For the moment that takes, its line stays empty.
         (None, None | Some(UNREAD)) => "",
-        (None, Some(off)) => off,
+        (None, Some(off)) => of(off),
     };
     said(ui, says);
 }
 
 /// What shows the window on screen in a page, or on tickwave's own.
 fn in_a_page(ui: &mut Ui, p: &Palette, capture: &mut Capture) {
-    let copy = Entry::new(Mark::Copy, "Copy for a page").says(capture.page_without());
-    if copy.off(capture.off(Offer::Cite)).show(ui, p) {
+    let copy = Entry::new(Mark::Copy, tr!("Copy for a page")).says(capture.page_without().map(of));
+    if copy.off(capture.off(Offer::Cite).map(of)).show(ui, p) {
         ui.ctx().copy_text(capture.page_view(capture.in_view()));
     }
     let browser = capture.to_browser();
@@ -174,8 +175,8 @@ fn in_a_page(ui: &mut Ui, p: &Palette, capture: &mut Capture) {
         Ok(to) => (None, to.without),
         Err(why) => (Some(*why), None),
     };
-    let open = Entry::new(Mark::Eye, "Open in the browser").says(without);
-    if open.off(off).show(ui, p)
+    let open = Entry::new(Mark::Eye, tr!("Open in the browser")).says(without.map(of));
+    if open.off(off.map(of)).show(ui, p)
         && let Ok(to) = browser
     {
         capture.browse(ui.ctx(), to.way);
@@ -234,7 +235,7 @@ fn button(
         ui.painter()
             .galley(pos2(left, middle - set.size().y / 2.0), set, ink);
         match off {
-            Some(off) => r.on_disabled_hover_text(off),
+            Some(off) => r.on_disabled_hover_text(of(off)),
             None => r,
         }
     })

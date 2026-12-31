@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Stopped;
 use escapement_tickwave_egui::view::format::model::Ratio;
+use escapement_tickwave_words::tr;
 
 use super::Tab;
 use crate::capture::{Capture, made, places};
@@ -185,7 +186,7 @@ impl Tab {
         let spools = shared.spools.clone();
         self.begin(shared, ctx, what, move |ctx, _, _| {
             let opened = example.open(&spools).map_err(|why| Failure::Other {
-                message: format!("Could not open {}: {why}", example.name()),
+                message: tr!("Could not open {name}: {why}", name = example.name(), why),
             });
             open_at(ctx, opened?, None, left, OpenAt::default(), &spools)
         });
@@ -209,7 +210,7 @@ impl Tab {
             return self.gone(
                 shared,
                 &place,
-                format!("There's nothing at {place} any more."),
+                tr!("There's nothing at {place} any more.", place),
             );
         }
         self.ask_to_open(shared, Given::new(place.into(), None, OpenAt::default()));
@@ -217,16 +218,17 @@ impl Tab {
 
     /// Says `why` nothing is at `place`, which leaves the list where it was on it.
     pub fn gone(&mut self, shared: &mut Shared, place: &str, why: String) {
-        let off = match shared.recent.has(place) {
-            true => " It's off the list now.",
-            false => "",
-        };
+        let listed = shared.recent.has(place);
         self.kept(shared, |recent| recent.remove(place));
         let name = match is_address(place) {
             true => http::name_of_address(place),
             false => filename(Path::new(place)),
         };
-        self.unopen(name, why + off);
+        let why = match listed {
+            true => format!("{why} {}", tr!("It's off the list now.")),
+            false => why,
+        };
+        self.unopen(name, why);
     }
 
     /// Changes the list of recent ones, and says where it can't be kept.
@@ -464,7 +466,11 @@ impl Tab {
         let Opening { what, unsaved, .. } = opening;
         let result = done.unwrap_or_else(|Stopped| {
             Err(Failure::Other {
-                message: format!("Could not open {}: The file reader stopped", what.name),
+                message: tr!(
+                    "Could not open {name}: {why}",
+                    name = what.name,
+                    why = "The file reader stopped"
+                ),
             })
         });
         if let Some(rework) = what.rework {

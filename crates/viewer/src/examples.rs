@@ -9,6 +9,7 @@ use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::Error;
 use escapement_tickwave_format::bundle::bundle;
 use escapement_tickwave_format::writer::WriteOptions;
+use escapement_tickwave_words::tr_mark;
 
 use crate::annotation_bundle;
 use crate::sketch::Sketch;
@@ -26,13 +27,13 @@ pub struct Example {
 /// The Open page's.
 pub const EXAMPLES: [Example; 2] = [
     Example {
-        says: "A debug probe starting an SWD session",
+        says: tr_mark!("A debug probe starting an SWD session"),
         stem: "identify-swd",
         recording: include_bytes!("../../../web/fixtures/identify-swd.tickwave"),
         sidecar: Some(include_str!("examples/identify-swd.annotations.toml")),
     },
     Example {
-        says: "An SWD bus on a mixed-signal analyser's analog inputs",
+        says: tr_mark!("An SWD bus on a mixed-signal analyser's analog inputs"),
         stem: "session50-cut",
         recording: include_bytes!("../../../web/fixtures/session50-cut.tickwave"),
         sidecar: None,

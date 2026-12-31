@@ -11,6 +11,7 @@ use escapement_tickwave_decode::recipe::Recipe;
 use escapement_tickwave_format::annotations::Persistence;
 use escapement_tickwave_present::decoding;
 use escapement_tickwave_present::persistence::View;
+use escapement_tickwave_words::{of, tr};
 
 use super::over_foot::OverFoot;
 use super::shelved::Reveal;
@@ -427,8 +428,12 @@ impl Capture {
         if self.undoing.steps.unturn(&step, forth) {
             self.put_back(&step.changed, !forth);
         }
-        let what = if forth { "made again" } else { "undone" };
-        self.folding.said = Some(OverFoot::says(format!("That can't be {what}: {why}")));
+        let why = of(&why);
+        let said = match forth {
+            true => tr!("That can't be made again: {why}", why),
+            false => tr!("That can't be undone: {why}", why),
+        };
+        self.folding.said = Some(OverFoot::says(said));
     }
 
     /// Nothing can be asked of it, where a question waits for its answer.

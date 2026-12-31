@@ -18,6 +18,7 @@ use escapement_tickwave_format::edit::{self, Fields, Op};
 use escapement_tickwave_format::header::Header;
 use escapement_tickwave_format::record::MAX_BUNDLE;
 use escapement_tickwave_import::sidecar;
+use escapement_tickwave_words::{tr, tr_mark};
 
 use crate::annotation_bundle;
 use crate::carry::{self, Opens};
@@ -47,13 +48,13 @@ pub use sharing::Sharing;
 pub use undoing::Made;
 
 /// Why the notes of a capture shaped go into no file of their own: the page's words.
-pub const HELD: &str = "Save puts the notes in the recording it writes.";
+pub const HELD: &str = tr_mark!("Save puts the notes in the recording it writes.");
 
 /// Why Save, or another way to save the notes, does nothing.
-pub const NOTHING_TO_SAVE: &str = "There's nothing to save";
-const UNDER_WAY: &str = "The notes' last change is still under way";
-pub const GONE: &str = "The note is no longer in the file";
-const LAID_OVER: &str = "A persistence view lies over it, in the sidecar.";
+pub const NOTHING_TO_SAVE: &str = tr_mark!("There's nothing to save");
+const UNDER_WAY: &str = tr_mark!("The notes' last change is still under way");
+pub const GONE: &str = tr_mark!("The note is no longer in the file");
+const LAID_OVER: &str = tr_mark!("A persistence view lies over it, in the sidecar.");
 
 /// The sidecar document, from the first time the reader writes a note or changes the decoders.
 #[derive(Default)]
@@ -675,7 +676,10 @@ impl Document {
         let about = |e: &&Fields| e.target.as_deref() == Some(id);
         if let Some(mine) = self.entries.iter().find(about) {
             let mine = mine.id.as_deref().unwrap_or_default();
-            let why = format!("Your note {mine} is about this one. Remove yours first.");
+            let why = tr!(
+                "Your note {name} is about this one. Remove yours first.",
+                name = mine
+            );
             self.wrote = Some(Err(why));
             return;
         }
@@ -725,8 +729,9 @@ impl Document {
         if !self.confirm_discard {
             return;
         }
-        let words = "Discard changes to this sidecar?";
-        match question::ask(ctx, palette, words, &["Discard changes", "Keep editing"], 1) {
+        let words = tr!("Discard changes to this sidecar?");
+        let ways = [tr!("Discard changes"), tr!("Keep editing")];
+        match question::ask(ctx, palette, words, &ways, 1) {
             Some(0) => self.discard(ctx),
             Some(_) => self.confirm_discard = false,
             None => {}
@@ -835,9 +840,9 @@ impl Document {
     fn failed(&mut self, after: After, why: String) {
         match after {
             After::Note => self.wrote = Some(Err(why)),
-            After::Decoders => self.unwritten = Some(unwritten(DECODERS, &why)),
-            After::Expected => self.unwritten = Some(unwritten("Which errors you expect", &why)),
-            After::Rows => self.unwritten = Some(unwritten("Which channels share a row", &why)),
+            After::Decoders | After::Expected | After::Rows => {
+                self.unwritten = Some(unwritten(after, &why));
+            }
             After::Turn => self.turned = Some(Err(why)),
             After::Order | After::Other => self.problem = Some(why),
         }
@@ -879,7 +884,7 @@ impl Document {
         if !placed && self.makes.take().is_some() {
             self.capture = Source::File(file.to_owned());
         }
-        self.done = Some(format!("Saved {}", filename(file)));
+        self.done = Some(tr!("Saved {file}", file = filename(file)));
         self.opens_so = said;
         self.unwritten = None;
         // With how the recording opens, where it went into that.
@@ -922,7 +927,7 @@ impl Document {
         match outcome {
             Ok(Ok(Outcome::Saved(saved))) => return Some(self.landed_saved(*saved)),
             Ok(Ok(Outcome::Copied(path))) => {
-                self.notice = Some(format!("Saved {}", path.display()))
+                self.notice = Some(tr!("Saved {file}", file = path.display()))
             }
             Ok(Ok(Outcome::Trimmed(said))) => self.notice = Some(said),
             Ok(Ok(Outcome::Applied(applied))) => {
@@ -990,7 +995,7 @@ fn in_recording(capture: &Source, viewer: &Viewer) -> Result<(Sidecar, Has), Str
         if let Some(bundled) = r.bundled_sidecar(MAX_BUNDLE).map_err(message)? {
             return Ok((Sidecar::from_bundle(path, bundled.files)?, Has::Opened));
         }
-        let id = (r.content_id()).ok_or("Finish the capture before editing annotations.")?;
+        let id = (r.content_id()).ok_or(tr!("Finish the capture before editing annotations."))?;
         let start = Op::Start {
             recording: capture.name(),
             recording_id: id.to_string(),
@@ -1004,11 +1009,20 @@ fn in_recording(capture: &Source, viewer: &Viewer) -> Result<(Sidecar, Has), Str
     })
 }
 
-const DECODERS: &str = "The decoders' change";
-
-/// What the state line says where `what` didn't go into the sidecar, in the web's words.
-fn unwritten(what: &str, why: &str) -> String {
-    format!("{what} can't go into the sidecar: {why}")
+/// What the state line says where the change that is `after`'s didn't go into the sidecar, in the web's
+/// words.
+fn unwritten(after: After, why: &str) -> String {
+    match after {
+        After::Decoders => tr!("The decoders' change can't go into the sidecar: {why}", why),
+        After::Expected => tr!(
+            "Which errors you expect can't go into the sidecar: {why}",
+            why
+        ),
+        _ => tr!(
+            "Which channels share a row can't go into the sidecar: {why}",
+            why
+        ),
+    }
 }
 
 /// `hand` with the decoders of `recipe`, their tables' TOML, in place of its own.

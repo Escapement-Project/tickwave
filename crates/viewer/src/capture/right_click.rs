@@ -15,6 +15,7 @@ use escapement_tickwave_egui::view::format::annotations::Citation;
 use escapement_tickwave_egui::view::format::annotations::persistence::Anchor;
 use escapement_tickwave_egui::{Expected, Graph, RowMenu, SelectedItem, ShapeChange, Shown};
 use escapement_tickwave_viewing::page::{At, link};
+use escapement_tickwave_words::{tr, tr_mark};
 
 use super::off::UNSAVED;
 use super::writing::About;
@@ -33,17 +34,21 @@ use crate::source::Source;
 const HEADING: usize = 48;
 
 /// A page draws a recording's notes and items by the sidecar as saved, so it has none that isn't.
-const NOTE_FIRST: &str = "Save the notes first, or the page won't have this one";
-const DECODERS_FIRST: &str = "Save the decoders first, or the page won't have this item";
+const NOTE_FIRST: &str = tr_mark!("Save the notes first, or the page won't have this one");
+const DECODERS_FIRST: &str = tr_mark!("Save the decoders first, or the page won't have this item");
 
 /// Why nothing opens in the browser.
-const IN_ZIP: &str = "Take the recording out of its zip first, to open it in the browser";
-const NO_COMMAND: &str = "A file opens in the browser by the tickwave command, which isn't beside \
-                          this app or on your PATH";
+const IN_ZIP: &str = tr_mark!("Take the recording out of its zip first, to open it in the browser");
+const NO_COMMAND: &str = tr_mark!(
+    "A file opens in the browser by the tickwave command, which isn't beside \
+     this app or on your PATH"
+);
 /// What the page is without, which has the notes and the decoders as they are saved, or as they are
 /// at their address.
-const WITHOUT_UNSAVED: &str = "The page won't have the changes you haven't saved to a file";
-const WITHOUT_CHANGES: &str = "The page won't have your changes to the notes and the decoders";
+const WITHOUT_UNSAVED: &str =
+    tr_mark!("The page won't have the changes you haven't saved to a file");
+const WITHOUT_CHANGES: &str =
+    tr_mark!("The page won't have your changes to the notes and the decoders");
 
 /// What a menu is of, besides the row under it.
 #[derive(Clone, Debug)]
@@ -270,15 +275,15 @@ impl Capture {
 
     fn item_items(&mut self, ui: &mut Ui, item: &SelectedItem) {
         heading(ui, &item.label, &item.label);
-        if entry(ui, "Copy its value", None, None, None) {
+        if entry(ui, tr!("Copy its value"), None, None, None) {
             ui.ctx().copy_text(item.label.clone());
         }
-        if entry(ui, "Copy its citation", None, None, None) {
+        if entry(ui, tr!("Copy its citation"), None, None, None) {
             ui.ctx().copy_text(item.citation.clone());
         }
         let text = (self.decoding.decode.as_ref()).and_then(|(_, state)| state.item_text());
-        let off = (text.is_none()).then_some("It is still being read");
-        if entry(ui, "Copy as text", None, None, off)
+        let off = (text.is_none()).then_some(tr!("It is still being read"));
+        if entry(ui, tr!("Copy as text"), None, None, off)
             && let Some(text) = &text
         {
             ui.ctx().copy_text(text.text.clone());
@@ -287,12 +292,12 @@ impl Capture {
         let of = Citation::parse(&item.citation).map_or("", |c| c.analysis);
         let saves = self.shelf.exports();
         if saves
-            && entry(ui, "Save item as text…", None, None, off)
+            && entry(ui, tr!("Save item as text…"), None, None, off)
             && let Some(text) = text
         {
             self.shelf.save(text);
         }
-        if entry(ui, "Zoom to it", None, None, off)
+        if entry(ui, tr!("Zoom to it"), None, None, off)
             && let Some((_, state)) = &mut self.decoding.decode
         {
             state.frame_item();
@@ -317,12 +322,12 @@ impl Capture {
         let on = expected.contains(error);
         let (words, tip) = match on {
             true => (
-                "Count these as errors again",
-                "They are errors again, in the list, on the plot and at the foot",
+                tr!("Count these as errors again"),
+                tr!("They are errors again, in the list, on the plot and at the foot"),
             ),
             false => (
-                "Expect these",
-                "They are no errors any more: no list has them, and nothing marks them",
+                tr!("Expect these"),
+                tr!("They are no errors any more: no list has them, and nothing marks them"),
             ),
         };
         let (Expected::Words(says) | Expected::Kind { kind: says, .. }) = error;
@@ -343,8 +348,8 @@ impl Capture {
         // A program writes its own again: the reader's stands for it.
         let (words, about): (_, fn(String) -> About) =
             match self.navigating.navigation.generated(id) {
-                true => ("Note this…", About::Named),
-                false => ("Edit…", About::Change),
+                true => (tr!("Note this…"), About::Named),
+                false => (tr!("Edit…"), About::Change),
             };
         if entry(ui, words, None, None, self.unedited(id)) {
             self.write_about(ui.ctx(), about(id.to_owned()));
@@ -353,7 +358,7 @@ impl Capture {
             let kind = kind.to_owned();
             self.lay_entry(ui, &Anchor::Kind { kind });
         }
-        if entry(ui, "Copy its id", None, None, None) {
+        if entry(ui, tr!("Copy its id"), None, None, None) {
             ui.ctx().copy_text(id.to_owned());
         }
         let fixed = self.off(Offer::Annotate).is_some();
@@ -361,10 +366,10 @@ impl Capture {
             && let Some((at, of)) = document.place(id)
         {
             for (words, press, end) in [
-                ("Move up in the file", keys::UP, at == 0),
-                ("Move down in the file", keys::DOWN, at + 1 == of),
+                (tr!("Move up in the file"), keys::UP, at == 0),
+                (tr!("Move down in the file"), keys::DOWN, at + 1 == of),
             ] {
-                let off = end.then_some("There is none to move it past");
+                let off = end.then_some(tr!("There is none to move it past"));
                 if entry(ui, words, Some(press), None, off) {
                     document.reorder(ui.ctx(), id, press == keys::UP);
                 }
@@ -380,7 +385,7 @@ impl Capture {
     /// couldn't.
     fn page_entry(&self, ui: &mut Ui, cited: &str, words: &str, unsaved: Option<&str>) {
         let off = self.off(Offer::Cite).or(unsaved);
-        if entry(ui, "Copy for a page", None, None, off) {
+        if entry(ui, tr!("Copy for a page"), None, None, off) {
             let markup = self.files().reference(cited, words);
             ui.ctx().copy_text(markup);
         }
@@ -478,33 +483,33 @@ impl Capture {
         browser: Result<ToBrowser, &'static str>,
     ) {
         let length = self.time(span.end - span.start);
-        let title = format!("A to B, {length}");
+        let title = tr!("A to B, {length}", length);
         heading(ui, &title, &title);
-        if entry(ui, "Zoom to it", None, None, None) {
+        if entry(ui, tr!("Zoom to it"), None, None, None) {
             self.state.go(navigation::around(span.clone(), self.length));
         }
         self.note_entry(ui, || About::Stretch(span.clone(), vec![]));
         self.read_notes(ui.ctx());
         let (off, without) = (self.off(Offer::Cite), self.page_without());
-        if entry(ui, "Copy for a page", None, without, off) {
+        if entry(ui, tr!("Copy for a page"), None, without, off) {
             ui.ctx().copy_text(self.page_view(span.clone()));
         }
         // What the scissors beside A and B do.
         if self.stage.shaping().is_some() {
             let words = match self.last_trim {
-                Some(ShapeChange::TrimmedAll) => "Put back what each channel kept",
-                _ => "Keep only A to B of every channel",
+                Some(ShapeChange::TrimmedAll) => tr!("Put back what each channel kept"),
+                _ => tr!("Keep only A to B of every channel"),
             };
             self.right_click.cuts |= entry(ui, words, None, None, None);
         } else {
-            let words = "Save A to B as a recording…";
+            let words = tr!("Save A to B as a recording…");
             if entry(ui, words, None, None, self.off(Offer::Trim)) {
                 self.save_stretch(span.clone());
             }
         }
         let without = browser.as_ref().ok().and_then(|to| to.without);
         let off = browser.as_ref().err().copied();
-        if entry(ui, "Open in the browser", None, without, off)
+        if entry(ui, tr!("Open in the browser"), None, without, off)
             && let Ok(ToBrowser { way, .. }) = browser
         {
             self.browse(ui.ctx(), way);
@@ -532,7 +537,7 @@ impl Capture {
 
     /// "Note this…", which opens the form on a note `about` it.
     fn note_entry(&mut self, ui: &mut Ui, about: impl FnOnce() -> About) {
-        if entry(ui, "Note this…", None, None, self.off(Offer::NewNote)) {
+        if entry(ui, tr!("Note this…"), None, None, self.off(Offer::NewNote)) {
             self.write_about(ui.ctx(), about());
         }
     }

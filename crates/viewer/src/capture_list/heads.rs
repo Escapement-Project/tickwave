@@ -10,6 +10,7 @@ use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::icons::{self, Mark, SQUARE};
 use escapement_tickwave_egui::two_clocks::drift_text;
 use escapement_tickwave_egui::{Clock, Palette, Rooms};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::{Asked, Head, Shaping, met, say_unreadable, take_whole};
 use crate::capture_words::{align_label, hold_label, remove_label};
@@ -36,7 +37,7 @@ const HELD: f32 = 12.5;
 const HOLD_PAD: f32 = 8.0;
 const HOLD_GAP: f32 = 5.0;
 const ROOMY: f32 = 460.0;
-const HOLDS: [&str; 3] = ["Hold it here", "Held here", "under 0.1 ppm slow"];
+const HOLDS: [&str; 2] = [tr_mark!("Hold it here"), tr_mark!("Held here")];
 
 /// The parts of a head that stand on its band, by their ids in its own (`head_id`).
 const ALIGN: &str = "align";
@@ -127,7 +128,7 @@ fn who(ui: &mut Ui, p: &Palette, head: &mut Head, at: Rect, did: &mut Did) {
     let size = vec2(ARROW + 2.0 + words.size().x + PAD + 2.0, TALL);
     let fold = Rect::from_min_size(pos2(from, middle - TALL / 2.0), size);
     let r = ui.interact(fold, ui.scope_id().with("fold"), Sense::click());
-    let label = format!("{}: its rows", head.name);
+    let label = tr!("{name}: its rows", name = head.name);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &label));
     ui.ctx()
         .accesskit_node_builder(r.id, |n| n.set_expanded(!head.folded));
@@ -241,7 +242,7 @@ fn by(
     };
     named(ui, &r, &align_label(&head.name));
     say_unreadable(ui, &r, head.unreadable);
-    r.on_hover_text("Drag the band, or type how far to move it");
+    r.on_hover_text(tr!("Drag the band, or type how far to move it"));
     did.holds = hold(ui, (page, fill), &head.name, at, clock.map(|_| drift));
     pill
 }
@@ -253,7 +254,10 @@ fn hold_font() -> egui::FontId {
 /// How wide what holds a recording is, with its words or its mark alone.
 fn hold_width(ui: &Ui, says: bool) -> f32 {
     let font = hold_font();
-    let words = HOLDS.map(|w| text_width(ui, w, &font)).into_iter();
+    // As wide as the drift that takes the most.
+    let drift = tr!("{amount} slow", amount = tr!("under 0.1 ppm"));
+    let words = [of(HOLDS[0]), of(HOLDS[1]), &drift];
+    let words = words.map(|w| text_width(ui, w, &font)).into_iter();
     let words = words.fold(0.0, f32::max).ceil() + HOLD_GAP;
     2.0 * HOLD_PAD + ARROW + if says { words } else { 0.0 }
 }
@@ -280,8 +284,8 @@ fn hold(
     let mark = pos2(at.left() + HOLD_PAD + ARROW / 2.0, at.center().y);
     icons::sized(ui.painter(), (Mark::Pin, ARROW), mark, ink);
     let words = match (&held, drift) {
-        (None, _) => HOLDS[0],
-        (Some(_), "") => HOLDS[1],
+        (None, _) => of(HOLDS[0]),
+        (Some(_), "") => of(HOLDS[1]),
         (Some(_), drift) => drift,
     };
     let left = mark.x + ARROW / 2.0 + HOLD_GAP;
@@ -291,10 +295,12 @@ fn hold(
     }
     let tip = match held {
         None => {
-            "Hold it here. Dragged somewhere else after that, it stretches, as a clock that runs apart \
-             needs"
+            tr!(
+                "Hold it here. Dragged somewhere else after that, it stretches, as a clock that runs \
+                 apart needs"
+            )
         }
-        Some(_) => "Let go: both clocks run alike again",
+        Some(_) => tr!("Let go: both clocks run alike again"),
     };
     let pressed = r.clicked();
     r.on_hover_text(tip);

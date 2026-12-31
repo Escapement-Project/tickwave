@@ -86,7 +86,6 @@ use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::{self as desktop, KeptFace};
 use escapement_tickwave_viewing::Places;
 use escapement_tickwave_viewing::open::hand_over;
-use escapement_tickwave_words::Language;
 use folders::dropped_set;
 use handed::Handed;
 use help::{Help, Page};
@@ -94,12 +93,13 @@ use left::{LEFT_OFF, Memory};
 use navigation::{OpenAt, parse_cursor, parse_window};
 use recent::Recent;
 use reopened::{Reopened, TABS};
-use settings::{Settings, settings_path, settings_problem};
+use settings::{Settings, settings_path, unread_settings};
 use shared::{Loaded, Shared};
 use tab::Tab;
 
 #[cfg(not(test))]
 use escapement_tickwave_desktop::picker;
+use escapement_tickwave_words::{Language, tr};
 #[cfg(test)]
 use testing::{new_window, picker};
 
@@ -210,10 +210,7 @@ impl App {
         let path = settings_path();
         let (settings, error) = match path.as_deref().map(|p| (p, desktop::kept(p))) {
             Some((_, Ok(settings))) => (settings, None),
-            Some((p, Err(error))) => (
-                Settings::default(),
-                Some(settings_problem("read", p, &error)),
-            ),
+            Some((p, Err(error))) => (Settings::default(), Some(unread_settings(p, &error))),
             None => (Settings::default(), None),
         };
         let recent = Recent::load(path.clone());
@@ -258,7 +255,7 @@ impl App {
     fn take_modules(&mut self) {
         while let Some(Loaded { file, given, gave }) = self.shared.poll_module() {
             if let (true, Err(why)) = (given, &gave) {
-                self.tab.error = Some(format!("Couldn't load {file}: {why}"));
+                self.tab.error = Some(tr!("Couldn't load {file}: {why}", file, why));
             }
             for tab in self.behind.row_mut(&mut self.tab) {
                 if let Some(capture) = &mut tab.capture {
@@ -323,7 +320,7 @@ impl App {
             Command::Tab(what) => self.tabs_do(ctx, what),
             Command::NewWindow => {
                 if let Err(why) = new_window() {
-                    tab.error = Some(format!("Could not open a new window: {why}"));
+                    tab.error = Some(tr!("Could not open a new window: {why}", why));
                 }
             }
             Command::Help(page) => {
@@ -416,7 +413,7 @@ impl App {
                     asked.push(Command::Open(Next::Dropped(paths, folder)));
                 }
                 Err(why) => {
-                    self.tab.error = Some(format!("Could not read the folder dropped: {why}"));
+                    self.tab.error = Some(tr!("Could not read the folder dropped: {why}", why));
                 }
             }
         }

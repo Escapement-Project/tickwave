@@ -1,34 +1,39 @@
 //! What can't be done with a capture as it is, and why: the sheet its name drops down and the
 //! shelf show each of these off, with its reason.
 
+use escapement_tickwave_words::tr_mark;
+
 use super::{Capture, Stage};
 use crate::annotation_edit::{Document, Editing, HELD, NOTHING_TO_SAVE};
 use crate::source::Source;
 
-pub const UNFINISHED: &str = "The recording isn't finished";
+pub const UNFINISHED: &str = tr_mark!("The recording isn't finished");
 pub const UNFINISHED_SIDECAR: &str =
-    "The recording isn't finished: open its annotations once it is.";
-pub const UNSAVED: &str = "Save it as a recording first";
-pub const CAPTURE_SIDECAR: &str = "A capture takes no sidecar: notes on it go in the editor, and \
-                                   Save carries them into the recording.";
+    tr_mark!("The recording isn't finished: open its annotations once it is.");
+pub const UNSAVED: &str = tr_mark!("Save it as a recording first");
+pub const CAPTURE_SIDECAR: &str = tr_mark!(
+    "A capture takes no sidecar: notes on it go in the editor, and \
+     Save carries them into the recording."
+);
 /// The page hides its editor's control for one.
-pub const MERGE_UNEDITED: &str =
-    "A merge being made has its notes as they are: Save it, then edit the recording Save writes.";
-pub const NO_SETUP: &str = "A capture you've just opened takes one, before you save it";
-const NOTHING_DIFFERS: &str = "Nothing differs from how it was saved";
-const TRIM_FIRST: &str = "Before you save it, the scissors beside A and B do this";
-const SET_A_AND_B: &str = "Set A and B first: drag along the time axis";
+pub const MERGE_UNEDITED: &str = tr_mark!(
+    "A merge being made has its notes as they are: Save it, then edit the recording Save writes."
+);
+pub const NO_SETUP: &str = tr_mark!("A capture you've just opened takes one, before you save it");
+const NOTHING_DIFFERS: &str = tr_mark!("Nothing differs from how it was saved");
+const TRIM_FIRST: &str = tr_mark!("Before you save it, the scissors beside A and B do this");
+const SET_A_AND_B: &str = tr_mark!("Set A and B first: drag along the time axis");
 const FROM_ITS_FILE: &str =
-    "A stretch is saved from a recording's file: download this one, then open it";
-const NO_CHANNEL: &str = "Choose a channel to display first";
-pub const SAVING: &str = "It's being saved";
-pub const OPENING: &str = "Something is still opening";
-const IN_A_VIEW: &str = "Go back to the timeline first";
+    tr_mark!("A stretch is saved from a recording's file: download this one, then open it");
+const NO_CHANNEL: &str = tr_mark!("Choose a channel to display first");
+pub const SAVING: &str = tr_mark!("It's being saved");
+pub const OPENING: &str = tr_mark!("Something is still opening");
+const IN_A_VIEW: &str = tr_mark!("Go back to the timeline first");
 pub const BY_ADDRESS: &str =
-    "A recording opened by its address can't be merged: download it, then open the file";
-pub(super) const WRITING: &str = "Add the note you're writing first, or drop it";
-pub const UNREAD: &str = "The notes are being read";
-const UNREADABLE: &str = "The notes couldn't be read: a new note says why";
+    tr_mark!("A recording opened by its address can't be merged: download it, then open the file");
+pub(super) const WRITING: &str = tr_mark!("Add the note you're writing first, or drop it");
+pub const UNREAD: &str = tr_mark!("The notes are being read");
+const UNREADABLE: &str = tr_mark!("The notes couldn't be read: a new note says why");
 
 /// What the window offers to do with a capture.
 #[derive(Clone, Copy, Debug)]

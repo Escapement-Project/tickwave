@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use eframe::egui::Context;
 use escapement_tickwave_desktop::Pending;
 use escapement_tickwave_egui::view::readouts::format_bytes;
+use escapement_tickwave_words::{of, tr};
 
 use crate::capture::{Capture, Reworking, STALL, STILL_LOADING};
 use crate::convert::Converting;
@@ -92,7 +93,8 @@ impl Opening {
         let started = Pending::cancellable(ctx, "tickwave open", move |stop| {
             job(&worker_ctx, stop, &worker_received)
         });
-        let result = started.map_err(|why| format!("Could not open {}: {why}", what.name))?;
+        let result =
+            started.map_err(|why| tr!("Could not open {name}: {why}", name = what.name, why))?;
         Ok(Self {
             what,
             unsaved,
@@ -108,16 +110,17 @@ impl Opening {
             return converting.0.line();
         }
         let got = self.received.got.load(Ordering::Relaxed);
-        let of = self.received.of.load(Ordering::Relaxed);
+        let size = self.received.of.load(Ordering::Relaxed);
         let name = &self.what.name;
-        match (got, of) {
-            (0, _) if now - self.began >= STALL => STILL_LOADING.into(),
-            (0, _) => format!("Opening {name}"),
-            (got, u64::MAX) => format!("Opening {name}: {}", format_bytes(got)),
-            (got, of) => format!(
-                "Opening {name}: {} of {}",
-                format_bytes(got),
-                format_bytes(of)
+        match (got, size) {
+            (0, _) if now - self.began >= STALL => of(STILL_LOADING).into(),
+            (0, _) => tr!("Opening {name}", name),
+            (got, u64::MAX) => tr!("Opening {name}: {size}", name, size = format_bytes(got)),
+            (got, size) => tr!(
+                "Opening {name}: {got} of {size}",
+                name,
+                got = format_bytes(got),
+                size = format_bytes(size)
             ),
         }
     }

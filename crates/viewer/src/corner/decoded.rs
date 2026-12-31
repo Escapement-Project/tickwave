@@ -2,13 +2,14 @@
 //! it: in Save's menu and on Send's sheet.
 
 use eframe::egui::{Frame, Label, Margin, RichText, Ui};
+use escapement_tickwave_words::{of, tr_mark};
 
 use crate::annotation_edit::Too;
 use crate::capture::Capture;
 use crate::lines;
 
-const DECODED_TOO: &str = "What was decoded too";
-const SAYS: &str = "It then opens with its decoding done";
+const DECODED_TOO: &str = tr_mark!("What was decoded too");
+const SAYS: &str = tr_mark!("It then opens with its decoding done");
 const WORDS: f32 = 13.0;
 
 /// Lays it out where anything decodes. The line under it is there without words too, so that nothing
@@ -19,7 +20,9 @@ pub fn tick(ui: &mut Ui, capture: &mut Capture) {
     };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let ticked = ui.checkbox(&mut on, DECODED_TOO).on_hover_text(SAYS);
+        let ticked = ui
+            .checkbox(&mut on, of(DECODED_TOO))
+            .on_hover_text(of(SAYS));
         if ticked.changed() {
             capture.set_decoded_too(ui.ctx(), on);
         }

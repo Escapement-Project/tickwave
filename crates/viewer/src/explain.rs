@@ -3,6 +3,7 @@
 //! own), both held to testdata/view/explain.json.
 
 use escapement_tickwave_egui::view::Error;
+use escapement_tickwave_words::tr;
 
 use crate::http::HttpError;
 
@@ -38,11 +39,11 @@ impl Failure {
             Error::Io(io) => match io.get_ref().and_then(|e| e.downcast_ref::<HttpError>()) {
                 Some(http) => Self::of_http(http),
                 None => Self::Other {
-                    message: format!("Could not open {name}: {io}"),
+                    message: tr!("Could not open {name}: {why}", name, why = io),
                 },
             },
             other => Self::Other {
-                message: format!("Could not open {name}: {other}"),
+                message: tr!("Could not open {name}: {why}", name, why = other),
             },
         }
     }
@@ -69,33 +70,41 @@ impl Failure {
     /// In plain words.
     pub fn words(&self) -> String {
         match self {
-            Self::NotRecording { name } => format!(
+            Self::NotRecording { name } => tr!(
                 "{name} isn't a tickwave recording. The viewer reads .tickwave files, and \
-                 converts a capture into one first."
+                 converts a capture into one first.",
+                name
             ),
-            Self::Unfinished { name } => format!(
-                "{name} is a tickwave recording cut off before its end, or still being written."
+            Self::Unfinished { name } => tr!(
+                "{name} is a tickwave recording cut off before its end, or still being written.",
+                name
             ),
-            Self::Unrepairable { name, message } => format!(
+            Self::Unrepairable { name, message } => tr!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
-                 It can't be repaired: {message}."
+                 It can't be repaired: {why}.",
+                name,
+                why = message
             ),
-            Self::UnfinishedZipped { name } => format!(
+            Self::UnfinishedZipped { name } => tr!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
-                 Unzip it and open the file, and Repair a copy finishes it."
+                 Unzip it and open the file, and Repair a copy finishes it.",
+                name
             ),
-            Self::UnfinishedAddress { name } => format!(
+            Self::UnfinishedAddress { name } => tr!(
                 "{name} is a tickwave recording cut off before its end, or still being written. \
-                 Download it and open the file, and Repair a copy finishes it."
+                 Download it and open the file, and Repair a copy finishes it.",
+                name
             ),
-            Self::Network { name } => format!("{name} didn't arrive: the server gave no answer."),
-            Self::Http { url, status } if status.as_deref() == Some("404") => {
-                format!("There's no file at {url}: the server answered 404.")
+            Self::Network { name } => {
+                tr!("{name} didn't arrive: the server gave no answer.", name)
             }
-            Self::Http { url, status } => format!(
-                "The server answered {} for {url}.",
-                status.as_deref().unwrap_or("with an error")
-            ),
+            Self::Http { url, status } if status.as_deref() == Some("404") => {
+                tr!("There's no file at {url}: the server answered 404.", url)
+            }
+            Self::Http { url, status } => match status {
+                Some(status) => tr!("The server answered {status} for {url}.", status, url),
+                None => tr!("The server answered with an error for {url}.", url),
+            },
             Self::Other { message } => message.clone(),
         }
     }

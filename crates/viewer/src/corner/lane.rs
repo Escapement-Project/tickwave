@@ -8,6 +8,7 @@ use eframe::egui::{
 use escapement_tickwave_desktop as desktop;
 use escapement_tickwave_egui::Palette;
 use escapement_tickwave_egui::icons::{self, Mark, ROOM, SQUARE};
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::{CLEAR, GAP, over};
 use crate::capture::Capture;
@@ -20,9 +21,9 @@ const WORDS: f32 = 13.0;
 /// What the graph may need of the lane: where the cursors' flags fill the plot's, it puts one mark
 /// here.
 const MARK: f32 = 30.0;
-const NOTE: &str = "Write a note";
-const HOW: &str = "Write a note, from A to B where they are set";
-pub const SEND: &str = "Send it";
+const NOTE: &str = tr_mark!("Write a note");
+const HOW: &str = tr_mark!("Write a note, from A to B where they are set");
+pub const SEND: &str = tr_mark!("Send it");
 
 /// What stands at the lane's right end, by the room there is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,7 +71,7 @@ pub fn show(
             return None;
         }
         let build = UiBuilder::new().max_rect(square(end - SQUARE, at, SQUARE));
-        let send = icons::plain(&mut ui.new_child(build), p, Mark::Send, SEND);
+        let send = icons::plain(&mut ui.new_child(build), p, Mark::Send, of(SEND));
         ui.ctx()
             .accesskit_node_builder(send.id, |n| n.set_expanded(open));
         if open {
@@ -95,11 +96,11 @@ fn note(ui: &mut Ui, p: &Palette, at: Rect, may: Result<(), &'static str>, captu
         ui.disable();
     }
     let r = ui.interact(at, Id::unique("write a note"), Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), NOTE));
+    r.widget_info(|| WidgetInfo::labeled(Role::Button, off.is_none(), of(NOTE)));
     ui.ctx().accesskit_node_builder(r.id, |n| {
         n.set_toggled(if on { Toggled::True } else { Toggled::False });
         if let Some(off) = off {
-            n.set_description(off);
+            n.set_description(of(off));
         }
     });
     if on || r.hovered() || r.is_pointer_button_down_on() {
@@ -112,7 +113,7 @@ fn note(ui: &mut Ui, p: &Palette, at: Rect, may: Result<(), &'static str>, captu
         let mark = pos2(at.left() + BEFORE + ROOM / 2.0, middle.y);
         icons::draw(ui.painter(), Mark::AddNote, mark, p.ink);
         let font = FontId::new(WORDS, desktop::Role::Body.font().family);
-        let words = WidgetText::from("Note").into_galley(
+        let words = WidgetText::from(tr!("Note")).into_galley(
             ui,
             Some(TextWrapMode::Extend),
             f32::INFINITY,
@@ -125,6 +126,6 @@ fn note(ui: &mut Ui, p: &Palette, at: Rect, may: Result<(), &'static str>, captu
     if r.clicked() {
         capture.note(ui.ctx());
     }
-    r.on_hover_text(HOW)
-        .on_disabled_hover_text(off.unwrap_or(HOW));
+    r.on_hover_text(of(HOW))
+        .on_disabled_hover_text(of(off.unwrap_or(HOW)));
 }

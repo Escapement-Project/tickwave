@@ -36,6 +36,7 @@ use escapement_tickwave_format::header::Derived;
 use escapement_tickwave_import::capture::Described;
 use escapement_tickwave_import::derive::{self, Derive};
 use escapement_tickwave_import::merge;
+use escapement_tickwave_words::tr;
 
 use crate::capture_words::{
     Trimmed, Unreadable, bad_time, beside_facts, capture_facts, channel_about, input_name,
@@ -657,7 +658,11 @@ impl Shaping {
         for row in &added {
             if let Some(without) = self.from(row).find(|r| !r.take) {
                 let (row, its) = (self.shown(row), self.shown(without));
-                return Err(format!("{row} is worked out from {its}: take {its} too."));
+                return Err(tr!(
+                    "{name} is worked out from {other}: take {other} too.",
+                    name = row,
+                    other = its
+                ));
             }
         }
         let every: Vec<_> = channels
@@ -935,12 +940,10 @@ impl Shaping {
             .map(|(g, i)| {
                 let q = axis_ratio(Ratio::ONE, tb, i.timebase).ok_or_else(|| {
                     let (a, b) = (tb, i.timebase);
-                    not_merged(&format!(
-                        "{}/{} over {}/{} has a term past 2^53",
-                        a.num(),
-                        a.den(),
-                        b.num(),
-                        b.den()
+                    not_merged(&tr!(
+                        "{first} over {second} has a term past 2^53",
+                        first = format!("{}/{}", a.num(), a.den()),
+                        second = format!("{}/{}", b.num(), b.den())
                     ))
                 })?;
                 Ok(MergingInput {
@@ -1109,7 +1112,7 @@ impl Shaping {
     pub fn read_setup(&mut self, ctx: &egui::Context, path: PathBuf) {
         match Pending::spawn(ctx, "read a setup", || Setup::read(path)) {
             Ok(reading) => (self.setup, self.problem) = (Some(reading), None),
-            Err(why) => self.problem = Some(format!("Could not start reading it: {why}")),
+            Err(why) => self.problem = Some(tr!("Could not start reading it: {why}", why)),
         }
     }
 
@@ -1398,7 +1401,7 @@ impl Shaping {
     pub fn found(&self) -> Option<String> {
         let whole = match self.rows.iter().all(|r| r.take) || self.took.is_empty() {
             true => self.took.clone(),
-            false => format!("{}, with every channel", self.took),
+            false => tr!("{facts}, with every channel", facts = self.took),
         };
         let took = self.trimmed().unwrap_or(whole);
         said([&took, &self.stored, ""])
@@ -1434,7 +1437,11 @@ impl Shaping {
             .find(|u| (u.derived.as_ref()).is_some_and(|d| d.operands().contains(&source)));
         if let Some(user) = user {
             let (user, its) = (self.shown(user), self.shown(&self.rows[r]));
-            self.problem = Some(format!("{user} is worked out from {its}: remove it first."));
+            self.problem = Some(tr!(
+                "{name} is worked out from {other}: remove it first.",
+                name = user,
+                other = its
+            ));
             return None;
         }
         self.problem = None;

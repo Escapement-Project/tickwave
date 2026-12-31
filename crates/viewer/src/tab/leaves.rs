@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use eframe::egui::{self, Context};
+use escapement_tickwave_words::tr;
 
 use super::Tab;
 use crate::capture::Capture;
@@ -43,7 +44,7 @@ impl Tab {
             ctx,
             &shared.palettes[theme],
             &words,
-            &[go, "Keep editing"],
+            &[go, tr!("Keep editing")],
             1,
         );
         let Some(answer) = answer else {

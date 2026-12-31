@@ -4,14 +4,15 @@
 use eframe::egui::Key;
 pub use escapement_tickwave_egui::keys::{FORM, ITS_MENU, KEYS as VIEWS, LIST, Place};
 use escapement_tickwave_egui::keys::{Keys, Press, Table};
+use escapement_tickwave_words::tr_mark;
 
 /// Whatever has the focus.
-pub const ANYWHERE: Place = Place("Anywhere");
-pub const HELP: Place = Place("The Keys and About windows");
+pub const ANYWHERE: Place = Place(tr_mark!("Anywhere"));
+pub const HELP: Place = Place(tr_mark!("The Keys and About windows"));
 /// The row of the recordings open.
-pub const TABS: Place = Place("The tabs over the recording");
+pub const TABS: Place = Place(tr_mark!("The tabs over the recording"));
 /// Of a capture that isn't saved.
-pub const FIELDS: Place = Place("A field at a channel's row");
+pub const FIELDS: Place = Place(tr_mark!("A field at a channel's row"));
 
 pub const OPEN: Press = Press::Command(Key::O);
 /// The desktop's open-location key.
@@ -59,92 +60,92 @@ pub static APP: Table = Table(&[
     Keys {
         place: ANYWHERE,
         presses: &[OPEN],
-        does: "open files",
+        does: tr_mark!("open files"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[ADDRESS],
-        does: "open an address",
+        does: tr_mark!("open an address"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[SAVE],
-        does: "save",
+        does: tr_mark!("save"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[UNDO],
-        does: "take back the last change",
+        does: tr_mark!("take back the last change"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[REDO],
-        does: "make it again",
+        does: tr_mark!("make it again"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[NEW],
-        does: "open a new window",
+        does: tr_mark!("open a new window"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[NEW_TAB],
-        does: "open a new tab",
+        does: tr_mark!("open a new tab"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[SHUT],
-        does: "close the tab",
+        does: tr_mark!("close the tab"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[NEXT_TAB, LAST_TAB],
-        does: "go to the next tab, the one before",
+        does: tr_mark!("go to the next tab, the one before"),
     },
     Keys {
         place: ANYWHERE,
         presses: &PICK_TAB,
-        does: "go to the first tab, the second, and so on",
+        does: tr_mark!("go to the first tab, the second, and so on"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[CLOSE],
-        does: "close the window",
+        does: tr_mark!("close the window"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[SETTINGS],
-        does: "open the settings, or close them",
+        does: tr_mark!("open the settings, or close them"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[EVERY],
-        does: "list every key",
+        does: tr_mark!("list every key"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[WHOLE],
-        does: "show the whole capture",
+        does: tr_mark!("show the whole capture"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[FOLLOW],
-        does: "follow the end of a recording that's being written",
+        does: tr_mark!("follow the end of a recording that's being written"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[BACK, FORWARD],
-        does: "go back to what was shown before, forward again",
+        does: tr_mark!("go back to what was shown before, forward again"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[Press::Key(Key::Tab), Press::Shift(Key::Tab)],
-        does: "go to the next control, the one before",
+        does: tr_mark!("go to the next control, the one before"),
     },
     Keys {
         place: ANYWHERE,
         presses: &[Press::Key(Key::Enter), Press::Key(Key::Space)],
-        does: "press the control you're at",
+        does: tr_mark!("press the control you're at"),
     },
     Keys {
         place: ANYWHERE,
@@ -154,12 +155,12 @@ pub static APP: Table = Table(&[
             Press::Command(Key::Minus),
             Press::Command(Key::Num0),
         ],
-        does: "make the window's words and controls larger, smaller, as they were",
+        does: tr_mark!("make the window's words and controls larger, smaller, as they were"),
     },
     Keys {
         place: TABS,
         presses: &[Press::Key(Key::ArrowLeft), Press::Key(Key::ArrowRight)],
-        does: "go to the tab before, the next one",
+        does: tr_mark!("go to the tab before, the next one"),
     },
     Keys {
         place: HELP,
@@ -171,21 +172,21 @@ pub static APP: Table = Table(&[
             Press::Key(Key::Home),
             Press::Key(Key::End),
         ],
-        does: "scroll it a line, a page, to its start or end",
+        does: tr_mark!("scroll it a line, a page, to its start or end"),
     },
     Keys {
         place: HELP,
         presses: &[Press::Key(Key::Escape)],
-        does: "close it",
+        does: tr_mark!("close it"),
     },
     Keys {
         place: FIELDS,
         presses: &[Press::Key(Key::Enter)],
-        does: "go to the next channel's name",
+        does: tr_mark!("go to the next channel's name"),
     },
     Keys {
         place: FIELDS,
         presses: &[Press::Key(Key::Escape)],
-        does: "go back to the plot",
+        does: tr_mark!("go back to the plot"),
     },
 ]);

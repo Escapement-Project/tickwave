@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use escapement_tickwave_format::annotations::{self, Analysis};
 use escapement_tickwave_format::header::ChannelKind;
+use escapement_tickwave_words::{tr, tr_n};
 
 use crate::annotation_bundle::{files, footer};
 use crate::carry::decoders;
@@ -138,9 +139,9 @@ impl Setup {
             }
         }
         if matched.is_empty() {
-            return Err(format!(
-                "{} has none of this capture's channels, so nothing changed.",
-                self.file
+            return Err(tr!(
+                "{file} has none of this capture's channels, so nothing changed.",
+                file = self.file
             ));
         }
         let known = |c: &Channel| matched.iter().any(|(m, _)| m.source == c.source);
@@ -178,36 +179,62 @@ impl Setup {
 
     /// Of the capture's channels `matched` are in the setup and `out` aren't.
     fn said(&self, (matched, out): (usize, usize), hidden: usize, on: (usize, usize)) -> String {
-        let s = |n: usize| if n == 1 { "" } else { "s" };
-        let (of, all) = (matched + out, self.decoders.len());
+        let (channels, all) = (matched + out, self.decoders.len());
         let (decoders, away) = on;
         let with = match decoders {
             _ if all == 0 => String::new(),
-            n if n == all => format!(", with {n} decoder{}", s(n)),
-            n => format!(", with {n} of its {all} decoder{}", s(all)),
+            n if n == all => tr_n!(n, ", with {n} decoder", ", with {n} decoders", n),
+            n => tr_n!(
+                all,
+                ", with {n} of its {all} decoder",
+                ", with {n} of its {all} decoders",
+                n,
+                all
+            ),
         };
         let away = match away {
             0 => String::new(),
-            _ if decoders == 1 => ", hidden".into(),
-            n => format!(", {n} of them hidden"),
+            _ if decoders == 1 => tr!(", hidden").into(),
+            n => tr_n!(n, ", {n} of them hidden", n),
         };
         let hides = match hidden {
             0 => String::new(),
             n if n == matched => String::new(),
-            n if out == 0 => format!(" The file Save writes hides {n} of them."),
-            n => format!(" The file Save writes hides {n} of the {matched}."),
+            n if out == 0 => {
+                let says = tr_n!(n, "The file Save writes hides {n} of them.", n);
+                format!(" {says}")
+            }
+            n => {
+                let says = tr_n!(
+                    n,
+                    "The file Save writes hides {n} of the {matched}.",
+                    n,
+                    matched
+                );
+                format!(" {says}")
+            }
         };
         let out = match (out, all) {
             (0, _) => String::new(),
-            (1, 0) => ", the other one left out".into(),
-            (n, 0) => format!(", the other {n} left out"),
-            (1, _) => ", and the other channel left out".into(),
-            (n, _) => format!(", and the other {n} channels left out"),
+            (n, 0) => tr_n!(n, ", the other one left out", ", the other {n} left out", n),
+            (n, _) => tr_n!(
+                n,
+                ", and the other channel left out",
+                ", and the other {n} channels left out",
+                n
+            ),
         };
-        format!(
-            "{matched} of {of} channel{} set up as in {}{with}{away}{out}.{hides}",
-            s(of),
-            self.file
+        tr_n!(
+            channels,
+            "{matched} of {of} channel set up as in {file}{with}{away}{out}.{hides}",
+            "{matched} of {of} channels set up as in {file}{with}{away}{out}.{hides}",
+            matched,
+            of = channels,
+            file = self.file,
+            with,
+            away,
+            out,
+            hides
         )
     }
 }

@@ -5,6 +5,7 @@ use eframe::egui::{
     Align, Id, Label, Layout, Popup, PopupCloseBehavior, Rect, RichText, Ui, UiBuilder,
 };
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::{of, tr, tr_mark};
 
 use super::decoded;
 use crate::annotation_edit::Elsewhere;
@@ -27,11 +28,11 @@ const SAVE: Size = Size {
 };
 /// The room right of what became of it.
 const AFTER: f32 = 6.0;
-const WAYS: &str = "More ways to save, and to discard";
-const ALONE: &str = "In a sidecar's file, with how the recording opens";
+const WAYS: &str = tr_mark!("More ways to save, and to discard");
+const ALONE: &str = tr_mark!("In a sidecar's file, with how the recording opens");
 /// The tick for the notes of agents in what is written elsewhere, here and on Send's sheet.
-pub const AGENTS_TOO: &str = "Agents' notes too";
-const KEPT: &str = "In what these two write: Save itself always keeps them";
+pub const AGENTS_TOO: &str = tr_mark!("Agents' notes too");
+const KEPT: &str = tr_mark!("In what these two write: Save itself always keeps them");
 
 /// What stands in its place.
 pub enum Stands {
@@ -54,15 +55,15 @@ impl Stands {
             return capture.saved().map_or(Self::Nothing, Self::Saved);
         }
         let says = match (making, capture.stage.reworked()) {
-            (Some(shaping), _) => format!("Save {}", shaping.recording()),
+            (Some(shaping), _) => tr!("Save {file}", file = shaping.recording()),
             (None, Some(reworked)) => {
                 let name = filename(reworked.makes().file());
-                format!("Save {name} with its channels, its notes and how it opens")
+                tr!(
+                    "Save {file} with its channels, its notes and how it opens",
+                    file = name
+                )
             }
-            (None, None) => {
-                let to = capture.saves_to();
-                format!("Save the notes, the decoders and how it opens {to}")
-            }
+            (None, None) => capture.saves_to(),
         };
         Self::Save {
             changes: making.is_none(),
@@ -105,7 +106,7 @@ pub fn show(
             let from_right = Layout::right_to_left(Align::Center);
             let place = at.with_max_x(at.right() - AFTER);
             let build = UiBuilder::new().max_rect(place).layout(from_right);
-            let said = RichText::new("Saved").size(SAVE.words).color(p.ink_2);
+            let said = RichText::new(tr!("Saved")).size(SAVE.words).color(p.ink_2);
             let said = ui.new_child(build).add(Label::new(said));
             lines::live(ui, said.id);
             said.on_hover_text(words);
@@ -121,10 +122,10 @@ pub fn show(
             if off.is_some() {
                 ui.disable();
             }
-            left.min.x = left.right() - SAVE.wide(ui, "Save");
-            let save = SAVE.button(ui, p, (ids[0], left), "Save", *changes);
+            left.min.x = left.right() - SAVE.wide(ui, tr!("Save"));
+            let save = SAVE.button(ui, p, (ids[0], left), tr!("Save"), *changes);
             let keyed = format!("{says} ({})", keys::SAVE.text(ui.ctx()));
-            let told = off.unwrap_or(says);
+            let told = off.map_or(says.as_str(), of);
             ui.ctx()
                 .accesskit_node_builder(save.id, |n| n.set_description(told));
             let save = save.on_hover_text(keyed).on_disabled_hover_text(told);
@@ -145,7 +146,7 @@ fn ways(
     (capture, asked): (&mut Capture, Option<&'static str>),
     pressed: &mut Vec<Command>,
 ) {
-    let more = SAVE.arrow(ui, p, (id, at), WAYS);
+    let more = SAVE.arrow(ui, p, (id, at), of(WAYS));
     let menu = Popup::menu(&more).close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     let open = menu.show(|ui| way(ui, capture, asked));
     ui.ctx()
@@ -155,7 +156,7 @@ fn ways(
         more.request_focus();
         pressed.push(chosen);
     }
-    more.on_hover_text(WAYS);
+    more.on_hover_text(of(WAYS));
 }
 
 /// What the menu holds, and the one chosen. The ticks leave the menu open.
@@ -164,18 +165,18 @@ fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Optio
     capture.read_notes(ui.ctx());
     let mut chosen = None;
     let off = capture.off(Offer::Discard).or(asked);
-    if entry(ui, "Discard the changes", None, None, off) {
+    if entry(ui, tr!("Discard the changes"), None, None, off) {
         chosen = Some(Command::Discard);
     }
     let off = capture.off(Offer::CopyNotes).or(asked);
     let ways = [
         (
-            "Save the notes and decoders on their own…",
-            Some(ALONE),
+            tr!("Save the notes and decoders on their own…"),
+            Some(of(ALONE)),
             Elsewhere::Sidecar,
         ),
         (
-            "Save a copy of the recording with the notes…",
+            tr!("Save a copy of the recording with the notes…"),
             None,
             Elsewhere::Copy,
         ),
@@ -193,7 +194,10 @@ fn way(ui: &mut Ui, capture: &mut Capture, asked: Option<&'static str>) -> Optio
             // A menu's own takes the edges off, and with them the box while there is no tick in it.
             ui.visuals_mut().widgets = ui.ctx().global_style().visuals.widgets.clone();
             if let Some(mut too) = agents
-                && (ui.checkbox(&mut too, AGENTS_TOO).on_hover_text(KEPT)).changed()
+                && (ui
+                    .checkbox(&mut too, of(AGENTS_TOO))
+                    .on_hover_text(of(KEPT)))
+                .changed()
             {
                 capture.set_agents_too(too);
             }

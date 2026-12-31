@@ -2,6 +2,7 @@
 
 use eframe::egui::{Label, RichText, Ui};
 use escapement_tickwave_egui::Palette;
+use escapement_tickwave_words::tr_mark;
 
 use super::steps::Steps;
 use super::ways::{self, First};
@@ -11,7 +12,7 @@ use crate::files::LOGIC2_OWN;
 use crate::lines;
 use crate::said::Way;
 
-const STAYS: &str = "This file stays as it is.";
+const STAYS: &str = tr_mark!("This file stays as it is.");
 
 pub struct Refused<'a> {
     /// What it is called, where what is wrong is about one.
@@ -31,14 +32,17 @@ pub fn show(
 ) {
     let wide = ui.available_width();
     let name = of.name.map(|name| title(ui, p, name, wide));
-    let why = RichText::new(of.why).size(17.0).color(p.ink);
+    let why = RichText::new(escapement_tickwave_words::of(of.why))
+        .size(17.0)
+        .color(p.ink);
     let why = set(ui, why, wide.min(WIDE));
     let steps = (of.why == LOGIC2_OWN).then(|| Steps::new(ui, p, wide));
     let first = match (&steps, of.way) {
         (Some(_), _) => Some(First::Folder),
         (None, way) => way.map(First::Way),
     };
-    let stays = matches!(of.way, Some(Way::Repair(_))).then(|| quiet(ui, p, STAYS, wide));
+    let stays = matches!(of.way, Some(Way::Repair(_)))
+        .then(|| quiet(ui, p, escapement_tickwave_words::of(STAYS), wide));
     let tallest = [
         name.as_ref().map(|name| name.size().y),
         Some(why.size().y),

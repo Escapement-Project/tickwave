@@ -2,6 +2,7 @@
 
 use eframe::egui;
 use escapement_tickwave_egui::view::readouts::format_count;
+use escapement_tickwave_words::{tr, tr_n};
 
 use super::Capture;
 use crate::annotation_edit::Too;
@@ -23,6 +24,16 @@ pub struct Along {
     pub any: bool,
 }
 
+/// A kind of thing the reader added or changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Added {
+    Notes,
+    Decoders,
+    ExpectedErrors,
+    JoinedRows,
+    PersistenceViews,
+}
+
 impl Along {
     fn of(says: impl Into<String>, any: bool) -> Self {
         let says = says.into();
@@ -40,24 +51,33 @@ impl Capture {
         let Way::Link(to) = self.to_browser().ok()?.way else {
             return None;
         };
-        let without = (self.added()).map(|more| format!("Your {more} don't go along"));
+        let without = self.added().map(|more| {
+            let words = match more {
+                Added::Notes => tr!("Your notes don't go along"),
+                Added::Decoders => tr!("Your decoders don't go along"),
+                Added::ExpectedErrors => tr!("Your expected errors don't go along"),
+                Added::JoinedRows => tr!("Your joined rows don't go along"),
+                Added::PersistenceViews => tr!("Your persistence views don't go along"),
+            };
+            words.to_owned()
+        });
         Some(Linked { to, without })
     }
 
-    /// What the reader has added or changed that isn't saved, in a word: the first there is of these.
-    pub(super) fn added(&self) -> Option<&'static str> {
+    /// What the reader has added or changed that isn't saved: the first there is of these.
+    pub(super) fn added(&self) -> Option<Added> {
         match self.annotating.editing.document() {
-            Some(document) if document.notes_changed() => Some("notes"),
+            Some(document) if document.notes_changed() => Some(Added::Notes),
             Some(document) if document.changed() => {
                 let decoding = &self.decoding;
                 let same = decoding.running() == decoding.saved_recipe();
                 Some(match document.shares() {
-                    _ if same && decoding.expects_otherwise() => "expected errors",
-                    Some(_) if same => "joined rows",
-                    _ => "decoders",
+                    _ if same && decoding.expects_otherwise() => Added::ExpectedErrors,
+                    Some(_) if same => Added::JoinedRows,
+                    _ => Added::Decoders,
                 })
             }
-            _ => (self.folding.lays.unsaved()).then_some("persistence views"),
+            _ => (self.folding.lays.unsaved()).then_some(Added::PersistenceViews),
         }
     }
 
@@ -76,20 +96,32 @@ impl Capture {
         let count = |n: usize| format_count(n as i64);
         Some(match (all, all.saturating_sub(without)) {
             (0, _) if self.decoding.running().analyses.is_empty() => {
-                Along::of("No notes in it yet", false)
+                Along::of(tr!("No notes in it yet"), false)
             }
-            (0, _) => Along::of("Its decoders go along", true),
-            (1, 1) => Along::of("Its note goes along", true),
-            (1, _) => Along::of("Its note doesn't go along", false),
-            (_, 0) => Along::of("None of its notes go along", false),
-            (n, left) if left == n => Along::of(format!("Its {} notes go along", count(n)), true),
-            (n, left) => {
-                let go = if left == 1 { "goes" } else { "go" };
-                Along::of(
-                    format!("{} of its {} notes {go} along", count(left), count(n)),
-                    true,
-                )
-            }
+            (0, _) => Along::of(tr!("Its decoders go along"), true),
+            (n, 0) => Along::of(
+                tr_n!(n, "Its note doesn't go along", "None of its notes go along"),
+                false,
+            ),
+            (n, left) if left == n => Along::of(
+                tr_n!(
+                    n,
+                    "Its note goes along",
+                    "Its {n} notes go along",
+                    n = count(n)
+                ),
+                true,
+            ),
+            (n, left) => Along::of(
+                tr_n!(
+                    left,
+                    "{n} of its {all} notes goes along",
+                    "{n} of its {all} notes go along",
+                    n = count(left),
+                    all = count(n)
+                ),
+                true,
+            ),
         })
     }
 
