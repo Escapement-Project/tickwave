@@ -122,7 +122,12 @@ impl Laid {
                 None if most > 0.0 => Some((lay("", &p.figures), most)),
                 None => None,
             },
-            name: (lay(e.named(), &p.labels), lay(&e.name, &p.labels).size().x),
+            name: (lay(e.named(), &p.labels), {
+                let words = e.forms.iter().copied().chain([e.name.as_str()]);
+                words.fold(0.0, |wide: f32, word| {
+                    wide.max(lay(word, &p.labels).size().x)
+                })
+            }),
             wire: wire.map(|wire| {
                 let ink = Color32::PLACEHOLDER;
                 let (words, cut) = cut_name(ui.painter(), wire.shown, &p.small(), ink, WIRE);

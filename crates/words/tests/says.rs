@@ -1,7 +1,8 @@
 //! What is said in a language, in one test: `speak` has the whole program speak it.
 
 use escapement_tickwave_words::{
-    Language, Part, either_side, in_english, of, speak, takes, tr, tr_in, tr_mark, tr_n, tr_parts,
+    Language, Part, count_forms, either_side, in_english, of, speak, takes, tr, tr_in, tr_mark,
+    tr_n, tr_parts,
 };
 
 const LATER: &str = tr_mark!("Close the window");
@@ -44,6 +45,11 @@ fn a_text_is_said_in_the_language_or_in_english_where_that_has_none() {
         [0, 1, 2, 21].map(edges),
         ["0 фронтов", "1 фронт", "2 фронта", "21 фронт"]
     );
+    // All that a count's word may become, for the room it is kept.
+    let mut forms = count_forms("edge", "edges");
+    forms.sort_unstable();
+    assert_eq!(forms, ["фронт", "фронта", "фронтов"]);
+    assert_eq!(count_forms("row", "rows"), ["row", "rows"]);
     // A noun whose figure stands apart, and a text that is the same in English for any count.
     let nouns = [1, 2, 5].map(|n| tr_n!(n, "edge", "edges"));
     assert_eq!(nouns, ["фронт", "фронта", "фронтов"]);

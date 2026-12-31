@@ -4157,6 +4157,7 @@ impl Graph<'_> {
         {
             let level = if r.level { tr!("high") } else { tr!("low") };
             (p.reading.lines, p.reading.measuring) = (vec![level.into()], false);
+            p.reading.level = Some(r.level);
         }
         if r.ask.is_some() {
             return;

@@ -150,7 +150,7 @@ pub(super) fn height(ui: &Ui, p: &Palette, lays: &Lays, across: f32) -> f32 {
     let mut takes = which.map_or(0.0, |(all, at)| pick::width(ui, &all[*at][..1]) + 2.0 * GAP);
     takes += label(tr!("At")) + pick::width(ui, &words.of[..1]) + GAP;
     if words.edge.is_some() {
-        takes += pick::width(ui, &edges) + GAP + label("of");
+        takes += pick::width(ui, &edges) + GAP + label(tr!("of"));
     }
     takes += button_height(ui) + words.besides.map_or(0.0, |[b, _]| label(&b));
     match SIDE + takes + key_wide(ui, p) <= across {

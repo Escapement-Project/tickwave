@@ -177,6 +177,15 @@ pub fn of_count(n: u64, one: &'static str, other: &'static str) -> &'static str 
     said.unwrap_or(if n == 1 { one } else { other })
 }
 
+/// Every word `of_count` may give for `one` and `other`, for a view that keeps the widest's room.
+pub fn count_forms(one: &'static str, other: &'static str) -> Vec<&'static str> {
+    match spoken().and_then(|l| l.texts.get(other)) {
+        Some(Words::Always(says)) => vec![says.as_str()],
+        Some(Words::ByCount(forms)) => forms.iter().map(|(_, says)| says.as_str()).collect(),
+        None => vec![one, other],
+    }
+}
+
 /// What a text is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part<'a> {
