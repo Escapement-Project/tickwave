@@ -130,6 +130,26 @@ fn a_setting_changed_while_a_reopen_binds_is_decoded_with() {
     assert_eq!(bound.int(TURNAROUND), Ok(2));
 }
 
+/// A decoder taken off comes back when the host takes that back while the rest still binds.
+#[test]
+fn analyses_given_back_while_a_change_binds_are_decoded() {
+    let gate: Arc<Gate> = Arc::default();
+    let _opens = Opens(Arc::clone(&gate));
+    let d = started(&egui::Context::default(), &gate);
+    until("the pass finishes", || finished(&d));
+    let had = d.recipe();
+    let mut state = DecodeState::default();
+    gate.close();
+    d.take_off(&mut state, "swd");
+    until("the bind without it waits", || gate.holding() > 0);
+    d.take_recipe(&mut state, &had);
+    gate.open();
+    until("what is asked for is bound", || !d.lock().rebinding);
+    until("the pass finishes again", || finished(&d));
+    assert_eq!(d.recipe(), had);
+    with(&d, |r| assert_eq!(r.lanes.len(), had.analyses.len()));
+}
+
 /// A restart that comes while a `reopen` binds is the one decoded: its opener may give another
 /// recording than the `reopen`'s did.
 #[test]

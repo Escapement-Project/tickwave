@@ -194,6 +194,7 @@ impl Decode {
         }
         let Inner {
             phase: Phase::Running(r),
+            rebinding,
             recipe,
             refused,
             ..
@@ -203,7 +204,11 @@ impl Decode {
         };
         let carried = carry(r, &state.chosen);
         let had = recipe.clone();
-        let afresh = r.take_recipe(recipe, to, refused, &self.registry());
+        // While a change binds, `r` is the decode before it, which nothing can be changed in.
+        let afresh = match *rebinding {
+            true => Some(to.clone()),
+            false => r.take_recipe(recipe, to, refused, &self.registry()),
+        };
         let made = refused.is_none() && afresh.is_none() && *recipe != had;
         if made {
             g.mine = None;
