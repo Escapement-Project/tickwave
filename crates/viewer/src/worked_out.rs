@@ -341,7 +341,7 @@ impl WorkedOut {
                 }
             }
             let draw = |ui: &Ui, at| drawings::digital(ui, p, at);
-            tile(ui, p, (DIGITAL, self.digital), wide, draw).clicked()
+            tile(ui, p, (of(DIGITAL), self.digital), wide, draw).clicked()
         })
         .inner
     }
@@ -354,15 +354,18 @@ impl WorkedOut {
         };
         self.settle(&wants);
         let length = with.viewer.recording(|r| r.length());
+        let font = FontId::new(TextStyle::Body.resolve(ui.style()).size, strong());
+        let words = (wants.iter()).map(|(word, _)| text_width(ui, word, &font));
+        let words = words.fold(WORD, f32::max);
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = INPUTS_APART;
             for (i, (word, among)) in wants.iter().enumerate() {
                 let size = vec2(ui.available_width(), INPUT);
                 let (at, _) = ui.allocate_exact_size(size, Sense::hover());
-                let font = FontId::new(TextStyle::Body.resolve(ui.style()).size, strong());
-                let painter = ui.painter();
-                painter.text(at.left_center(), Align2::LEFT_CENTER, word, font, p.ink);
-                let field = at.with_min_x(at.left() + WORD + ACROSS);
+                let (left, font) = (at.left_center(), font.clone());
+                ui.painter()
+                    .text(left, Align2::LEFT_CENTER, word, font, p.ink);
+                let field = at.with_min_x(at.left() + words + ACROSS);
                 let middle = Layout::left_to_right(Align::Center);
                 let ui = &mut ui.new_child(UiBuilder::new().max_rect(field).layout(middle));
                 ui.spacing_mut().interact_size.y = INPUT;
