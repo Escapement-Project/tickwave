@@ -110,6 +110,7 @@ the screen, and where to start for a change.
 | `crates/format` | the `.tickwave` file and its sidecar, the text file of notes and decoders beside it |
 | `crates/import` | reading captures from other tools, and converting and merging them |
 | `crates/files` | writing a file whole or not at all |
+| `crates/words` | the viewers' texts, in the reader's language |
 | `crates/view` | what a window of a recording shows, without drawing it |
 | `crates/decode` | the rules a protocol decoder keeps, and the host that runs one |
 | `crates/decoders` | the decoders themselves |
