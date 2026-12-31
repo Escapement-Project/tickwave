@@ -133,6 +133,8 @@ fn a_trace_is_on_the_scale_its_host_gives() {
     let mut h = form(&[(V, 0..900_000)]);
     // As a host does that knows both recordings' values before it draws.
     h.state_mut().scale = Some((0.0, 20.0));
+    // It can be read already, and drawn on its own scale.
+    h.step();
     read(&mut h, |h| h.state().reach[0].is_some());
     let own = h.state().reach[0];
     let (lo, hi) = own.unwrap();
