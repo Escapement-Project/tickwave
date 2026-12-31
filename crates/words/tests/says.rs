@@ -72,6 +72,8 @@ fn a_file_that_is_no_language_says_why() {
         r#""{n} rows": {"one": "{n} строка", "few": "{m} строки"}"#,
     ));
     assert_eq!(extra, r#""{n} rows" has no {m} to say"#);
+    let lacks = read(&with(r#""{n} of {all}": "{n}""#));
+    assert_eq!(lacks, r#""{n} of {all}" is said without its {all}"#);
     let single = read(&with(r#""Save": {"single": "a"}"#));
     assert_eq!(single, "\"Save\" has no form \"single\"");
     let count = read(&with(r#""Save": 3"#));
@@ -79,6 +81,10 @@ fn a_file_that_is_no_language_says_why() {
     assert_eq!(read("[]"), "it has no `language` or no `texts`");
     let unknown = read(r#"{"language": "Russian", "texts": {}}"#);
     assert_eq!(unknown, "\"Russian\" is no language with known plurals");
+    // As `words.py list` writes one, with nothing filled in yet.
+    let blank = with(r#""Save": "", "{n} rows": {"one": "", "few": "{n} строки"}"#);
+    let blank = Language::read(&blank);
+    assert!(blank.is_ok(), "{:?}", blank.err());
 }
 
 #[test]

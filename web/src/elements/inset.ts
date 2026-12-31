@@ -1593,7 +1593,7 @@ export class TickwaveInset extends TickwaveElement {
     }
     frame.setAttribute("aria-label", this.#tableOpens ? `${this.#tableSaid} ${this.#tableOpens}` : this.#tableSaid);
     frame.setAttribute("role", "group");
-    frame.setAttribute("aria-roledescription", "capture");
+    frame.setAttribute("aria-roledescription", tr("capture"));
     frame.tabIndex = 0;
   }
 

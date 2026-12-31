@@ -78,8 +78,8 @@ fn plurals(tag: &str) -> Option<PluralRules> {
 impl Language {
     /// Reads a language's file: JSON, with its tag as `language` and its words for each text in
     /// `texts`, by the text's English. A text that counts has an object of them, by CLDR's names of the
-    /// forms. Says what is wrong with a file that isn't one, or whose words take a part that their
-    /// English doesn't have.
+    /// forms, which can leave out a part. A blank is a text still to be filled in. Says what is wrong with
+    /// a file that isn't one, or whose words have other parts than their English.
     pub fn read(json: &str) -> Result<Self, String> {
         let file: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
         let (Some(tag), Some(all)) = (file["language"].as_str(), file["texts"].as_object()) else {
@@ -99,9 +99,18 @@ impl Language {
                 }
             };
             let words = match words.as_object() {
-                None => Words::Always(says(words)?),
+                None if words == "" => continue,
+                None => {
+                    let words = says(words)?;
+                    if let Some(name) = names(english).find(|n| !names(&words).any(|has| has == *n))
+                    {
+                        return Err(format!("{english:?} is said without its {{{name}}}"));
+                    }
+                    Words::Always(words)
+                }
                 Some(forms) => {
-                    let forms = forms.iter().map(|(name, words)| {
+                    let forms = forms.iter().filter(|(_, words)| *words != "");
+                    let forms = forms.map(|(name, words)| {
                         let form = form(name);
                         let form =
                             form.ok_or_else(|| format!("{english:?} has no form {name:?}"))?;

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RUST = ["crates/present/src", "crates/egui/src", "crates/desktop/src", "crates/viewer/src", "crates/import/src", "crates/decode-wasm/src"]
 TS = ["web/src", "site"]
 MARKUP = ["site/pages/open.html"]
-SAID = ("title", "aria-label", "placeholder")
+SAID = ("title", "aria-label", "aria-roledescription", "placeholder")
 
 TOKEN = re.compile(
     r"""(?P<comment>//[^\n]*|/\*.*?\*/)

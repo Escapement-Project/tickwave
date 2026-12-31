@@ -35,6 +35,10 @@ test("a text is said in the language, or in English where that has none", () => 
   assert.deepEqual(eitherSide(trParts("the first {n} of {all}"), "n", { all: "12" }), ["из 12 первые ", ""]);
   const hidden = (n: number) => trN(n, "{n} hidden", { n });
   assert.deepEqual([1, 2].map(hidden), ["скрыта 1", "скрыто 2"], "the same in English for any count");
+  speaks({ language: "ru", texts: { "Close the window": "", "{n} edges": { one: "", few: "{n} фронта" }, "the first {n} of {all}": "первые {n}" } });
+  assert.deepEqual([of(LATER), edges(1), edges(2)], [LATER, "1 edge", "2 фронта"], "a blank is still to be filled in");
+  assert.deepEqual(trParts("the first {n} of {all}").length, 4, "in English, as the page looks for each part");
+  speaks(RUSSIAN);
   assert.deepEqual(inEnglish(() => [of(LATER), edges(2)]), [LATER, "2 edges"]);
   assert.throws(() => inEnglish(() => { throw new Error(); }));
   assert.equal(of(LATER), "Закрыть окно", "the screen again, whatever came of the file");

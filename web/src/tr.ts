@@ -50,14 +50,15 @@ export function speakAsThePage(): void {
 
 const wordsFor = (english: string): string | Forms | undefined => {
   const texts = spoken()?.texts;
-  return texts && Object.hasOwn(texts, english) ? texts[english] : undefined;
+  // One still to be filled in is blank.
+  return (texts && Object.hasOwn(texts, english) && texts[english]) || undefined;
 };
 
 /** The words for a text whose English is only known as the page runs, such as one that `trMark` marked. */
 export function of(said: string | Marked): string {
   const english = said as string;
   const words = wordsFor(english);
-  return (typeof words === "object" ? words.other : words) ?? english;
+  return (typeof words === "object" ? words.other : words) || english;
 }
 
 /** The names in braces in a text. */
@@ -93,17 +94,25 @@ export function trN<S extends string>(n: number, one: string, other: Literal<S>,
 export function trN(n: number, one: string, second: string | Readonly<Record<string, string | number>>, third?: Readonly<Record<string, string | number>>): string {
   const [other, given] = typeof second === "string" ? [second, third] : [one, second];
   const words = wordsFor(other);
-  if (words === undefined) return filled(n === 1 ? one : other, given);
+  const english = n === 1 ? one : other;
+  if (words === undefined) return filled(english, given);
   if (typeof words === "string") return filled(words, given);
   const language = spoken()!;
-  if (rules?.[0] !== language) rules = [language, new Intl.PluralRules(language.language)];
-  return filled(words[rules[1].select(n)] ?? words.other ?? other, given);
+  if (rules?.[0] !== language) rules = [language, new Intl.PluralRules(language.language || undefined)];
+  return filled(words[rules[1].select(n)] || words.other || english, given);
+}
+
+/** As `of`, for a text whose parts are looked for by their names: in English where the language's words
+ * lack one. */
+function withAll(english: string): string {
+  const words = of(english);
+  return (english.match(/\{\w+\}/g) ?? []).every((name) => words.includes(name)) ? words : english;
 }
 
 /** The parts of a text whose names stand for more than words, such as an element, in the order that the
  * language has them. */
 export function trParts<S extends string>(english: Literal<S>): ({ readonly text: string } | { readonly name: Names<S> })[] {
-  const parts = of(english).split(/\{(\w+)\}/);
+  const parts = withAll(english).split(/\{(\w+)\}/);
   return parts.map((part, i) => (i % 2 === 1 ? { name: part as Names<S> } : { text: part })).filter((part) => !("text" in part && part.text === ""));
 }
 
@@ -131,7 +140,7 @@ export const trKey = <S extends string>(english: Literal<S>): S => english;
 /** What `trMark` marked, for what isn't said to the reader. */
 export const englishOf = (marked: Marked): string => marked as unknown as string;
 
-const SAID = ["title", "aria-label", "placeholder"] as const;
+const SAID = ["title", "aria-label", "aria-roledescription", "placeholder"] as const;
 
 /** Has the markup under `root`, as it stands in a file, say its texts. An element with `data-tr` says all
  * that is in it as one, each element among its words by the name that its own `data-tr` gives:
@@ -141,7 +150,7 @@ export function trMarkup(root: ParentNode): void {
   for (const e of root.querySelectorAll<HTMLElement>('[data-tr=""]')) {
     const inside = new Map([...e.children].map((c) => [`{${(c as HTMLElement).dataset.tr}}`, c]));
     const english = [...e.childNodes].map((n) => (n instanceof HTMLElement ? `{${n.dataset.tr}}` : n.textContent)).join("");
-    const words = of(english.trim().replace(/\s+/g, " "));
+    const words = withAll(english.trim().replace(/\s+/g, " "));
     e.replaceChildren(...words.split(/(\{\w+\})/).map((part) => inside.get(part) ?? part));
   }
   for (const e of root.querySelectorAll("*")) {

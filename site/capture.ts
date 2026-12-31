@@ -7,7 +7,7 @@
 import { TIME_UNITS, formatBytes, formatInterval, formatScaled, formatSourceInterval, roundAt, tickPlace, unitFor } from "../web/src/readouts.ts";
 import type { Ratio } from "../web/src/source.ts";
 import { parseTime, toTicks } from "../web/src/time.ts";
-import { tr, trMark, trN } from "../web/src/tr.ts";
+import { tr, trIn, trMark, trN } from "../web/src/tr.ts";
 import type { Pass, SourceKind } from "../web/src/convert/protocol.ts";
 import { timeText } from "./editor-fields.ts";
 
@@ -43,7 +43,7 @@ export function channelAbout(analog: boolean, n: number | null): string {
 export const recordingAbout = (analog: boolean, unit: string | null) => (!analog ? tr("digital") : unit ? tr("analog, {unit}", { unit }) : tr("analog"));
 
 /** How many edges a channel has, at its row: exact below a million, which its sheet is above it too. */
-export const edgesSaid = (n: number) => (n === 0 ? tr("still") : n < 1e6 ? trN(n, "{n} edge", "{n} edges", { n: count(n) }) : tr("{n}M edges", { n: (Math.floor(n / 1e5) / 10).toFixed(1) }));
+export const edgesSaid = (n: number) => (n === 0 ? trIn("a channel with no edges", "still") : n < 1e6 ? trN(n, "{n} edge", "{n} edges", { n: count(n) }) : tr("{n}M edges", { n: (Math.floor(n / 1e5) / 10).toFixed(1) }));
 
 /** How many of a capture's channels are kept. */
 export const keptSaid = (taken: number, of: number) => tr("{taken} of {of} kept", { taken: count(taken), of: count(of) });
@@ -207,7 +207,7 @@ export const mergeReport = (notes: readonly string[]) =>
   notes
     .map((note) => {
       const text = note.charAt(0).toUpperCase() + note.slice(1);
-      return /[.!?]$/.test(text) ? text : `${text}.`;
+      return /\p{Sentence_Terminal}$/u.test(text) ? text : `${text}.`;
     })
     .join(" ");
 
