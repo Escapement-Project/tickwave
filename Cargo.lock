@@ -2106,6 +2106,7 @@ dependencies = [
  "escapement-tickwave-present",
  "escapement-tickwave-render",
  "escapement-tickwave-viewing",
+ "escapement-tickwave-words",
  "etcetera",
  "fastrand",
  "icu_normalizer",

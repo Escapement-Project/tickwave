@@ -86,6 +86,7 @@ use eframe::egui::{self, Context, Ui};
 use escapement_tickwave_desktop::{self as desktop, KeptFace};
 use escapement_tickwave_viewing::Places;
 use escapement_tickwave_viewing::open::hand_over;
+use escapement_tickwave_words::Language;
 use folders::dropped_set;
 use handed::Handed;
 use help::{Help, Page};
@@ -567,8 +568,21 @@ fn icon() -> egui::IconData {
         .expect("the icon is a PNG; tests::the_icon_decodes checks it")
 }
 
+/// Says the texts in the language whose file `TICKWAVE_LANGUAGE` names, for its translator to try.
+fn speak() {
+    let Some(file) = std::env::var_os("TICKWAVE_LANGUAGE") else {
+        return;
+    };
+    let read = std::fs::read_to_string(&file).map_err(|e| e.to_string());
+    match read.and_then(|json| Language::read(&json)) {
+        Ok(language) => escapement_tickwave_words::speak(Some(language)),
+        Err(why) => eprintln!("tickwave-viewer: {}: {why}", file.display()),
+    }
+}
+
 fn main() -> eframe::Result {
     let args = Args::parse();
+    speak();
     if handed::request(&args).is_some_and(|request| hand_over(&request)) {
         return Ok(());
     }
