@@ -33,13 +33,11 @@ use crate::sync::{cancel, unpoisoned};
 mod alone;
 #[cfg(feature = "decode")]
 mod around;
-#[cfg(feature = "decode")]
 mod aside;
 mod edge;
 #[cfg(feature = "article")]
 mod figures;
 mod fold;
-#[cfg(feature = "decode")]
 mod picture;
 #[cfg(feature = "decode")]
 mod small;
@@ -48,7 +46,6 @@ mod small;
 pub(crate) use alone::{Alone, STOPPED, Stage, again, insist};
 #[cfg(feature = "decode")]
 pub(crate) use around::{Ask as AroundAsk, Did as ChannelDid, Read as AroundRead};
-#[cfg(feature = "decode")]
 pub(crate) use aside::Pending;
 pub(crate) use edge::{Found, PendingSeek, Seek};
 use edge::{SeekJob, Seeks, seek_job};
@@ -62,10 +59,9 @@ pub(crate) use fold::whole;
 pub(crate) use fold::{At, FoldAsk, FoldState, Folding, Image, Of};
 #[cfg(feature = "decode")]
 pub(crate) use fold::{Fed, FoldPost};
-#[cfg(feature = "decode")]
 pub(crate) use picture::{Ask as PictureAsk, Of as PictureOf, Read as PictureRead};
 #[cfg(feature = "decode")]
-pub(crate) use small::{Ask as SmallAsk, Small, Smalls, Value, valued};
+pub(crate) use small::{Ask as SmallAsk, Smalls, Value, valued};
 
 /// Decoded data a viewer keeps by default: one step in on a synthetic hour at 100k pairs a second,
 /// `around` decodes about 80 MB.
@@ -77,7 +73,6 @@ pub(crate) const RETRY: f64 = 3.0;
 
 /// What a recording was read as (`Viewer::read_as`): the viewer, which of its recordings, and the
 /// moves of that one's channels.
-#[cfg(feature = "decode")]
 pub(crate) type ReadAs = (u64, u64, Vec<(usize, i64)>);
 
 /// How a viewer reads its recording. A host builds one with `default` and sets its fields:
@@ -483,7 +478,6 @@ pub(crate) struct Slot {
     /// What a card shows of the channels around its item.
     #[cfg(feature = "decode")]
     arounds: aside::Aside<around::Ask>,
-    #[cfg(feature = "decode")]
     pictures: aside::Aside<picture::Ask>,
     #[cfg(feature = "article")]
     figures: aside::Aside<figures::Ask>,
@@ -532,7 +526,6 @@ impl Slot {
             self.smalls.due_in(),
             #[cfg(feature = "decode")]
             self.arounds.due_in(),
-            #[cfg(feature = "decode")]
             self.pictures.due_in(),
             #[cfg(feature = "article")]
             self.figures.due_in(),
@@ -563,11 +556,11 @@ impl Slot {
         self.seeks.cancel();
         cancel(self.running.as_ref());
         self.fold.cancel();
+        self.pictures.cancel();
         #[cfg(feature = "decode")]
         {
             self.smalls.cancel();
             self.arounds.cancel();
-            self.pictures.cancel();
         }
         #[cfg(feature = "article")]
         self.figures.cancel();
@@ -900,7 +893,6 @@ impl Viewer {
                 smalls: Default::default(),
                 #[cfg(feature = "decode")]
                 arounds: Default::default(),
-                #[cfg(feature = "decode")]
                 pictures: Default::default(),
                 #[cfg(feature = "article")]
                 figures: Default::default(),
@@ -1152,11 +1144,11 @@ impl Viewer {
         slot.asked = Some(moves.clone());
         slot.moving = Some(moves);
         slot.seeks.cancel();
+        slot.pictures.cancel();
         #[cfg(feature = "decode")]
         {
             slot.smalls.cancel();
             slot.arounds.cancel();
-            slot.pictures.cancel();
         }
         #[cfg(feature = "article")]
         slot.figures.cancel();
@@ -1305,7 +1297,6 @@ impl Viewer {
 
     /// What tells the recording read now from one with its channels moved otherwise, or another in
     /// its place: what was read of one says nothing of the other.
-    #[cfg(feature = "decode")]
     pub(crate) fn read_as(&self) -> ReadAs {
         let slot = self.shared.slot();
         (self.id, slot.replaced, slot.moves.to_vec())
@@ -1507,7 +1498,6 @@ fn answer(shared: &Shared) {
                     slot = aside::aside_job::<small::Ask>(shared, slot);
                     continue;
                 }
-                #[cfg(feature = "decode")]
                 if slot.pictures.waits() {
                     slot = aside::aside_job::<picture::Ask>(shared, slot);
                     continue;
@@ -1896,7 +1886,6 @@ mod tests {
             smalls: Default::default(),
             #[cfg(feature = "decode")]
             arounds: Default::default(),
-            #[cfg(feature = "decode")]
             pictures: Default::default(),
             #[cfg(feature = "article")]
             figures: Default::default(),

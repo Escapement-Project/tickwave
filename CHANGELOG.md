@@ -17,6 +17,11 @@
 - In the JSON of `edges` and `measure`, `recording.content_id` is `null` for a capture with channels that you
   didn't name.
 
+### The Rust crates
+
+- **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
+  be compared, and one `Pictures` can draw from several viewers.
+
 ## v0.5.0
 
 ### Both viewers

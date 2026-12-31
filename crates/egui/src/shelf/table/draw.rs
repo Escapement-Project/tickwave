@@ -413,7 +413,8 @@ impl Table {
         let range = line.whole.and_then(|whole| whole.range);
         let info = &on.scene.facts.channels[line.channel];
         let scale = range.and_then(|range| rounded(range, step(info)));
-        let changed = Look::takes(&mut line.look, ui, rect, (scale, paint.p));
+        let ends = scale.map(|s| (s.lo, s.hi));
+        let changed = Look::takes(&mut line.look, ui, rect, (ends, paint.p));
         let (Some(Got { of, is, .. }), Some(look)) = (&mut line.trace, &line.look) else {
             return;
         };

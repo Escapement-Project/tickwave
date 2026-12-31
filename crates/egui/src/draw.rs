@@ -4,7 +4,6 @@ use std::ops::Range;
 
 use egui::epaint::{CircleShape, PathShape, Tessellator};
 use egui::{Align2, Color32, FontId, Mesh, Pos2, Rangef, Rect, Shape, Stroke, Ui, pos2};
-#[cfg(feature = "decode")]
 use escapement_tickwave_view::Answer;
 use escapement_tickwave_view::axis::{AxisTick, time_axis};
 use escapement_tickwave_view::columns::{
@@ -2561,7 +2560,6 @@ pub(crate) fn small_columns(ui: &Ui, columns: &[(Rect, f32)], p: &Palette) -> Op
 /// The trace beside a row of a list, or of what else happened on a card: channel `c` of `answer`
 /// over its window in `pen`, stretched across `rect`, an analog one's from the least to the greatest
 /// value of `scale`, or with none of its own.
-#[cfg(feature = "decode")]
 pub(crate) fn small_trace(
     ui: &Ui,
     rect: Rect,
@@ -2601,7 +2599,6 @@ pub(crate) fn small_trace(
 
 /// `scale` with the room over and under it for a line as `wide`: the frame of a small trace is over
 /// the line at either end.
-#[cfg(feature = "decode")]
 fn cleared(rect: Rect, (lo, hi): (f64, f64), wide: f32) -> (f64, f64) {
     let clear = 1.0 + wide / 2.0;
     let by = (hi - lo) * f64::from(clear / (rect.height() - 2.0 * clear).max(1.0));
@@ -2618,7 +2615,6 @@ pub(crate) fn small_height(rect: Rect, scale: (f64, f64), value: f64, p: &Palett
 
 /// The wire that is channel `c` of `answer`, as `small_trace`, each of its stretches `cut` in its
 /// pen: with each shape, what it is clipped to.
-#[cfg(feature = "decode")]
 pub(crate) fn driven_trace(
     ui: &Ui,
     rect: Rect,
