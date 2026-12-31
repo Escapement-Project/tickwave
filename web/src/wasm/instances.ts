@@ -7,7 +7,7 @@ import { instance } from "../../../crates/wasm/pkg/instance.js";
 type Exports = ReturnType<typeof instance>;
 
 /** What the worker calls of an instance. */
-export interface WasmApi extends Pick<Exports, "footerStart" | "cutOff" | "setCacheBytes" | "Recording"> {
+export interface WasmApi extends Pick<Exports, "footerStart" | "cutOff" | "setCacheBytes" | "shownNames" | "Recording"> {
   /** How much memory the instance has grown to, in bytes. */
   memory(): number;
 }
@@ -17,9 +17,9 @@ export type Module = () => WasmApi;
 
 /** The instances of a compiled module. */
 export const instances = (module: WebAssembly.Module): Module => () => {
-  const { initSync, footerStart, cutOff, setCacheBytes, Recording } = instance();
+  const { initSync, footerStart, cutOff, setCacheBytes, shownNames, Recording } = instance();
   const { memory } = initSync({ module });
-  return { footerStart, cutOff, setCacheBytes, Recording, memory: () => memory.buffer.byteLength };
+  return { footerStart, cutOff, setCacheBytes, shownNames, Recording, memory: () => memory.buffer.byteLength };
 };
 
 /** Whether `e` came of a fault inside the module, which leaves its instance in no state to be asked

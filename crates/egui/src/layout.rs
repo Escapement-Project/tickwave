@@ -9,7 +9,7 @@ use escapement_tickwave_view::overlay::Overlay;
 use crate::column::Placed;
 use crate::rows::Row;
 use crate::state::{Kept, ShapeState};
-use crate::viewer::Facts;
+use crate::viewer::{Facts, Viewer};
 
 pub(crate) const AXIS_HEIGHT: f32 = 24.0;
 /// Room above and below the key's labels.
@@ -313,11 +313,76 @@ pub(crate) fn row_label<'n>(o: &Overlay, names: impl IntoIterator<Item = &'n str
     }
 }
 
-/// Channel `c`'s name as the rows show it: the one `names` gives it, else the recording's.
-pub(crate) fn shown_name<'n>(names: &[(usize, &'n str)], facts: &'n Facts, c: usize) -> &'n str {
+/// Channel `c`'s whole name, as a screen reader has it and as it is copied: the one `names` gives it,
+/// else the recording's.
+pub(crate) fn whole_name<'n>(names: &[(usize, &'n str)], facts: &'n Facts, c: usize) -> &'n str {
     match names.iter().find(|n| n.0 == c) {
         Some(&(_, name)) => name,
         None => facts.channels.get(c).map_or("", |i| i.name.as_str()),
+    }
+}
+
+/// Channel `c`'s name as a view draws it: its whole one, but without the scopes that the recording's
+/// channels share where `names` gives it none, nor another the same.
+pub(crate) fn shown_name<'n>(names: &[(usize, &'n str)], facts: &'n Facts, c: usize) -> &'n str {
+    match facts.shown.get(c) {
+        Some(short) if !names.iter().any(|(of, name)| *of == c || name == short) => short,
+        _ => whole_name(names, facts, c),
+    }
+}
+
+/// `shown_name` or `whole_name`.
+pub(crate) type NameBy = for<'n> fn(&[(usize, &'n str)], &'n Facts, usize) -> &'n str;
+
+/// A channel's name both ways: `shown` as the viewer draws it, without the scopes that the recording's
+/// channels share, and the `whole` one, for what is copied, saved or read out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Name<'n> {
+    pub shown: &'n str,
+    pub whole: &'n str,
+}
+
+impl<'n> Name<'n> {
+    pub(crate) fn of(names: &[(usize, &'n str)], facts: &'n Facts, c: usize) -> Self {
+        Self {
+            shown: shown_name(names, facts, c),
+            whole: whole_name(names, facts, c),
+        }
+    }
+
+    /// Whether the one shown leaves something out.
+    pub fn is_short(&self) -> bool {
+        self.shown != self.whole
+    }
+}
+
+/// The name of each channel of a recording (`Viewer::names`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names(Vec<[String; 2]>);
+
+impl Names {
+    pub(crate) fn new(names: &[(usize, &str)], facts: &Facts) -> Self {
+        let of = |c| Name::of(names, facts, c);
+        let both = |n: Name<'_>| [n.shown, n.whole].map(str::to_owned);
+        Self((0..facts.channels.len()).map(of).map(both).collect())
+    }
+
+    /// Channel `c`'s, empty where there is none.
+    pub fn of(&self, c: usize) -> Name<'_> {
+        let [shown, whole] = self
+            .0
+            .get(c)
+            .map_or(["", ""], |n| n.each_ref().map(|n| &**n));
+        Name { shown, whole }
+    }
+}
+
+impl Viewer {
+    /// What each channel is called, for words of a host's own beside a graph that has the same `given`
+    /// ones (`Graph::names`).
+    pub fn names(&self, given: &[(usize, &str)]) -> Names {
+        Names::new(given, &self.facts())
     }
 }
 

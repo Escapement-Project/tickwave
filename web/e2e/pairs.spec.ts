@@ -536,7 +536,7 @@ test("the sentence keeps to one line in the list's head beside a card, however l
   const { view } = await open(page, info);
   await view.evaluate((v) => void ((v as unknown as { names: Record<string, string> }).names = { REQ: "sensor-board/top.REQUEST", ACK: "second-board/top.HANDLER" }));
   await openList(view, "pairs");
-  await ask(view, 0, { wire: "sensor-board/top.REQUEST" });
+  await expect(inHead(view, "wire 0")).toHaveAttribute("title", "sensor-board/top.REQUEST");
   await ask(view, 1, { wire: "second-board/top.HANDLER" });
   await expect.poll(() => says(view)).toBe("all 38");
   /** Each part's middle, from the middle of the list's head, and how far the last goes past the head's buttons. */
@@ -777,6 +777,19 @@ for (const width of [320, 390])
     await ask(view, 0, { wire: "REQ" });
     await ask(view, 1, { wire: "ACK" });
     await expect.poll(() => says(view)).toBe("the first 10,000 of 10,050");
+    // The count is the same for the question before, which has one wire.
+    const wire = list(view).locator(".beside select");
+    await expect(wire).toHaveValue("-1");
+    // What it says may be cut short here: that leaves none of the room the whole words have.
+    expect(await wire.evaluate((s: HTMLSelectElement) => {
+      const [own, was] = [s.selectedOptions[0], s.offsetWidth];
+      const [cut, style] = [own.text, s.style.cssText];
+      own.text = "both wires";
+      s.style.cssText = "";
+      const whole = s.offsetWidth;
+      [own.text, s.style.cssText] = [cut, style];
+      return was - whole;
+    })).toBe(0);
     /** The controls' places and the rows' in the list, as the page may scroll. */
     const at = () => list(view).evaluate((l) => {
       const from = l.getBoundingClientRect();

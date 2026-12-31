@@ -6,7 +6,8 @@
 import { idFrom } from "../note-id.ts";
 import { swatch, type Look, type Role } from "../roles.ts";
 import { Ask, ASK_CSS } from "./ask.ts";
-import { el } from "./dom.ts";
+import type { Name } from "../render/names.ts";
+import { cutChosen, el, optionOf } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { NoteFigures, NOTE_FIGURES_CSS } from "./note-figures.ts";
 import { NoteRole, NOTE_ROLE_CSS } from "./note-role.ts";
@@ -31,7 +32,7 @@ export type Written = Omit<WrittenNote, "start" | "end">;
 export interface NoteFormHost {
   time(tick: number): string;
   /** The recording's channels, by their names in it and as they're shown. */
-  channels(): readonly { readonly name: string; readonly says: string; readonly digital: boolean }[];
+  channels(): readonly { readonly name: string; readonly says: Name; readonly digital: boolean }[];
   roles(): readonly Role[];
   look(role: string | Role): { readonly look: Look; readonly line: number } | null;
   /** The kinds the notes there are have. */
@@ -77,7 +78,7 @@ export const NOTE_FORM_CSS = `
 .card .of-form ::placeholder { color: var(--ink-2, GrayText); opacity: 1; }
 .card .of-form .label { height: 38px; font-size: 16px; font-weight: 500; }
 .card .of-form textarea { height: 58px; font-size: 14px; line-height: 19px; resize: vertical; }
-.card .of-form .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.card .of-form .chips { display: flex; flex-wrap: wrap; min-width: 0; gap: 5px; align-items: center; }
 .card .of-form .chip { position: relative; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-height: 0; height: 24px; margin: 0; padding: 0 9px; border: 1px solid var(--hair, GrayText); border-radius: 20px; background: none; font-size: 12.5px; line-height: 18px; font-weight: 500; cursor: pointer; }
 .card .of-form .chip:hover { background: var(--wash, transparent); }
 .card .of-form .chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
@@ -381,7 +382,9 @@ export class NoteForm {
     for (const c of this.#host.channels()) {
       const box = this.#on.get(c.name)!;
       box.addEventListener("change", () => this.#channelsChanged());
-      on.append(chip(box, c.says, c.says === c.name ? "" : c.name));
+      const { shown, whole } = c.says;
+      on.append(chip(box, shown, shown === c.name ? "" : c.name));
+      if (whole !== shown) box.ariaLabel = whole;
     }
     this.#kind.value = note.kind;
     this.#kind.setAttribute("aria-label", "Kind");
@@ -429,7 +432,7 @@ export class NoteForm {
     this.#paint.append(el("span", "quiet"), chips, this.#role.el);
     const wires = this.#host.channels().filter((c) => c.digital);
     this.#wire.setAttribute("aria-label", "Of which wire");
-    this.#wire.append(...wires.map((c) => new Option(c.says, c.name)));
+    this.#wire.append(...wires.map((c) => optionOf(c.says, c.name)));
     const of = note.measure?.channel;
     if (of !== undefined && !wires.some((c) => c.name === of)) this.#wire.append(new Option(of, of));
     if (of !== undefined) this.#wire.value = of;
@@ -528,8 +531,10 @@ export class NoteForm {
 
   #sayPaint(): void {
     const on = this.channels;
-    const says = this.#host.channels().filter((c) => on.includes(c.name)).map((c) => c.says);
-    this.#paint.firstElementChild!.textContent = says.length === 0 ? "who drives the wires" : `who drives ${says.join(", ")}`;
+    const names = this.#host.channels().filter((c) => on.includes(c.name)).map((c) => c.says);
+    const says = (is: keyof Name) => (names.length === 0 ? "who drives the wires" : `who drives ${names.map((n) => n[is]).join(", ")}`);
+    const words = this.#paint.firstElementChild as HTMLElement;
+    [words.textContent, words.title] = [says("shown"), says("shown") === says("whole") ? "" : says("whole")];
     for (const c of this.#paint.querySelectorAll<HTMLButtonElement>("[data-paint]")) c.setAttribute("aria-pressed", String(c.dataset.paint === this.#pressed));
   }
 
@@ -548,6 +553,7 @@ export class NoteForm {
   #figuresChanged(): void {
     const first = this.#host.channels().find((c) => c.digital && this.#on.get(c.name)!.checked);
     if (!this.#wireChosen && first) this.#wire.value = first.name;
+    cutChosen(this.#wire);
     this.#sayFigures();
     if (this.#rest.hidden || this.#figures.hidden) return;
     if (this.#reading) this.#readAgain = true;

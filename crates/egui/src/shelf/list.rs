@@ -706,15 +706,7 @@ impl Boxed<'_> {
             (Some(_), [one]) => one.value(w.span.start, scene),
             _ => None,
         };
-        let named = match (&value, w.waits) {
-            (_, true) => format!("{}, not found yet", w.row.line().trim_start()),
-            (Some(value), _) => format!("{}  {value}", w.row.line()),
-            (None, _) => w.row.line(),
-        };
-        let named = match &w.past {
-            Some(over) => format!("{named}, {over}"),
-            None => named,
-        };
+        let named = w.said(value.as_deref());
         response.widget_info(|| WidgetInfo::labeled(Role::ListBoxOption, true, named.trim()));
         (ui.ctx()).accesskit_node_builder(response.id, |n| n.set_selected(selected));
         if response.hovered() {
@@ -756,7 +748,8 @@ impl Boxed<'_> {
             _ => ink.words,
         };
         let font = if w.figure { figures.clone() } else { labels };
-        let mut job = LayoutJob::simple_singleline(w.row.label.clone(), font, words);
+        let says = w.short.as_ref().unwrap_or(&w.row.label);
+        let mut job = LayoutJob::simple_singleline(says.clone(), font, words);
         job.wrap = TextWrapping::truncate_at_width((ends - x(at.words).x).max(0.0));
         let label = painter.layout_job(job);
         painter.galley(x(at.words) - vec2(0.0, label.size().y / 2.0), label, words);
@@ -768,7 +761,10 @@ impl Boxed<'_> {
             let at = rect.with_min_x(left + from).with_max_x(left + to);
             trace::draw(ui, at, traces, (&w.span, scene));
         }
-        response
+        match w.short {
+            Some(_) => response.on_hover_text(&w.row.label),
+            None => response,
+        }
     }
 }
 

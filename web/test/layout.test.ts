@@ -4,15 +4,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { elideName, fitName, isPath, leastRoom, unscoped } from "../src/render/fit.ts";
+import { elideName, fitName, isPath, leastRoom } from "../src/render/fit.ts";
 import { timeAxis } from "../src/render/axis.ts";
 import { ratio, runTable } from "./tables.ts";
 
 const measure = (s: string) => s.length * 6;
 
 test("a path through a simulator's scopes keeps its end, and is known by its letters", () => {
-  const { paths, names, lists } = JSON.parse(readFileSync(new URL("../../testdata/view/names.json", import.meta.url), "utf8")) as { paths: string[]; names: string[]; lists: [string[], string[]][] };
-  for (const [all, listed] of lists) assert.deepEqual(unscoped(all), listed);
+  const { paths, names } = JSON.parse(readFileSync(new URL("../../testdata/view/names.json", import.meta.url), "utf8")) as { paths: string[]; names: string[] };
   assert.deepEqual([...paths, ...names].filter(isPath), paths);
   // Ten characters: nine and the ellipsis.
   assert.equal(elideName("top.board.i2c.scl", 60, measure), "…d.i2c.scl");

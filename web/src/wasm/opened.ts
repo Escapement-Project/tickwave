@@ -31,6 +31,7 @@ import {
   type SourceHeader,
   type SpanStatistics,
   type Swings,
+  workedOut,
 } from "../source.ts";
 import type { Analysis, Called, CoreAnnotation, DeclaredOverlay, DeclaredPersistence, StoredView, Waiting } from "../annotations.ts";
 import type { Role } from "../roles.ts";
@@ -411,7 +412,7 @@ export class Opened implements Tenant {
   readonly #starts: number[];
 
   private constructor(module: Module, awake: Awake, footer: Footer, bytes: Bytes) {
-    const { rec } = awake;
+    const { rec, api } = awake;
     [this.#module, this.#footer, this.#awake] = [module, footer, awake];
     this.#reader = this.#readerOf(bytes);
     this.#bytes = bytes;
@@ -526,6 +527,7 @@ export class Opened implements Tenant {
       timebase,
       length: h.length,
       channels,
+      shown: api.shownNames(channels.map((c) => c.name), Uint32Array.from(workedOut(channels))),
       bytes: footer.size,
       contentId: h.content_id,
       sources: h.sources,

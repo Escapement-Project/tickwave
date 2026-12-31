@@ -728,7 +728,7 @@ impl Table {
             let notes = [Some(line.note.clone()), clock];
             let notes = notes.into_iter().flatten().filter(|s| !s.is_empty());
             Some(Row {
-                name: on.scene.channel(line.channel),
+                name: on.scene.whole(line.channel),
                 channel: on.info(line),
                 cells: &line.cells,
                 note: notes.collect::<Vec<_>>().join("; "),
@@ -745,7 +745,7 @@ impl Table {
         });
         let timed: Vec<_> = timed.collect();
         let swings = timed.iter().map(|(line, cells, note)| Row {
-            name: on.scene.channel(line.channel),
+            name: on.scene.whole(line.channel),
             channel: on.info(line),
             cells,
             note: note.clone(),

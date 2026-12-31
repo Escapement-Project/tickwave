@@ -33,7 +33,6 @@ mod taking;
 mod worked_out;
 mod writing;
 
-use std::borrow::Cow;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,9 +48,10 @@ use escapement_tickwave_egui::view::format::model::Ratio;
 use escapement_tickwave_egui::view::format::record::MAX_BUNDLE;
 use escapement_tickwave_egui::view::{ChannelInfo, ChannelKind, Error, Recording, time};
 use escapement_tickwave_egui::{
-    Cursors, Graph, Lengths, Notes, Overview, Palette, ShapeChange, Shown, ViewState, Viewer,
-    ViewerOptions, Wheel, Window, Y,
+    Cursors, Graph, Lengths, Names, Notes, Overview, Palette, ShapeChange, Shown, ViewState,
+    Viewer, ViewerOptions, Wheel, Window, Y,
 };
+use escapement_tickwave_present::persistence::By;
 use escapement_tickwave_present::trail::Trail;
 use escapement_tickwave_render::{Ask, Unfold};
 
@@ -1106,6 +1106,7 @@ impl Capture {
     /// Has the rows be `shaping`'s table.
     fn shape(&mut self, mut shaping: Shaping) {
         shaping.edges = self.edges();
+        shaping.names = self.viewer.names(&[]);
         for c in (0..self.channels.len()).filter(|&c| !shaping.holds(c)) {
             self.rows.set(c, false);
         }
@@ -1711,9 +1712,11 @@ impl Capture {
         }
         let open = self.decoding.opener(&self.source, &self.annotating.viewed);
         let shaping = self.stage.shaping();
-        let names = shaping.map(Shaping::names).unwrap_or_default();
+        let names = self.names();
+        let called = |c: usize| (c, names.of(c).shown.to_owned());
+        let names = (0..self.channels.len()).map(called).collect();
         let lays = &self.folding.lays;
-        let shows = match lays.table().zip(lays.said()) {
+        let shows = match lays.table().zip(lays.said(By::Shown)) {
             Some((table, says)) => Shows::Persistence(Box::new(table.clone()), says, names),
             None => {
                 let away = self.left_out();
@@ -1745,17 +1748,11 @@ impl Capture {
         })
     }
 
-    /// The recording's channels under the names their rows show: a name typed for one counts before
-    /// Save writes it.
-    fn named(&self) -> Cow<'_, [ChannelInfo]> {
+    /// What each channel's row says it is called: a name typed for one counts before Save writes it.
+    fn names(&self) -> Names {
         let typed = self.stage.shaping().map(Shaping::names).unwrap_or_default();
-        let mut channels = Cow::Borrowed(&self.channels[..]);
-        for (c, name) in typed {
-            if channels[c].name != name {
-                channels.to_mut()[c].name = name;
-            }
-        }
-        channels
+        let typed: Vec<_> = typed.iter().map(|(c, name)| (*c, name.as_str())).collect();
+        self.viewer.names(&typed)
     }
 }
 

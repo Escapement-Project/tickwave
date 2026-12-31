@@ -3,11 +3,14 @@
 // is open the channel has ends of its own to drag in the view.
 
 import { Sheet } from "../web/src/elements/sheet.ts";
+import type { Name } from "../web/src/render/names.ts";
 import type { Row } from "./taking.ts";
 
 export interface ChannelSheetHost {
   /** The channel whose ends stand in its row, null for none. */
   cut(key: string | null): void;
+  /** What the channel's own name shows as. */
+  own(row: Row): Name;
   /** What the channel is, and its unit now. */
   about(row: Row): string;
   /** Takes away a channel worked out here, unless another is worked out from it. */
@@ -54,8 +57,9 @@ export class ChannelSheet {
 
   #fill(): void {
     const row = this.#row!;
-    this.#title.textContent = row.own;
-    this.#about.textContent = this.#host.about(row);
+    const { shown, whole } = this.#host.own(row);
+    this.#title.textContent = shown;
+    this.#about.replaceChildren(...(shown === whole ? [] : [whole, document.createElement("br")]), this.#host.about(row));
     if (row.times) this.#fields.replaceChildren(row.times.el, ...(row.typedUnit ? [unitOf(row.typedUnit)] : []));
     else {
       const remove = Object.assign(document.createElement("button"), { type: "button", className: "button", textContent: "Remove", ariaLabel: `Remove ${row.key}` });

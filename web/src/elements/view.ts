@@ -15,6 +15,7 @@ import { findEdge, knownSpan } from "../probe.ts";
 import { Prober } from "../prober.ts";
 import { lowerBound } from "../search.ts";
 import { channelIndex, channelIndices, EASE_MS, Plot, type Hit, type Row, type RowRange } from "../render/plot.ts";
+import { Names } from "../render/names.ts";
 import type { Track } from "../render/track.ts";
 import type { ValueRange } from "../render/scale.ts";
 import { moveEach, overlaysIn } from "../render/overlay.ts";
@@ -777,8 +778,8 @@ export class TickwaveView extends TickwaveElement {
       decode: () => this.#decoding.decode,
       shaped: () => this.#editor.shaped.length > 0,
       table: (id) => this.#lays.table(id),
-      called: (table) => table.label ?? this.#lays.every(table.anchor),
-      shownName: (name) => this.#plot.shownName({ name }),
+      called: (table) => table.label ?? this.#lays.every(table.anchor, true),
+      nameOf: (name) => this.#plot.names.of(name),
       looked: (around) => this.#lays.looked(around),
       dragged: () => this.#tools?.strip.held === true,
       fitKey: () => this.#folds.fit() && this.#persistence.sized(),
@@ -817,8 +818,8 @@ export class TickwaveView extends TickwaveElement {
       notes: () => this.#loaded?.annotations.list ?? [],
       readNotes: () => this.#readNotes(),
       decode: () => this.#decoding.decode,
-      shownName: (name) => this.#plot.shownName({ name }),
-      called: (table, several) => this.#calledIn(table, several),
+      nameOf: (name) => this.#plot.names.of(name),
+      called: (table, several, whole) => this.#calledIn(table, several, whole),
       shown: () => this.#persistence.id,
       show: (id) => this.#showPersistence(id),
       moved: () => {
@@ -1028,17 +1029,18 @@ export class TickwaveView extends TickwaveElement {
    * the sidecar's annotations, the decoders' inputs and the events keep the recorded name, but for
    * `tickwave-summary`, which gives the summary's facts, and `persistences` and
    * `tickwave-persistences`, whose labels name channels as shown. A name left empty, or set to the
-   * recorded one, shows the recorded one.
+   * recorded one, takes the name given away: the channel shows without the scopes that all of its
+   * recording's share.
    */
   get names(): Record<string, string> {
-    return Object.fromEntries(this.#plot.shownNames);
+    return Object.fromEntries(this.#plot.names.given);
   }
 
   set names(v: Record<string, string>) {
-    const shown = new Map(Object.entries(v || {}).filter(([k, n]) => typeof n === "string" && n !== "" && n !== k));
-    const was = this.#plot.shownNames;
-    if (shown.size === was.size && [...shown].every(([k, n]) => was.get(k) === n)) return;
-    this.#plot.shownNames = shown;
+    const { names } = this.#plot;
+    const given = new Map(Object.entries(v || {}).filter(([k, n]) => typeof n === "string" && n !== "" && n !== k));
+    if (given.size === names.given.size && [...given].every(([k, n]) => names.given.get(k) === n)) return;
+    names.given = given;
     this.#renderSummary();
     this.#tools?.setup.decoders.refresh();
     this.#decoding.namesChanged();
@@ -1480,8 +1482,10 @@ export class TickwaveView extends TickwaveElement {
     const pending = info !== null && this.#storedPending(src, info);
     const read = this.#storedRead?.key === this.#storedKey(src) ? this.#storedRead.view : null;
     const stored = this.#loaded?.annotations.declared.view ?? read;
-    const facts = info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsOpened(stored)).indices, this.#plot.shownNames) : [];
-    const factsText = facts.map(([, text]) => text).join("; ");
+    const names = new Names(info, this.#plot.names.given);
+    const factsBy = (named: ReadonlyMap<string, string>) => (info && !pending ? summaryFacts(info, channelIndices(info, this.#channelsOpened(stored)).indices, named) : []);
+    const facts = factsBy(names.shown);
+    const [factsText, wholeFacts] = [facts, factsBy(names.given)].map((f) => f.map(([, text]) => text).join("; "));
     // Only when they change: new fallback text in a slot with nothing assigned is a slotchange,
     // which renders the summary again.
     if (this.#titleSlot.textContent !== title) this.#titleSlot.textContent = title;
@@ -1490,6 +1494,7 @@ export class TickwaveView extends TickwaveElement {
         ...facts.flatMap(([name, text], i) => [...(i > 0 ? [part("fact-separator", "; ")] : []), part(`fact ${name}`, text)]),
       );
     }
+    this.#factsSlot.parentElement!.title = wholeFacts === factsText ? "" : wholeFacts;
     const pageTitle = slotted(this.#titleSlot);
     // A page with several views has several of these buttons: each names its recording.
     this.#toggle.setAttribute("aria-label", `${action} ${pageTitle ?? title}`);
@@ -1499,11 +1504,12 @@ export class TickwaveView extends TickwaveElement {
       return;
     }
     let matches = true;
-    for (const [what, page, own] of [
-      ["title", pageTitle, whole],
-      ["facts", slotted(this.#factsSlot), factsText],
+    // A page may write its channels' names whole as well.
+    for (const [what, page, own, other] of [
+      ["title", pageTitle, whole, whole],
+      ["facts", slotted(this.#factsSlot), factsText, wholeFacts],
     ] as const) {
-      if (page === null || page === collapse(own)) continue;
+      if (page === null || page === collapse(own) || page === collapse(other)) continue;
       matches = false;
       const warning = `tickwave-view${this.id ? `#${this.id}` : ""} src="${this.getAttribute("src")}": the page's ${what} "${page}" ${what === "title" ? "differs" : "differ"} from the recording's, "${shownTitle(own)}"`;
       if (!this.#warned.has(warning)) {
@@ -1705,16 +1711,21 @@ export class TickwaveView extends TickwaveElement {
   }
 
   /** What view `table` is taken at: "every rise of SCL", or `several`, "SCL rises". */
-  #calledIn(table: DeclaredPersistence, several: boolean): string {
-    return this.#takenAt(table, several) ?? tableLabel(table, (channel) => this.#plot.shownName({ name: channel }));
+  #calledIn(table: DeclaredPersistence, several: boolean, whole = false): string {
+    return this.#takenAt(table, several, whole) ?? tableLabel(table, (channel) => this.#nameAs(channel, whole));
   }
 
-  /** The same, or null of one whose page has its own loader: for that there are no words. */
-  #takenAt(table: DeclaredPersistence, several: boolean): string | null {
+  /** What the channel recorded as `name` is called, as it shows or `whole`. */
+  #nameAs(name: string, whole: boolean): string {
+    return this.#plot.names.of(name)[whole ? "whole" : "shown"];
+  }
+
+  /** What `#calledIn` says, or null of one whose page has its own loader: for that there are no words. */
+  #takenAt(table: DeclaredPersistence, several: boolean, whole = false): string | null {
     const { persistences, called } = this.#loaded!.annotations.declared;
     const said = called[persistences.indexOf(table)]?.[several ? 2 : 0];
     const channel = table.anchor.by === "edge" ? table.anchor.channel : "";
-    return said?.replace("\ufffc", () => this.#plot.shownName({ name: channel })) ?? null;
+    return said?.replace("\ufffc", () => this.#nameAs(channel, whole)) ?? null;
   }
 
   /** What lays every rise of channel `c` over the others, or every fall where the edge nearest the
@@ -2184,7 +2195,7 @@ export class TickwaveView extends TickwaveElement {
       s.classList.toggle("fitted", this.#valuesFit);
       const keys = this.#valuesFit ? "" : " Up and down move it, plus and minus zoom it, Enter fits it to what the view shows, and again goes back, Home shows the whole range.";
       const says = this.#scaleSays(r);
-      s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r)}${says ? `, ${says}` : ""}.${keys}`);
+      s.setAttribute("aria-label", `Scale of ${this.#plot.rowName(r).whole}${says ? `, ${says}` : ""}.${keys}`);
     });
     for (const s of this.#scales.splice(l.rows.length)) s?.remove();
   }
@@ -2201,7 +2212,7 @@ export class TickwaveView extends TickwaveElement {
     return o.traces
       .flatMap((t) => {
         const said = t.range && labels(t.range, unit(t.track));
-        return said ? [`${this.#plot.shownName(t.track.channel)} ${said}`] : [];
+        return said ? [`${this.#plot.wholeName(t.track.channel)} ${said}`] : [];
       })
       .join(", ");
   }
@@ -2920,13 +2931,13 @@ export class TickwaveView extends TickwaveElement {
       fail: (e) => this.fail(e),
     };
     const offer = new LayOffer({ lays: this.#lays, pictures: new LayPictures(pictured), fail: (e) => this.fail(e) });
-    const line = new LaysLine(this.#lays, (name) => this.#plot.shownName({ name }));
+    const line = new LaysLine(this.#lays, (name) => this.#plot.names.of(name));
     const laidRows = new LaysRows(this.#lays, {
       root: this.root,
       plotBox: this.#plotBox,
       pictures: new LayPictures(pictured),
       plot: () => this.#persistence.plot,
-      shownName: (name) => this.#plot.shownName({ name }),
+      nameOf: (name) => this.#plot.names.of(name),
     });
     this.#crosses.append(laidRows.crosses);
     // What sets views up is on its way before the press.
@@ -3124,7 +3135,7 @@ export class TickwaveView extends TickwaveElement {
       beside: () => {
         const { palette } = this.#plot;
         const l = this.#loaded;
-        return l && palette && { source: l.source, info: l.info, palette, name: (i) => this.#plot.shownName(l.info.channels[i]) };
+        return l && palette && { source: l.source, info: l.info, palette, name: (i) => this.#plot.names.of(l.info.channels[i].name) };
       },
       notes: () => (this.#loaded ? this.#decoding.annotationsOf(this.#loaded).list : []),
       readNotes: () => this.#readNotes(),
@@ -3136,7 +3147,7 @@ export class TickwaveView extends TickwaveElement {
       editNote: (id) => this.#tools?.writer.edit(id),
       removeNote: (id) => void this.#tools?.writer.remove(id),
       leaving: (then) => this.#leaving(then),
-      channels: () => (info()?.channels ?? []).map((c) => this.#plot.shownName(c)),
+      channels: () => (info()?.channels ?? []).map((c) => this.#plot.names.of(c.name)),
       selected: () => this.#decoding.selectedFull,
       noted: () => (shelf.noted ? this.#plot.focus : null),
       goToNote: (id) => this.#openNote(id),
@@ -3150,7 +3161,7 @@ export class TickwaveView extends TickwaveElement {
       marksName: () => (this.selection ? "A to B" : this.#plot.cursors.a !== null ? "At A" : null),
       pairs: {
         loaded: () => this.#loaded,
-        name: (i) => this.#plot.shownName(info()!.channels[i]),
+        name: (i) => this.#plot.names.of(info()!.channels[i].name),
         drawn: () => this.#digital.map((t) => t.index),
         pointed: () => this.#pointedWire(),
         shape: () => {
@@ -3202,7 +3213,7 @@ export class TickwaveView extends TickwaveElement {
       wiresOf: (k) => this.#decoding.wiresOf(k),
       shelf: () => shelf,
       time: (tick) => formatInterval(tick, this.#loaded!.info.timebase, readingStep(this.#loaded!.info)),
-      shownName: (name) => this.#plot.shownNames.get(name) ?? name,
+      nameOf: (name) => this.#plot.names.of(name),
       look: (role) => {
         const look = typeof role === "string" ? this.#plot.lookOf(role) : roleLook(this.#plot.palette!, [role], role.name);
         return look && { look, line: this.#plot.palette!.lineWeight };

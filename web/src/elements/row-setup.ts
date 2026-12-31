@@ -89,7 +89,7 @@ export class RowSetup {
       cannot: () => decoding.cannot,
       rank,
       load: loadDecoders,
-      names: () => plot.shownNames,
+      names: plot.names,
       hidden: () => hidden.names,
       show: (...names) => hidden.show(...names),
       hiddenDecoders: () => {
@@ -111,7 +111,7 @@ export class RowSetup {
     });
     this.#channel = new ChannelForm({
       row: (c) => this.#rowOf(c),
-      shownName: (c) => plot.shownName(c),
+      wholeName: (c) => plot.wholeName(c),
       edges: async (c) => {
         const l = host.loaded()!;
         return (await l.source.edgeCount?.(l.info.channels.indexOf(c), ...host.whole())) ?? null;
@@ -206,7 +206,7 @@ export class RowSetup {
     if (r.zoomed !== null) items.push({ label: fitWords(r.zoomed), run: () => r.fit(!r.zoomed) });
     const { lengths } = r;
     if (lengths) items.push({ label: lengthsWords(lengths.on), run: () => lengths.show(!lengths.on) });
-    items.push(...r.shares.map(({ label, run }) => ({ label, run })));
+    items.push(...r.shares.map(({ label, whole, run }) => ({ label, whole, run })));
     const lay = this.#host.lay(index, x);
     if (lay) items.push(lay);
     items.push(...placeEntries(r.place, () => {}));

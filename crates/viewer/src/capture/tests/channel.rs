@@ -29,8 +29,8 @@ impl Scene {
     }
 
     fn channel(&self, name: &str) -> usize {
-        let named = self.named();
-        named.iter().position(|c| c.name == name).expect(name)
+        let mut channels = self.channels.iter();
+        channels.position(|c| c.name == name).expect(name)
     }
 
     fn scale(&self, name: &str) -> Y {

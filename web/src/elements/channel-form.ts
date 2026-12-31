@@ -1,6 +1,7 @@
 // What a channel's name drops down in a recording that is saved: the whole of the channel drawn
 // small, what it is in, its scale, and its row's place among the others.
 
+import type { Name } from "../render/names.ts";
 import type { Channel } from "../source.ts";
 import { formatCount, formatValue } from "../readouts.ts";
 import { el } from "./dom.ts";
@@ -11,7 +12,7 @@ import { Sheet, putEntries } from "./sheet.ts";
 
 /** A row of the plot, which an overlay's channels share. */
 export interface ChannelRow {
-  readonly name: string;
+  readonly name: Name;
   readonly channels: readonly Channel[];
   /** Whether its scale is less than the whole of it; null where the reader can't set it. */
   readonly zoomed: boolean | null;
@@ -25,7 +26,7 @@ export interface ChannelRow {
   /** What it can share a row with, and what can be taken out of its. */
   readonly shares: readonly Shares[];
   /** What lays every rise of it over the others; null for a row of values. */
-  readonly lay: { readonly label: string; run(): void } | null;
+  readonly lay: { readonly label: string; readonly whole?: string; run(): void } | null;
   /** Null for the last row. */
   readonly hide: (() => void) | null;
   /** Null for a channel that is recorded. */
@@ -35,8 +36,8 @@ export interface ChannelRow {
 export interface ChannelFormHost {
   /** The row that `channel`, by its place in the recording, is drawn in, as it is now. */
   row(channel: number): ChannelRow | null;
-  /** What a channel shows under. */
-  shownName(channel: Channel): string;
+  /** What a channel is called, whole. */
+  wholeName(channel: Channel): string;
   /** How many edges the digital `channel` has in all; null where its recording can't say. */
   edges(channel: Channel): Promise<number | null>;
   pictured(): Pictured | null;
@@ -120,8 +121,8 @@ export class ChannelForm {
   #fill(): void {
     const row = this.#host.row(this.#channel);
     if (!row) return;
-    this.#title.textContent = row.name;
-    this.el.setAttribute("aria-label", `${row.name}: its scale and place`);
+    this.#title.textContent = row.name.shown;
+    this.el.setAttribute("aria-label", `${row.name.whole}: its scale and place`);
     this.#wholes.replaceChildren(...row.channels.map((c) => this.#whole(c, row)));
     this.#putEntries();
   }
@@ -139,7 +140,7 @@ export class ChannelForm {
         row.size![way]!();
         again();
       } })),
-      row.shares.map(({ icon, label, run }, i) => ({ id: `row-share-${i}`, icon, label, run: () => {
+      row.shares.map(({ icon, label, whole, run }, i) => ({ id: `row-share-${i}`, icon, label, whole, run: () => {
         this.#sheet.shut(true);
         run();
       } })),
@@ -147,7 +148,7 @@ export class ChannelForm {
         row.lengths!.show(!row.lengths!.on);
         again();
       } }],
-      row.lay === null ? [] : [{ id: "row-lay", icon: "fold", label: row.lay.label.replace("\n", " "), run: () => {
+      row.lay === null ? [] : [{ id: "row-lay", icon: "fold", label: row.lay.label.replace("\n", " "), whole: row.lay.whole?.replace("\n", " "), run: () => {
         this.#sheet.shut(true);
         row.lay!.run();
       } }],
@@ -173,8 +174,8 @@ export class ChannelForm {
     canvas.dataset.channel = c.name;
     canvas.setAttribute("aria-hidden", "true");
     const reach = el("div", "reach figures");
-    const shown = this.#host.shownName(c);
-    const said = [...(row.channels.length > 1 || shown !== row.name ? [shown] : []), ...(shown === c.name ? [] : [`recorded as ${c.name}`])].join(", ");
+    const whole = this.#host.wholeName(c);
+    const said = [...(row.channels.length > 1 || whole !== row.name.shown ? [whole] : []), ...(whole === c.name ? [] : [`recorded as ${c.name}`])].join(", ");
     if (said) box.append(el("p", "quiet", said));
     box.append(canvas, reach);
     if (c.kind === "digital") {

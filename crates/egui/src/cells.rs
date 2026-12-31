@@ -8,6 +8,7 @@ use egui::{
     Align2, AsIdSalt, Color32, FontId, Galley, Id, Painter, Pos2, Rangef, Rect, Response, Role,
     Sense, Stroke, StrokeKind, TextStyle, Ui, WidgetInfo, pos2, vec2,
 };
+use escapement_tickwave_look::names::is_path;
 
 use crate::column::{Moment, Placed};
 use crate::draw::{self, Frame};
@@ -69,37 +70,6 @@ pub(crate) fn cut(
     let galley = painter.layout_job(job);
     let was = galley.elided;
     (galley, was)
-}
-
-/// Whether `name` is a wire's path through a simulator's scopes, as `top.i2c.scl`: many of a recording
-/// then begin alike, and its end says which it is.
-pub(crate) fn is_path(name: &str) -> bool {
-    let begins = name.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '\\' | '$'));
-    let last = name.rsplit(['.', '/']).next().map_or(0, str::len);
-    begins && (1..name.len()).contains(&last) && !name.contains(char::is_whitespace)
-}
-
-/// How many bytes of each of `names` a list to choose from leaves out: the scopes that all of them share,
-/// where they are paths.
-#[cfg(any(feature = "decode", test))]
-pub(crate) fn scopes<'n>(names: impl Iterator<Item = &'n str> + Clone) -> usize {
-    let Some(first) = names.clone().next() else {
-        return 0;
-    };
-    if !names.clone().all(is_path) {
-        return 0;
-    }
-    let mut shared = first;
-    loop {
-        // As far as, and with, the last separator before the one before.
-        let Some(end) = shared[..shared.len().saturating_sub(1)].rfind(['.', '/']) else {
-            return 0;
-        };
-        shared = &first[..=end];
-        if names.clone().all(|name| name.starts_with(shared)) {
-            return shared.len();
-        }
-    }
 }
 
 /// A channel's `name` in `font`, cut to `width` with an ellipsis where it is wider, and whether it was
@@ -305,7 +275,7 @@ pub(crate) struct Presses {
 }
 
 impl Names<'_> {
-    /// Has the name of the row of `channels` at `at` be a button, where names are.
+    /// Has the name of the row of `channels` at `at` be a button, where names are, which says it whole.
     fn press(
         &self,
         ui: &Ui,
@@ -455,23 +425,24 @@ pub(crate) fn rows(
             key.paint(painter, p, pos2(from, y + given.under(line)), line);
             continue;
         }
+        let name = f.named(channel);
         let cell = Cell {
             rect,
             y,
             inset,
             folds: false,
             right,
-            name: f.name(channel),
+            name: name.shown,
             ink,
             quiet: "",
             reading: reading.as_deref().unwrap_or_default(),
         };
         let (at, was_cut) = cell.paint(painter, p);
-        if was_cut && names.buttons.is_none() {
-            whole_name(ui, at, ("tickwave name", channel), cell.name);
+        if (was_cut || name.is_short()) && names.buttons.is_none() {
+            whole_name(ui, at, ("tickwave name", channel), name.whole);
         }
         let id = ("tickwave row name", channel);
-        names.press(ui, p, (at, id), (cell.name, &[channel]), presses);
+        names.press(ui, p, (at, id), (name.whole, &[channel]), presses);
         key.paint(painter, p, pos2(from, y + line), line);
     }
 }
@@ -609,25 +580,9 @@ pub(crate) fn corner(painter: &Painter, p: &Palette, rect: Rect, moment: &Moment
 mod tests {
     use super::*;
 
-    /// The names that the page's test reads too; and one that has no room keeps as much of its end as fits.
+    /// One that has no room keeps as much of its end as fits.
     #[test]
     fn a_path_keeps_its_end() {
-        let table = include_str!("../../../testdata/view/names.json");
-        let table: serde_json::Value = serde_json::from_str(table).unwrap();
-        for (names, want) in [("paths", true), ("names", false)] {
-            for name in table[names].as_array().unwrap() {
-                assert_eq!(is_path(name.as_str().unwrap()), want, "{name}");
-            }
-        }
-        for list in table["lists"].as_array().unwrap() {
-            let [all, listed] = [0, 1].map(|k| {
-                let names = list[k].as_array().unwrap().iter();
-                names.map(|n| n.as_str().unwrap()).collect::<Vec<_>>()
-            });
-            let from = scopes(all.iter().copied());
-            let got: Vec<&str> = all.iter().map(|n| &n[from..]).collect();
-            assert_eq!(got, listed);
-        }
         let ctx = egui::Context::default();
         let font = FontId::monospace(12.0);
         let out = ctx.run_ui(egui::RawInput::default(), |ui| {
