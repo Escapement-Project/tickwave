@@ -557,6 +557,10 @@ meanwhile, it won't write over it.</p>
 <td>takes that sidecar, not the one beside the recording</td>
 </tr>
 <tr>
+<td><code><span class="word">--module</span> <span class="word">one_wire.wasm</span></code></td>
+<td>loads <a href="decoders.html#a-decoder-somebody-else-built">somebody else's decoders</a>. Give it again for another file</td>
+</tr>
+<tr>
 <td><code><span class="word">--browser</span></code></td>
 <td>opens the page, even if you have the app</td>
 </tr>
@@ -796,7 +800,7 @@ the relay did to the serial line in <a href="#looking-at-a-capture-you-dont-know
 the first odd pulse:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">edges</span> <span style="color:var(--code-string)">bench.vcd</span> <span style="color:var(--code-string)">RELAY</span> <span style="color:var(--code-string)">LOG</span> <span style="color:var(--code-string)">--at</span> <span style="color:var(--code-string)">10.715161ms</span> <span style="color:var(--code-string)">--around</span> <span style="color:var(--code-string)">-1us..12us</span>
 </code></pre>
-<pre><code class="language-text"># bench.vcd: 142.894399 ms, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+<pre><code class="language-text"># bench.vcd: 142.894399 ms, ticks of 1 ns
 # Edges of RELAY and LOG, from 10.714161 ms to 10.727161 ms
 # tick    time          channel  to    after
 10714461  10.714461 ms  RELAY    high  ?
@@ -868,13 +872,17 @@ known again. No time is given across that.</p>
 </tbody>
 </table>
 <p>Times without a unit are ticks, the recording's own unit of time.</p>
+<p>On a capture, each command converts what it needs and keeps nothing. <code><span class="word">edges</span></code> and <code><span class="word">measure</span></code> need only the
+channels you name, <code><span class="word">decode</span></code> those that its <code><span class="word">-d</span></code> or <code><span class="word">--recipe</span></code> reads, and <code><span class="word">render</span></code> those of <code><span class="word">--channel</span></code> and
+its decoders. So on a large capture, name them. If you have a lot to ask, convert it once and ask the
+recording.</p>
 <h2 id="measuring-times" tabindex="-1">Measuring times<a class="anchor" href="#measuring-times" aria-label="Link to this section">#</a></h2>
 <p><code><span class="word">tickwave</span> <span class="word">measure</span></code> says how long a clock's periods are, how long after one channel's edges another's
 come, or how long an analog channel takes to rise and fall. In the same capture, this is how long
 after the relay switched something happened on the serial line:</p>
 <pre><code class="language-sh"><span style="color:var(--code-function)">tickwave</span> <span style="color:var(--code-string)">measure</span> <span style="color:var(--code-string)">bench.vcd</span> <span style="color:var(--code-string)">LOG</span> <span style="color:var(--code-string)">--after</span> <span style="color:var(--code-string)">RELAY:edge</span>
 </code></pre>
-<pre><code class="language-text"># bench.vcd: 142.894399 ms, ticks of 1 ns, blake3:6b0d4746ba8bab0d811a1bbea7eeb172e117fc938434a5684c39aa648077e1c6
+<pre><code class="language-text"># bench.vcd: 142.894399 ms, ticks of 1 ns
 # How long after an edge of RELAY each edge of LOG comes, from 0 ms to 142.894399 ms
 # count  least   nine tenths  median  most    mean
       8  700 ns  700 ns       700 ns  700 ns  700 ns

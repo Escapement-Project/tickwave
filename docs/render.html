@@ -243,8 +243,9 @@ decoder. One that the recording opens with hidden isn't drawn, unless you unfold
 <p>If your notes give a <a href="annotations.html#roles">look to whoever drives a wire</a>, its line is drawn in
 it, and a key under the wire's name says who is who.</p>
 <p>The narrower a box is, the shorter its label, so a figure says more over a shorter stretch. A label
-that doesn't fit goes beside its box, if there's room before the next. If even the boxes don't fit,
-the row is shaded, as it is in the viewer.</p>
+that doesn't fit goes beside its box, if there's room before the next. Once a UART's bytes are too
+narrow for their letters, its row says whole lines of text instead. If even the boxes don't fit, the
+row is shaded, as it is in the viewer.</p>
 <p><code><span class="word">render</span></code> decodes the whole recording before it draws, even for a short stretch. For a long capture
 that takes a while, so <a href="converter.html#writing-the-decode-into-the-recording">keep what the decoders found in the
 recording</a> first. That's its decode record, and

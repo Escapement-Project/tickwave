@@ -64,7 +64,7 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 <li><a href="native-viewer.html">Native viewer</a></li>
 <li><a href="converter.html">Converter</a></li>
 <li><a href="render.html">Render</a></li>
-<li><a href="python.html" aria-current="page">Python</a><ul class="toc"><li><a href="#getting-it">Getting it</a></li><li><a href="#from-a-capture">From a capture</a><ul><li><a href="#straight-from-saleaes-automation-api">Straight from Saleae's automation API</a></li></ul></li><li><a href="#times">Times</a></li><li><a href="#what-you-can-ask-for">What you can ask for</a></li><li><a href="#where-nothing-was-recorded">Where nothing was recorded</a></li><li><a href="#decoded-items">Decoded items</a></li><li><a href="#leaving-a-note">Leaving a note</a></li><li><a href="#when-somethings-wrong">When something's wrong</a></li></ul></li>
+<li><a href="python.html" aria-current="page">Python</a><ul class="toc"><li><a href="#getting-it">Getting it</a></li><li><a href="#from-a-capture">From a capture</a><ul><li><a href="#straight-from-saleaes-automation-api">Straight from Saleae's automation API</a></li></ul></li><li><a href="#times">Times</a></li><li><a href="#what-you-can-ask-for">What you can ask for</a></li><li><a href="#where-nothing-was-recorded">Where nothing was recorded</a></li><li><a href="#decoded-items">Decoded items</a></li><li><a href="#cutting-and-merging">Cutting and merging</a></li><li><a href="#leaving-a-note">Leaving a note</a></li><li><a href="#when-somethings-wrong">When something's wrong</a></li></ul></li>
 <li><a href="worked-example.html">Worked example</a></li>
 </ul></details>
 <details class="group"><summary>In your page</summary><ul>
@@ -275,6 +275,25 @@ first <span style="color:var(--code-operator)">=</span> <span style="color:var(-
 </code></pre>
 <p>If the recording already says how it's decoded, leave <code><span class="word">recipe</span></code> out. It can also be the path of a file of
 <code><span class="word">[[decode]]</span></code> tables, as the viewers write them.</p>
+<h2 id="cutting-and-merging" tabindex="-1">Cutting and merging<a class="anchor" href="#cutting-and-merging" aria-label="Link to this section">#</a></h2>
+<p><code><span class="word">trim</span></code> writes part of a recording to a new one, and opens that:</p>
+<pre><code class="language-python">fault <span style="color:var(--code-operator)">=</span> rec<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">trim</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"fault.tickwave"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"376 ms"</span><span style="color:var(--ink-2)">,</span> <span style="color:var(--code-string)">"380 ms"</span><span style="color:var(--ink-2)">)</span>
+</code></pre>
+<p>The notes in that part and the decoders come along, so you can send the file to somebody as it is.</p>
+<p><code><span class="word">merge</span></code> puts recordings on one time axis. If two instruments saw the same edge, say where each of them
+has it:</p>
+<pre><code class="language-python">board <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">open</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"board.tickwave"</span><span style="color:var(--ink-2)">)</span>
+supply <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">open</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"supply.tickwave"</span><span style="color:var(--ink-2)">)</span>
+both <span style="color:var(--code-operator)">=</span> tickwave<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">merge</span><span style="color:var(--ink-2)">([</span>board<span style="color:var(--ink-2)">,</span> supply<span style="color:var(--ink-2)">],</span> <span style="color:var(--code-string)">"both.tickwave"</span><span style="color:var(--ink-2)">,</span>
+                      <span style="color:var(--code-parameter)">align</span><span style="color:var(--code-operator)">=</span><span style="color:var(--ink-2)">[</span>board<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"RESET"</span><span style="color:var(--ink-2)">).</span><span style="color:var(--code-parameter)">rises</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">],</span> supply<span style="color:var(--ink-2)">.</span><span style="color:var(--code-function)">edges</span><span style="color:var(--ink-2)">(</span><span style="color:var(--code-string)">"TRIG"</span><span style="color:var(--ink-2)">).</span><span style="color:var(--code-parameter)">rises</span><span style="color:var(--ink-2)">[</span><span style="color:var(--code-number)">0</span><span style="color:var(--ink-2)">]])</span>
+</code></pre>
+<p><code><span class="word">align</span></code> takes a tick or a time of its own for each recording. The first recording stays where it is, and
+the others move until their moments fall together with its. Without <code><span class="word">align</span></code>, they all start together. To
+take only some channels, or to make up for a clock that runs fast, use
+<a href="converter.html#merging-recordings"><code><span class="word">tickwave</span> <span class="word">merge</span></code></a>.</p>
+<p>The new recording has ticks of its own, counted from its own start, so ask it for its edges again. Its
+notes are the ones that were there when you opened the old one. If there's a file at that path already,
+you get a <code><span class="word">FileExistsError</span></code> and the file stays as it was.</p>
 <h2 id="leaving-a-note" tabindex="-1">Leaving a note<a class="anchor" href="#leaving-a-note" aria-label="Link to this section">#</a></h2>
 <p>The package only reads notes. To mark what a script found, have it run <a href="converter.html#letting-an-agent-write-notes"><code><span class="word">tickwave</span> <span class="word">annotations</span> <span class="word">add</span></code></a>, from the <a href="converter.html#getting-it">command line tool</a>.
 The note then shows in the viewer:</p>

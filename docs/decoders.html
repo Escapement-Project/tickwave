@@ -415,6 +415,7 @@ its 1/width is the baud rate.</p>
 <p>Press UART at the foot of the view, and its list has the text in lines, each with the time it starts
 at. Each direction has an entry of its own there. Press As text in the list's head, and you can
 click a character to select its byte. A byte you shouldn't trust is underlined.</p>
+<p>The row has the text too. Zoom out until its bytes are too narrow to read, and each line is one box.</p>
 <h3 id="the-first-bytes-are-outlined" tabindex="-1">The first bytes are outlined<a class="anchor" href="#the-first-bytes-are-outlined" aria-label="Link to this section">#</a></h3>
 <figure class="shot">
 <img class="face-day" src="img/decoders/uart-marked-day.webp" alt="A UART open at the start of a capture. In its row the first seven bytes and the eight after them, &quot;sending&quot; and a space, are outlined in orange, and the seventh is underlined in red for its error, which the errors row calls &quot;Framing error&quot;. The line then idles, and the bytes after that, &quot;boot&quot;, have a plain outline" width="900" height="339" loading="lazy">
@@ -695,6 +696,8 @@ files or use the network, and if it never comes back, tickwave stops it and the 
 on.</p>
 <p>On the command line, <code><span class="word">tickwave</span> <span class="word">decode</span> <span class="word">--module</span> <span class="word">one_wire.wasm</span></code> takes one. So do <code><span class="word">render</span></code>, <code><span class="word">chart</span></code>,
 <code><span class="word">annotations</span> <span class="word">check</span></code> and <code><span class="word">merge</span></code>. <code><span class="word">tickwave</span> <span class="word">decoders</span> <span class="word">--module</span> <span class="word">one_wire.wasm</span></code> lists the decoders in it.
+<code><span class="word">tickwave</span> <span class="word">open</span> <span class="word">capture.tickwave</span> <span class="word">--module</span> <span class="word">one_wire.wasm</span></code> opens the viewer with them loaded, so you don't
+have to choose the file.
 <a href="decoding.html#decoders-from-wasm-modules">Decoders from WASM modules</a> says how to write your own.</p>
 <h2 id="where-next" tabindex="-1">Where next<a class="anchor" href="#where-next" aria-label="Link to this section">#</a></h2>
 <ul>

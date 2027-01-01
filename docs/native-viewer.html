@@ -93,6 +93,10 @@ for (const f of document.fonts) if (f.family === "Martian Mono fallback" && f.st
 capture, the file your logic analyser saved, or a recording, tickwave's own copy of one in a
 <code><span class="word">.tickwave</span></code> file. You move, measure and read a bus as you do in the browser, so this page only has
 how to get the app running, and what's different in it.</p>
+<figure class="shot">
+<img class="face-day" src="img/native-viewer/window-day.webp" alt="The app's window with the example it starts with, identify-swd.tickwave, in a tab. The view is on a debug probe's first read: over the wires SWCLK and SWDIO is the decoder's row, SWD, which says &quot;Read DP 0x00: OK, 0x6BA02477&quot;. Under them is that read's card, with its parts from the request 0xA5 to the data 0x6BA02477, and the two wires at the same moment. The foot counts 0 errors, 175 SWD transfers and 5 notes" width="900" height="770" loading="lazy">
+<img class="face-night" src="img/native-viewer/window-night.webp" alt="The app's window with the example it starts with, identify-swd.tickwave, in a tab. The view is on a debug probe's first read: over the wires SWCLK and SWDIO is the decoder's row, SWD, which says &quot;Read DP 0x00: OK, 0x6BA02477&quot;. Under them is that read's card, with its parts from the request 0xA5 to the data 0x6BA02477, and the two wires at the same moment. The foot counts 0 errors, 175 SWD transfers and 5 notes" width="900" height="770" loading="lazy">
+</figure>
 <p>To look at one capture, use <a href="../open.html">the Open
 page</a>. There's nothing to install, for you
 or for whoever you send it to. The app is worth having if you look at captures often:</p>
@@ -294,6 +298,10 @@ on:</p>
 <tr>
 <td><code><span class="word">--sidecar</span> <span class="word">notes.toml</span></code></td>
 <td>takes that sidecar for a recording, a file or an address, and not the one beside it</td>
+</tr>
+<tr>
+<td><code><span class="word">--module</span> <span class="word">one_wire.wasm</span></code></td>
+<td>loads <a href="decoders.html#a-decoder-somebody-else-built">somebody else's decoders</a>. Give it again for another file</td>
 </tr>
 <tr>
 <td><code><span class="word">--new-window</span></code></td>
