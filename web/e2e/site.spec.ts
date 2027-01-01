@@ -1381,6 +1381,20 @@ test("How it works: a still stands in for each figure without scripts, or where 
   await expect(page.locator(stills).first()).toBeVisible();
 });
 
+test("a page printed with night chosen has dark ink, and the docs' pictures by day", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("face", "night"));
+  await page.goto(`${SITE}docs/native-viewer.html`);
+  const [day, night] = [page.locator("figure.shot .face-day").first(), page.locator("figure.shot .face-night").first()];
+  const ink = () => page.locator("article p").first().evaluate((p) => getComputedStyle(p).color);
+  await expect(night).toBeVisible();
+  await expect(day).toBeHidden();
+  const pale = await ink();
+  await page.emulateMedia({ media: "print" });
+  await expect(day).toBeVisible();
+  await expect(night).toBeHidden();
+  expect([pale, await ink()]).toEqual(["rgb(230, 235, 238)", "rgb(17, 23, 29)"]);
+});
+
 test("the docs carry FORMAT.md's, DECODE-RECORD.md's and ANNOTATIONS.md's headings", async ({ page }) => {
   for (const [file, path] of [
     ["../FORMAT.md", "docs/format.html"],
