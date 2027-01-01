@@ -98,7 +98,9 @@
   color-scheme: light;
 }
 /* A face on any element that carries one: the face chosen on <html>, and the faces the
-   switch's turn shows over the page (face.js). The wash follows the element's own ink. */
+   switch's turn shows over the page (face.js). The wash follows the element's own ink.
+   Night is for the screen alone: a browser leaves out backgrounds when it prints, so
+   night's pale ink would land on white paper. */
 [data-face="day"] {
   --page: #dce8ed;
   --surface: #eef4f6;
@@ -136,42 +138,44 @@
   --wash: color-mix(in srgb, var(--ink) 12%, transparent);
   color-scheme: light;
 }
-[data-face="night"] {
-  --page: #0e1216;
-  --surface: #151b21;
-  --raised: #1b232b;
-  --sunken: #0a0d10;
-  --hair: #29333c;
-  --rule: #636e79;
-  --ink: #e6ebee;
-  --ink-2: #aab5be;
-  --lume: #c4f03c;
-  --on-lume: #11171d;
-  --plate: #11171d;
-  --plate-line: #aab5be;
-  --hand: #ef3b4a;
-  --ring: #1b232b;
-  --face: #11171d;
-  --window-edge: transparent;
-  --fault-ink: #f24e4d;
-  --fault-fill: #ef4b4b;
-  --attention-ink: #f1710d;
-  --attention-fill: #f1710d;
-  --on-status: #11171d;
-  --series-verge: #1aa384;
-  --series-nxp: #3987e5;
-  --series-context: #aab5be;
-  --code-keyword: #cba6f7;
-  --code-type: #f9e2af;
-  --code-function: #89b4fa;
-  --code-number: #fab387;
-  --code-builtin: #f38ba8;
-  --code-operator: #94e2d5;
-  --code-escape: #f5c2e7;
-  --code-string: #a6e3a1;
-  --code-parameter: #eba0ac;
-  --wash: color-mix(in srgb, var(--ink) 12%, transparent);
-  color-scheme: dark;
+@media screen {
+  [data-face="night"] {
+    --page: #0e1216;
+    --surface: #151b21;
+    --raised: #1b232b;
+    --sunken: #0a0d10;
+    --hair: #29333c;
+    --rule: #636e79;
+    --ink: #e6ebee;
+    --ink-2: #aab5be;
+    --lume: #c4f03c;
+    --on-lume: #11171d;
+    --plate: #11171d;
+    --plate-line: #aab5be;
+    --hand: #ef3b4a;
+    --ring: #1b232b;
+    --face: #11171d;
+    --window-edge: transparent;
+    --fault-ink: #f24e4d;
+    --fault-fill: #ef4b4b;
+    --attention-ink: #f1710d;
+    --attention-fill: #f1710d;
+    --on-status: #11171d;
+    --series-verge: #1aa384;
+    --series-nxp: #3987e5;
+    --series-context: #aab5be;
+    --code-keyword: #cba6f7;
+    --code-type: #f9e2af;
+    --code-function: #89b4fa;
+    --code-number: #fab387;
+    --code-builtin: #f38ba8;
+    --code-operator: #94e2d5;
+    --code-escape: #f5c2e7;
+    --code-string: #a6e3a1;
+    --code-parameter: #eba0ac;
+    --wash: color-mix(in srgb, var(--ink) 12%, transparent);
+    color-scheme: dark;
+  }
 }
 /* Night followed from the system, until the page chooses */
 @media (prefers-color-scheme: dark) {
@@ -237,6 +241,8 @@
     --code-string: #1b6c02;
     --code-parameter: #950324;
   }
+}
+@media screen and (prefers-contrast: more) {
   [data-face="night"] {
     --code-keyword: #cba6f7;
     --code-type: #f9e2af;

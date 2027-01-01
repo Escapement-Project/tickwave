@@ -183,3 +183,11 @@ div.docs-index.searching .doc-groups { display: none; }
   .js .doc-wrap.open .doc-list { overflow-y: auto; }
   .js .doc-wrap.open::before { content: ""; position: fixed; inset: 0; z-index: 8; background: rgba(0, 0, 0, .2); }
 }
+/* On paper: the text alone. Firefox moves a grid item that doesn't fit to the next sheet whole, and
+   cuts lines where it ends, so the frame is no grid here. */
+@media print {
+  .doc-wrap { display: block; }
+  .doc-bar, .doc-rail, article.doc .anchor { display: none !important; }
+  article.doc pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  article.doc :is(h1, h2, h3, h4) { break-after: avoid; }
+}
