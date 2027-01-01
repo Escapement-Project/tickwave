@@ -466,7 +466,8 @@ test("a change on its way into the file is unsaved until it is in or refused, an
   await addNote(view, "The second");
   await undo(page);
   await expect.poll(() => file(view)).toBe(SIDECAR);
-  expect(await asksToLeave(page)).toBe(false);
+  // The text is back before the step is over, which waits for the view to have read it.
+  await expect.poll(() => asksToLeave(page)).toBe(false);
 
   await hold();
   await takeOut(view);

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.6.0
 
 ### Both viewers
 
@@ -12,6 +12,7 @@
 ### The native viewer
 
 - The arrows beside "2 of 175" on a card stay where they are when the count comes in.
+- The recordings you opened before are listed without their pictures until you open each one again.
 
 ### On the web
 
@@ -19,6 +20,7 @@
   said "all 0" for a moment.
 - In Firefox, a turn of the wheel over the rows no longer gets lost when the view is laid out at the same
   moment.
+- The Open page's list of recordings you opened before starts empty once.
 
 ### The command line
 
@@ -39,10 +41,21 @@
 
 - **New: `words`.** The viewers' texts can be said in another language. A program that shows `egui`'s
   widgets hands a language to `escapement_tickwave_words::speak`. There is none beside English yet.
+- **English that's still to be said is a `words::Marked`,** no longer a string. `words::of` says it, and
+  `english()` gives the string. In `egui` that's `keys::Place` and `Keys::does`, in `desktop`
+  `FaceChoice::ALL`, in `present` `STARTS`, `NO_LEVEL`, `NO_TIME` and `END_UNKNOWN`, and in `view`
+  `persistence::SHAPED` and `NO_DECODE`.
 - **`view`.** `PulseFigures::width` is the time alone. `at_least` says whether the pulse may last longer,
-  and `width_said` gives both in words. `persistence::SHAPED` and `NO_DECODE` are `Marked`, not strings.
+  and `width_said` gives both in words.
+- **`decode`.** `KindDecl::with_text_in_row` has a row say its items' text where they're too narrow for
+  their own words, as a UART's now does.
 - **`egui`.** `Pictures` doesn't need the `decode` feature. Its `draw` takes a scale, so that two traces can
-  be compared, and one `Pictures` can draw from several viewers.
+  be compared, and one `Pictures` can draw from several viewers. `Reading::level` says which level the
+  reading begins with.
+- **`present`.** An `Entry` of the foot has `forms`, each word that its count may take, in place of `one`.
+  A figure beside a list is asked for by its place, not by its word, so `Figure::of` is gone. A card's
+  `Selected` has its time in two parts, and no `status` where there's nothing to say.
+- **`import`.** What a merge's `Note` counts is a `Held`, not a word.
 
 ## v0.5.0
 

@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-convert-wasm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-decode"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-view",
  "fastrand",
@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-decode-wasm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
@@ -1865,7 +1865,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-decoders"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "escapement-tickwave-decode",
@@ -1880,7 +1880,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "dark-light",
  "egui",
@@ -1900,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-egui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "eframe",
@@ -1925,7 +1925,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-external"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "blake3",
  "clap",
@@ -1947,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-files"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rustix 1.1.6",
  "tempfile",
@@ -1955,7 +1955,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-format"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "blake3",
  "fastrand",
@@ -1972,7 +1972,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-import"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "csv",
@@ -1999,7 +1999,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-kit"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-decode",
  "fastrand",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-look"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-view",
@@ -2018,7 +2018,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-present"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
@@ -2033,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-python"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-decode",
  "escapement-tickwave-decoders",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-render"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.23.1",
  "escapement-tickwave-bench",
@@ -2072,7 +2072,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-view"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "escapement-tickwave-bench",
@@ -2095,7 +2095,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-viewer"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-viewing"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "escapement-tickwave-format",
@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-wasm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-look",
@@ -2162,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-words"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "intl_pluralrules",
  "serde_json",

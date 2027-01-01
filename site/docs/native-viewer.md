@@ -5,6 +5,8 @@ capture, the file your logic analyser saved, or a recording, tickwave's own copy
 `.tickwave` file. You move, measure and read a bus as you do in the browser, so this page only has
 how to get the app running, and what's different in it.
 
+![The app's window with the example it starts with, identify-swd.tickwave, in a tab. The view is on a debug probe's first read: over the wires SWCLK and SWDIO is the decoder's row, SWD, which says "Read DP 0x00: OK, 0x6BA02477". Under them is that read's card, with its parts from the request 0xA5 to the data 0x6BA02477, and the two wires at the same moment. The foot counts 0 errors, 175 SWD transfers and 5 notes](img/native-viewer/window-day.webp)
+
 To look at one capture, use [the Open
 page](https://escapement-project.github.io/tickwave/open.html). There's nothing to install, for you
 or for whoever you send it to. The app is worth having if you look at captures often:

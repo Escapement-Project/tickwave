@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-decode"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-view",
  "foldhash",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-decoders"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-decode",
  "serde",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-files"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "rustix",
  "tempfile",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-format"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "blake3",
  "postcard",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-import"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-files",
  "escapement-tickwave-format",
@@ -463,14 +463,14 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-look"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-view",
 ]
 
 [[package]]
 name = "escapement-tickwave-view"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "escapement-tickwave-format",
  "escapement-tickwave-words",
@@ -486,7 +486,7 @@ dependencies = [
 
 [[package]]
 name = "escapement-tickwave-words"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "intl_pluralrules",
  "serde_json",
