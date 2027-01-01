@@ -371,6 +371,7 @@ main:has(> .stage:not([hidden])) .told .problem { box-shadow: inset 0 0 0 1px va
 /* On paper, an opened recording is its name, the stretch and the plot (web/src/elements/view.ts). */
 #paper { display: none; }
 @media print {
+  /* Over the night of a system in night, where a browser prints with it. */
   :root.opened { --page: #fff; }
   .opened :is(header, footer, .side, .told) { display: none !important; }
   .opened #paper { display: block; margin: 0 0 14px; color: #000; }
@@ -525,8 +526,10 @@ article.doc figure.shot { margin: 0 0 18px; max-width: 720px; }
 article.doc figure.shot img, article.doc figure.shot video { display: block; max-width: 100%; height: auto; border: 1px solid var(--hair); border-radius: 8px; }
 article.doc figure.shot figcaption { margin-top: 6px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
 article.doc figure.shot .face-night { display: none; }
-[data-face="night"] article.doc figure.shot .face-night { display: block; }
-[data-face="night"] article.doc figure.shot .face-day { display: none; }
+@media screen {
+  [data-face="night"] article.doc figure.shot .face-night { display: block; }
+  [data-face="night"] article.doc figure.shot .face-day { display: none; }
+}
 @media (prefers-color-scheme: dark) {
   :root:not([data-face="day"]) article.doc figure.shot .face-night { display: block; }
   :root:not([data-face="day"]) article.doc figure.shot .face-day { display: none; }
