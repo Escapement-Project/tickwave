@@ -4,6 +4,8 @@
 
 - **A part cut from a recording opens where the recording did,** from `tickwave trim`, from both viewers and
   from `rec.trim`. If that place isn't in the part, the command and the viewers say so.
+- `tickwave annotations add` says how to send a recording with its notes as one file, the first time it
+  writes one.
 
 ## v0.6.0
 

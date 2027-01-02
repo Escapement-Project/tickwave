@@ -222,10 +222,10 @@ enum Command {
     /// holds, so `tickwave verify` checks it against the recording it's cut from. It holds no decode
     /// record. For a capture that isn't converted yet, use `tickwave convert --keep`.
     Trim(trim::TrimArgs),
-    /// Write a copy of a recording with its sidecar inside.
+    /// Write a copy of a recording with its notes and decoders inside.
     ///
-    /// The copy holds the sidecar's files, for a single-file share. The sidecar is checked first.
-    /// The copy holds no decode record.
+    /// They're in the sidecar's files beside the recording. With those inside it's one file to send,
+    /// which opens with them anywhere. The sidecar is checked first. The copy holds no decode record.
     Bundle {
         /// The recording.
         recording: PathBuf,
@@ -255,6 +255,9 @@ enum Command {
         check: bool,
     },
     /// Work with a recording's sidecar annotations.
+    ///
+    /// A sidecar's files lie beside the recording, and somebody who is sent the recording alone doesn't
+    /// have them. `tickwave bundle` puts them inside, which makes one file to send.
     Annotations {
         #[command(subcommand)]
         command: AnnotationsCommand,

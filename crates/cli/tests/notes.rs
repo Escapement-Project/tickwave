@@ -506,6 +506,27 @@ fn a_folder_that_takes_no_file_and_a_recording_that_is_not_there_are_said() {
     allow(0o755);
 }
 
+/// The first note's answer gives the command that puts it in a recording, which works as it stands. The
+/// next one's doesn't repeat it.
+#[test]
+fn the_first_note_says_how_to_send_it_with_the_recording() {
+    let (dir, _) = recording();
+    let dir = dir.path();
+    let sends = |out: &str| {
+        let line = out.lines().find(|l| l.starts_with("# To send"));
+        line.map(|l| l.split_once(": tickwave ").unwrap().1.to_owned())
+    };
+    let command = sends(&done(dir, &ADD)).expect("the command");
+    let args: Vec<&str> = command.split(' ').collect();
+    assert_eq!(args[..2], ["bundle", "rec.tickwave"]);
+    done(dir, &args);
+    let held = ["--sidecar", "rec.annotations.toml", "--agent-notes"];
+    let check = ["bundle", "--check", args[args.len() - 1]];
+    done(dir, &[&check[..], &held].concat());
+    let more = [&ADD[..], &["--kind", "runt"]].concat();
+    assert_eq!(sends(&done(dir, &more)), None);
+}
+
 #[test]
 fn a_bundle_leaves_an_agents_notes_out_unless_asked() {
     let (dir, id) = recording();

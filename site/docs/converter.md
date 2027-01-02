@@ -851,6 +851,7 @@ tickwave annotations add bench.tickwave --window 10.715161ms..10.715461ms \
 ```text
 added agent/spike/10715161  10715161..10715461  LOG
 # In bench.agent.jsonl, which is new. bench.annotations.toml is new too, and includes it.
+# To send the recording with its notes, as one file: tickwave bundle bench.tickwave --agent-notes -o bench.bundle.tickwave
 # The sidecar checks: 1 annotation, 0 hand-written and 1 generated.
 ```
 
