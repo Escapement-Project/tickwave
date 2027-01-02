@@ -217,10 +217,10 @@ enum Command {
     /// Write a stretch of a recording as a recording of its own.
     ///
     /// Its notes in the stretch come along, and so do its decoders, inside the new file. So does what
-    /// a page cites: a decoded item keeps its citation. Times count from the new start, and the
-    /// recording says which part of its source it holds, so `tickwave verify` checks it against the
-    /// recording it's cut from. It holds no decode record. For a capture that isn't converted yet, use
-    /// `tickwave convert --keep`.
+    /// a page cites: a decoded item keeps its citation. It opens where the recording does, if that's in
+    /// the stretch. Times count from the new start, and the recording says which part of its source it
+    /// holds, so `tickwave verify` checks it against the recording it's cut from. It holds no decode
+    /// record. For a capture that isn't converted yet, use `tickwave convert --keep`.
     Trim(trim::TrimArgs),
     /// Write a copy of a recording with its sidecar inside.
     ///

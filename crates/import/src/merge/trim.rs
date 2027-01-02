@@ -129,7 +129,11 @@ impl Sidecar {
         let lines: usize = programs.iter().map(|p| p.lines.len()).sum();
         // One that doesn't read is left out, as `Own` has noted.
         let mut doc: DocumentMut = own.hand.parse().unwrap_or_default();
-        let (kept, outside) = Hand::of(&own, &own.hand, layout.timebase).moved(&mut doc);
+        let hand = Hand::of(&own, &own.hand, layout.timebase);
+        if !hand.opens(&mut doc) {
+            notes.push(Note::OpensWhole);
+        }
+        let (kept, outside) = hand.moved(&mut doc);
         Self {
             hand: doc,
             crlf: all_crlf(&own.hand),
@@ -270,17 +274,41 @@ impl<'a> Hand<'a> {
         }
     }
 
+    /// Moves the stretch that `file` has a view open on. Whether any of it is there.
+    fn opens(&self, file: &mut Table) -> bool {
+        let header = &self.own.input.header;
+        // One that breaks a rule, which no view opens on, stays as it is.
+        let Ok(Some(view)) = annotations::view(&self.own.hand, header) else {
+            return true;
+        };
+        let span = (view.start.unwrap_or(0), view.end.unwrap_or(header.length));
+        let place = (self.own.places).at([].into_iter(), None, (span.0, Some(span.1)));
+        let (from, to) = match place {
+            Place::At(from, to) => (Some(from), to),
+            _ => (None, None),
+        };
+        let Some(table) = file.get_mut("view").and_then(Item::as_table_like_mut) else {
+            return true;
+        };
+        // An end that the cut is at, or that isn't there, is the new recording's own.
+        for (key, tick) in [
+            ("start", from.filter(|&from| from > 0)),
+            ("end", to.filter(|&to| to < self.own.places.length)),
+        ] {
+            match tick.filter(|_| table.contains_key(key)) {
+                Some(tick) => set_time(table, key, tick, self.timebase.1),
+                None => _ = table.remove(key),
+            }
+        }
+        if table.is_empty() {
+            file.remove("view");
+        }
+        from.is_some()
+    }
+
     /// Moves what `file` holds of the recording's axis, and takes out what isn't in the stretch: how
     /// many of its annotations stay, and how many went.
     fn moved(&self, file: &mut Table) -> (usize, usize) {
-        // The file opened on a stretch of the whole recording. The new one is a stretch already.
-        if let Some(view) = file.get_mut("view").and_then(Item::as_table_like_mut) {
-            view.remove("start");
-            view.remove("end");
-            if view.is_empty() {
-                file.remove("view");
-            }
-        }
         let (mut kept, mut outside) = (0, 0);
         let mut gone = BTreeSet::new();
         tables(file, "annotation", |table| {
@@ -395,8 +423,9 @@ fn tick(item: &Item, timebase: Ratio) -> Option<i64> {
 }
 
 /// `tick` as `key` of `table`: in ticks where it was, or where no decimal says it.
-fn set_time(table: &mut Table, key: &str, tick: i64, timebase: Ratio) {
-    let time = text(table, key).and_then(|_| time_text(tick, timebase));
+fn set_time(table: &mut dyn TableLike, key: &str, tick: i64, timebase: Ratio) {
+    let text = table.get(key).and_then(Item::as_str);
+    let time = text.and_then(|_| time_text(tick, timebase));
     put(
         table,
         key,

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **A part cut from a recording opens where the recording did,** from `tickwave trim`, from both viewers and
+  from `rec.trim`. If that place isn't in the part, the command and the viewers say so.
+
 ## v0.6.0
 
 ### Both viewers

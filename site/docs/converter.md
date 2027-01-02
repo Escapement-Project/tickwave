@@ -1179,9 +1179,11 @@ tickwave trim identify-swd.tickwave --window 376.7ms..377.2ms -o attach.tickwave
 attach.tickwave: 2 channels, 0.000500000 s of 0.523583100 s, 3 kB, with 14 annotations, 681 outside it left out
 ```
 
-The recording stays as it is, and the new one has the notes and the decoders in it. `--window @dpidr-read`
-takes the stretch that a note covers, and `--at 377.1ms --around -20us..60us` takes what's around a
-moment.
+The recording stays as it is, and the new one has the notes and the decoders in it. It opens where the
+recording does, if that's in the part you keep.
+
+`--window @dpidr-read` takes the stretch that a note covers, and `--at 377.1ms --around -20us..60us`
+takes what's around a moment.
 
 Time starts at 0 again, and the notes move along with the edges they mark. Whatever a page cites, such
 as `swd/read/377094557`, keeps its name in the new recording. A transfer that the cut goes through isn't
