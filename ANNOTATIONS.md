@@ -2,7 +2,8 @@
 
 Annotations mark spans and points on a recording: a transfer, an acknowledge, a misread, a stretched
 clock period. They live beside the recording in text files, so you can diff them, edit them by hand,
-and regenerate them without touching the recording. A page's text cites an annotation by its id.
+and regenerate them without touching the recording. To send a recording with them as one file, put
+them inside it (see [Bundling](#bundling)). A page's text cites an annotation by its id.
 
 Status: stable, with the recording format.
 
