@@ -260,6 +260,7 @@ include = ["part.dec.jsonl", "part.quiet.jsonl"]
 
 [view]
 channels = ["D", "CLK"]
+end = 1000
 
 [[decode]]
 id = "wire"
@@ -374,6 +375,43 @@ fn a_stretch_keeps_its_part_of_the_sidecar() {
         panic!("CLK is digital");
     };
     assert_eq!(clk.count, 200);
+}
+
+/// The stretch a recording opens on moves with the cut, and ends where that does. One that isn't in
+/// it is left out, and said to be; one that goes past both ends is all there is.
+#[test]
+fn a_stretch_opens_where_the_recording_did() {
+    let file = recording(10_000);
+    let id = opened(file.clone()).header.content_id.to_string();
+    let head = format!("format = \"tickwave-annotations/1\"\nrecording_id = \"{id}\"\n");
+    for (view, left, says) in [
+        (
+            "start = 1500\nend = \"2 us\"",
+            "start = 500\nend = \"1 us\"",
+            false,
+        ),
+        ("start = \"2.5us\"\nend = 4000", "start = \"1.5 us\"", false),
+        ("start = 1200", "start = 200", false),
+        ("end = 1200", "end = 200", false),
+        ("start = 500\nend = 9000", "", false),
+        ("end = 1000", "", true),
+        ("start = 3000", "", true),
+        // No reader takes it, so it stays the problem it was.
+        (
+            "start = 2000\nend = 1000",
+            "start = 2000\nend = 1000",
+            false,
+        ),
+    ] {
+        let hand = format!("{head}\n[view]\n{view}\n");
+        let files = Files::from([("whole.annotations.toml".into(), hand)]);
+        let (part, trimmed) = trimmed(&file, Some(&files), 1_000..3_000).unwrap();
+        let hand = opened(part).bundled.unwrap()["part.annotations.toml"].clone();
+        let held = hand.split_once("\n[view]\n").map_or("", |(_, view)| view);
+        assert_eq!(held.trim_end(), left, "{view}");
+        let notes: &[Note] = if says { &[Note::OpensWhole] } else { &[] };
+        assert_eq!(trimmed.notes, notes, "{view}");
+    }
 }
 
 /// With no sidecar it bundles none, and one made for another recording stays behind, as a merge

@@ -615,6 +615,8 @@ pub enum Note {
     /// A CSV file's digital channel ends at its last cell, `at` from the first row's time, and the
     /// table goes on without it.
     EndsEarly { channel: String, at: String },
+    /// The stretch that a recording's sidecar has it open on isn't in the part that `trim` cuts.
+    OpensWhole,
 }
 
 impl Note {
@@ -627,6 +629,7 @@ impl Note {
                 | Note::KeysCarried { .. }
                 | Note::HandWrittenLater { .. }
                 | Note::NoOverlays
+                | Note::OpensWhole
         )
     }
 }
@@ -792,6 +795,10 @@ impl std::fmt::Display for Note {
                 "channel {channel} ends at {at}: nothing is known of it after that",
                 channel,
                 at
+            )
+            .into(),
+            Note::OpensWhole => tr!(
+                "the recording opens on a stretch outside this one, so the new one opens whole"
             )
             .into(),
         };

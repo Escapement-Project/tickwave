@@ -151,7 +151,7 @@
   "crates/import/src/merge.rs expected": 249,
   "crates/import/src/merge.rs input_placement": 103,
   "crates/import/src/merge.rs place": 223,
-  "crates/import/src/merge.rs std::fmt::Display for Note::fmt": 164,
+  "crates/import/src/merge.rs std::fmt::Display for Note::fmt": 168,
   "crates/import/src/recording.rs open": 108,
   "crates/import/src/saleae.rs Headers::check_until": 104,
   "crates/import/src/saleae.rs Headers::read": 99,

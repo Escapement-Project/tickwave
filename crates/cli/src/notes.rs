@@ -420,6 +420,15 @@ fn answer(sidecar: &Sidecar, did: &Did, checked: &Checked, wrote: &[String]) -> 
             ),
         };
     }
+    if new(hand) {
+        let as_written = |path: &Path| quoted(&shown(&as_argument(path)));
+        text += &format!(
+            "\n# To send the recording with its notes, as one file: tickwave bundle {} --agent-notes \
+             -o {}",
+            as_written(sidecar.recording),
+            as_written(&sidecar.recording.with_extension("bundle.tickwave"))
+        );
+    }
     let all = checked.annotations.len() + checked.pending.len();
     let generated = (checked.annotations.iter()).filter(|a| a.source.is_some());
     let generated = generated.count();
